@@ -5,7 +5,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlsplit, urlunsplit
 
@@ -132,6 +132,8 @@ class _HostHealth:
     banned_at: float = 0.0
     slow_penalty_ms: float = 0.0
     slow_penalty_at: float = 0.0
+    slow_events: List[float] = field(default_factory=list)
+    slow_cooldown_until: float = 0.0
     probe_attempts: int = 0
     next_probe_at: float = 0.0
     last_400_at: float = 0.0
@@ -143,6 +145,11 @@ class MultiCDNHostPool:
 
     _UNBAN_COOLDOWN_SEC: float = 180.0
     _SLOW_PENALTY_HALF_LIFE_SEC: float = 60.0
+    _SLOW_COOLDOWN_HALF_LIFE_SEC: float = 300.0
+    _SLOW_WINDOW_SEC: float = 600.0
+    _SLOW_COOLDOWN_THRESHOLD: int = 3
+    _SLOW_COOLDOWN_SEC: float = 300.0
+    _SLOW_COOLDOWN_SUCCESS_DECAY: float = 0.85
     _SLOW_PENALTY_STEP_MIN_MS: float = 200.0
     _SLOW_PENALTY_STEP_MAX_MS: float = 400.0
     _SLOW_PENALTY_MAX_MS: float = 1200.0
@@ -224,12 +231,29 @@ class MultiCDNHostPool:
                 return item.playlist_url
         return swap_host(fallback_url, h)
 
+    def _prune_slow_events(self, item: _HostHealth, now: float) -> None:
+        cutoff = now - self._SLOW_WINDOW_SEC
+        if item.slow_events:
+            item.slow_events = [t for t in item.slow_events if t >= cutoff]
+        if item.slow_cooldown_until > 0.0 and now >= item.slow_cooldown_until:
+            item.slow_cooldown_until = 0.0
+
+    def _is_in_slow_cooldown(self, item: _HostHealth, now: float) -> bool:
+        self._prune_slow_events(item, now)
+        return item.slow_cooldown_until > now
+
     def _current_penalty_ms(self, item: _HostHealth, now: float) -> float:
+        in_cooldown = self._is_in_slow_cooldown(item, now)
         if item.slow_penalty_ms <= 0.0 or item.slow_penalty_at <= 0.0:
             return 0.0
         age = max(0.0, now - item.slow_penalty_at)
-        decayed = item.slow_penalty_ms * (0.5 ** (age / self._SLOW_PENALTY_HALF_LIFE_SEC))
-        if decayed < 10.0:
+        half_life = (
+            self._SLOW_COOLDOWN_HALF_LIFE_SEC
+            if in_cooldown
+            else self._SLOW_PENALTY_HALF_LIFE_SEC
+        )
+        decayed = item.slow_penalty_ms * (0.5 ** (age / half_life))
+        if decayed < 10.0 and not in_cooldown:
             item.slow_penalty_ms = 0.0
             item.slow_penalty_at = 0.0
             return 0.0
@@ -258,7 +282,13 @@ class MultiCDNHostPool:
         now = self._now()
         with self._lock:
             item = self._entry(h)
+            self._prune_slow_events(item, now)
             prev = self._current_penalty_ms(item, now)
+            item.slow_events.append(now)
+            if len(item.slow_events) >= self._SLOW_COOLDOWN_THRESHOLD:
+                item.slow_cooldown_until = max(
+                    item.slow_cooldown_until, now + self._SLOW_COOLDOWN_SEC
+                )
             added = min(
                 self._SLOW_PENALTY_STEP_MAX_MS,
                 max(self._SLOW_PENALTY_STEP_MIN_MS, float(elapsed_ms) * 0.25),
@@ -290,8 +320,12 @@ class MultiCDNHostPool:
             item.failures = 0
             item.blocked_until = 0.0
             if item.slow_penalty_ms > 0.0:
-                remaining = self._current_penalty_ms(item, now) * 0.5
-                if remaining < 10.0:
+                in_cooldown = self._is_in_slow_cooldown(item, now)
+                decay_factor = (
+                    self._SLOW_COOLDOWN_SUCCESS_DECAY if in_cooldown else 0.5
+                )
+                remaining = self._current_penalty_ms(item, now) * decay_factor
+                if remaining < 10.0 and not in_cooldown:
                     item.slow_penalty_ms = 0.0
                     item.slow_penalty_at = 0.0
                 else:

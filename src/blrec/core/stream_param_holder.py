@@ -70,8 +70,12 @@ class StreamParamHolder:
     def use_alternative_stream(self, value: bool) -> None:
         self._use_alternative_stream = value
 
-    def fall_back_quality(self) -> None:
-        self._real_quality_number = 10000
+    @property
+    def api_platform(self) -> ApiPlatform:
+        return self._api_platform
+
+    def fall_back_quality(self, qn: QualityNumber = 10000) -> None:
+        self._real_quality_number = qn
 
     def rotate_api_platform(self) -> None:
         if self._api_platform == 'android':

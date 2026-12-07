@@ -36,7 +36,31 @@ __all__ = ('StreamURLResolver',)
 
 class StreamURLResolver(AsyncCooperationMixin):
     _MAX_ATTEMPTS_FOR_NO_STREAM: Final[int] = 5
-    _FAIL_BACKOFF_STEPS: Final[Tuple[float, ...]] = (1.0, 1.0, 1.0, 2.0, 3.0, 5.0, 8.0, 10.0)
+    _DEFAULT_ORIGIN_QUALITY_WAIT_SEC: Final[float] = 90.0
+    _FAIL_BACKOFF_STEPS: Final[Tuple[float, ...]] = (
+        1.0,
+        1.0,
+        1.0,
+        2.0,
+        3.0,
+        5.0,
+        8.0,
+        10.0,
+        10.0,
+        10.0,
+        15.0,
+        15.0,
+        15.0,
+        20.0,
+        20.0,
+        20.0,
+        25.0,
+        25.0,
+        30.0,
+        30.0,
+        45.0,
+        60.0,
+    )
 
     def __init__(
         self,
@@ -60,6 +84,13 @@ class StreamURLResolver(AsyncCooperationMixin):
         self._stop_event = threading.Event()
         self._last_logged_stream_key: str = ''
         self._last_logged_at: float = 0.0
+        self._origin_quality_wait_sec: float = self._DEFAULT_ORIGIN_QUALITY_WAIT_SEC
+        self._quality_wait_since: Optional[float] = None
+        self._android_probe_tried: bool = False
+        self._quality_fallback_active: bool = False
+
+    def set_origin_quality_wait_sec(self, sec: float) -> None:
+        self._origin_quality_wait_sec = max(self._DEFAULT_ORIGIN_QUALITY_WAIT_SEC, float(sec))
 
     @property
     def stream_url(self) -> str:
@@ -89,6 +120,9 @@ class StreamURLResolver(AsyncCooperationMixin):
         self._attempts_for_no_stream = 0
         self._consecutive_fail_count = 0
         self._last_fail_sig = ''
+        self._quality_wait_since = None
+        self._android_probe_tried = False
+        self._quality_fallback_active = False
 
     def rotate_routes(self) -> None:
         self.use_alternative_stream = not self.use_alternative_stream
@@ -149,6 +183,7 @@ class StreamURLResolver(AsyncCooperationMixin):
                             params.quality_number,
                             api_platform=params.api_platform,
                             stream_format=params.stream_format,
+                            allow_quality_fallback=self._quality_fallback_active,
                         )
                     )
                     if not params.use_alternative_stream:
@@ -170,8 +205,11 @@ class StreamURLResolver(AsyncCooperationMixin):
                             self._consecutive_fail_count += 1
                         if (
                             not self._should_retry(e)
-                            or self._consecutive_fail_count in (1, 5)
-                            or self._consecutive_fail_count % 10 == 0
+                            or self._consecutive_fail_count in (1, 5, 10)
+                            or (
+                                self._consecutive_fail_count > 10
+                                and self._consecutive_fail_count % 50 == 0
+                            )
                         ):
                             logger.warning(
                                 f'Failed to get live stream url: {repr(e)} '
@@ -186,6 +224,8 @@ class StreamURLResolver(AsyncCooperationMixin):
                 else:
                     self._consecutive_fail_count = 0
                     self._last_fail_sig = ''
+                    self._quality_wait_since = None
+                    self._android_probe_tried = False
                     url, urls = self._try_upgrade_bluray_url(url, urls, params)
                     stream_key = self._stream_name_key(url)
                     now = time.monotonic()
@@ -351,22 +391,62 @@ class StreamURLResolver(AsyncCooperationMixin):
         if extra_wait > 0.0:
             self._stop_event.wait(timeout=extra_wait)
 
+    def _select_fallback_qn_from_exc(self, exc: NoStreamQualityAvailable) -> int:
+        curr_qns = getattr(exc, 'current_qns', []) or []
+        accept_qns = getattr(exc, 'accept_qns', []) or []
+        chosen = self._live._select_fallback_quality(curr_qns, accept_qns)
+        return int(chosen) if chosen is not None else 400
+
     def _before_retry(self, exc: Exception) -> None:
         try:
             raise exc
         except (NoStreamAvailable, NoStreamCodecAvailable, NoStreamFormatAvailable):
+            # Late push / format not ready yet: keep origin-quality wait timer reset
+            self._quality_wait_since = None
+            self._android_probe_tried = False
             self._handle_no_stream_backoff()
-        except NoStreamQualityAvailable:
-            qn = self._stream_param_holder.quality_number
-            if qn == 10000:
+        except NoStreamQualityAvailable as q_exc:
+            active_qn = self._stream_param_holder.real_quality_number
+            if active_qn == 10000:
+                now = time.monotonic()
+                if self._quality_wait_since is None:
+                    self._quality_wait_since = now
+                waited = now - self._quality_wait_since
+
+                if waited >= self._origin_quality_wait_sec:
+                    if not self._android_probe_tried:
+                        self._android_probe_tried = True
+                        if self._stream_param_holder.api_platform != 'android':
+                            self._stream_param_holder.rotate_api_platform()
+                        logger.info(
+                            f'Origin quality (10000) unavailable for '
+                            f'{waited:.0f}s (>= {self._origin_quality_wait_sec:.0f}s); '
+                            'probing android API once for origin quality.'
+                        )
+                        return
+
+                    if self._stream_param_holder.api_platform != 'web':
+                        self._stream_param_holder.rotate_api_platform()
+                    fallback_qn = self._select_fallback_qn_from_exc(q_exc)
+                    self._stream_param_holder.fall_back_quality(fallback_qn)  # type: ignore[arg-type]
+                    self._quality_fallback_active = True
+                    logger.warning(
+                        f'Origin quality (10000) unavailable for {waited:.0f}s; '
+                        f'falling back to qn={fallback_qn} for this session.'
+                    )
+                    return
+
                 logger.debug(
                     f'The original stream quality (10000) is not available '
-                    f'(x{self._consecutive_fail_count})'
+                    f'(x{self._consecutive_fail_count}, waited={waited:.0f}s/'
+                    f'{self._origin_quality_wait_sec:.0f}s)'
                 )
+                self._handle_no_stream_backoff()
+            elif self._quality_fallback_active:
                 self._handle_no_stream_backoff()
             else:
                 logger.info(
-                    f'The specified stream quality ({qn}) is not available, '
+                    f'The specified stream quality ({active_qn}) is not available, '
                     'will using the original stream quality (10000) instead.'
                 )
                 self._stream_param_holder.fall_back_quality()

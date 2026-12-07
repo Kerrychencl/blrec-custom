@@ -8,6 +8,7 @@ import psutil
 from loguru import logger
 
 from . import __prog__, __version__
+from .bili.cookie_monitor import CookieMonitor
 from .bili.helpers import ensure_room_id
 from .core.typing import MetaData
 from .disk_space import SpaceMonitor, SpaceReclaimer
@@ -115,8 +116,10 @@ class Application:
             f"cover_16_9={os.environ.get('BLREC_COVER_16_9_MODE', 'blur')}, "
             f"ipv4={os.environ.get('BLREC_IPV4', '0')}, "
             f'space_threshold={space_gb:.0f}GB, '
-            f'tg_space_notify={tg_space}'
+            f'tg_space_notify={tg_space}, '
+            'cookie_monitor=on'
         )
+        self._cookie_monitor.start()
         self._loading_task = asyncio.create_task(self._task_manager.load_all_tasks())
 
         def callback(future: asyncio.Future) -> None:  # type: ignore
@@ -136,6 +139,9 @@ class Application:
         logger.info('Aborted Application')
 
     async def _exit(self, force: bool = False) -> None:
+        if hasattr(self, '_cookie_monitor'):
+            await self._cookie_monitor.stop()
+            del self._cookie_monitor
         if hasattr(self, '_loading_task'):
             self._loading_task.cancel()
             with suppress(asyncio.CancelledError):
@@ -315,6 +321,7 @@ class Application:
         self._setup_space_reclaimer()
         self._setup_notifiers()
         self._setup_webhooks()
+        self._setup_cookie_monitor()
 
     def _setup_logger(self) -> None:
         self._settings_manager.apply_logging_settings()
@@ -354,6 +361,11 @@ class Application:
         self._webhook_emitter = WebHookEmitter()
         self._settings_manager.apply_webhooks_settings()
         self._webhook_emitter.enable()
+
+    def _setup_cookie_monitor(self) -> None:
+        self._cookie_monitor = CookieMonitor(
+            self._settings_manager, self._telegram_notifier
+        )
 
     def _destroy(self) -> None:
         self._destroy_space_reclaimer()

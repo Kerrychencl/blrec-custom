@@ -266,6 +266,9 @@ class StreamRecorder(
                     stream_format = 'flv'
 
         self._change_impl(stream_format)
+        resolver = getattr(self._impl, '_stream_url_resolver', None)
+        if resolver is not None and hasattr(resolver, 'set_origin_quality_wait_sec'):
+            resolver.set_origin_quality_wait_sec(max(90.0, float(self.fmp4_stream_timeout)))
         await self._impl.start()
 
     async def _do_stop(self) -> None:
@@ -294,13 +297,17 @@ class StreamRecorder(
         available = False  # debounce
         while True:
             try:
-                await self._impl._live.get_live_stream_url(stream_format='fmp4')
+                exists = await self._impl._live.has_stream_format('fmp4')
             except Exception:
                 available = False
                 if time.monotonic() > end_time:
                     return False
             else:
-                if available:
+                if not exists:
+                    available = False
+                    if time.monotonic() > end_time:
+                        return False
+                elif available:
                     return True
                 else:
                     available = True
