@@ -293,6 +293,40 @@ class Live:
             return None
         return hevc_codecs
 
+    async def has_stream_format(
+        self,
+        stream_format: StreamFormat,
+        *,
+        qn: QualityNumber = 10000,
+        api_platform: ApiPlatform = 'web',
+        stream_codec: StreamCodec = 'avc',
+    ) -> bool:
+        streams = await self.get_live_streams(qn, api_platform=api_platform)
+        if not streams:
+            return False
+        formats = extract_formats(streams, stream_format)
+        if not formats:
+            return False
+        codecs = extract_codecs(formats, stream_codec)
+        if not codecs and stream_format == 'fmp4' and stream_codec == 'avc':
+            codecs = extract_codecs(formats, 'hevc')
+        return bool(codecs)
+
+    @staticmethod
+    def _select_fallback_quality(
+        current_qns: List[Any], accept_qns: List[Any]
+    ) -> Optional[QualityNumber]:
+        accept_ints = [int(q) for q in accept_qns if isinstance(q, (int, float))]
+        curr_ints = [int(q) for q in current_qns if isinstance(q, (int, float))]
+        for cand in (400, 250):
+            if cand in accept_ints:
+                return cand  # type: ignore[return-value]
+        if curr_ints:
+            return max(curr_ints)  # type: ignore[return-value]
+        if accept_ints:
+            return max(accept_ints)  # type: ignore[return-value]
+        return None
+
     async def get_live_stream_urls(
         self,
         qn: QualityNumber = 10000,
@@ -300,6 +334,7 @@ class Live:
         api_platform: ApiPlatform = 'web',
         stream_format: StreamFormat = 'flv',
         stream_codec: StreamCodec = 'avc',
+        allow_quality_fallback: bool = False,
     ) -> list[str]:
         streams = await self.get_live_streams(qn, api_platform=api_platform)
         if not streams:
@@ -322,13 +357,41 @@ class Live:
         accept_qns = jsonpath(codecs, '$[*].accept_qn[*]')
         current_qns = jsonpath(codecs, '$[*].current_qn')
         if qn not in accept_qns or not all(q == qn for q in current_qns):
+            hevc_fallback_used = False
             if can_try_hevc and (hevc := self._pick_hevc_codecs(formats, qn)):
                 self._logger.info(
                     f'AVC stream does not offer qn={qn}; falling back to same-quality HEVC stream'
                 )
                 codecs = hevc
-            else:
-                raise NoStreamQualityAvailable(stream_format, stream_codec, qn)
+                hevc_fallback_used = True
+            if not hevc_fallback_used and allow_quality_fallback:
+                fallback_qn = self._select_fallback_quality(current_qns, accept_qns)
+                if fallback_qn is not None:
+                    if all(q == fallback_qn for q in current_qns):
+                        qn = fallback_qn
+                        hevc_fallback_used = True
+                    else:
+                        fb_streams = await self.get_live_streams(
+                            fallback_qn, api_platform=api_platform
+                        )
+                        fb_formats = extract_formats(fb_streams, stream_format) if fb_streams else []
+                        fb_codecs = extract_codecs(fb_formats, stream_codec) if fb_formats else []
+                        if fb_codecs:
+                            codecs = fb_codecs
+                            qn = fallback_qn
+                            hevc_fallback_used = True
+            if not hevc_fallback_used:
+                curr_list = list(current_qns) if current_qns else []
+                accept_list = list(accept_qns) if accept_qns else []
+                exc = NoStreamQualityAvailable(
+                    stream_format,
+                    stream_codec,
+                    qn,
+                    f'current_qn={curr_list}, accept_qn={accept_list}',
+                )
+                exc.current_qns = curr_list  # type: ignore[attr-defined]
+                exc.accept_qns = accept_list  # type: ignore[attr-defined]
+                raise exc
 
         if (
             can_try_hevc

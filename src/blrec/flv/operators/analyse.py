@@ -158,6 +158,9 @@ class Analyser:
         stream_index = -1
 
         def push_metadata() -> None:
+            if stream_index < 0:
+                self._metadatas.on_next(None)
+                return
             try:
                 self._metadatas.on_next(self.make_metadata())
             except Exception as e:
