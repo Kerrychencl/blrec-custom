@@ -34,7 +34,7 @@ class EventEmitter(Generic[_T]):
     # https://news.ycombinator.com/item?id=20824938
     # https://github.com/python/typing/issues/685
     async def _emit(self, name: str, *args: Any, **kwds: Any) -> None:
-        for listener in self._listeners:
+        for listener in tuple(self._listeners):
             with ExceptionSubmitter():
                 coro = getattr(listener, 'on_' + name)
                 await coro(*args, **kwds)

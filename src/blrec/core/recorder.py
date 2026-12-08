@@ -465,8 +465,8 @@ class Recorder(
             self._raw_danmaku_receiver.start()
         self._danmaku_dumper.enable()
         self._danmaku_receiver.start()
-        self._cover_downloader.enable()
         self._stream_recorder.add_listener(self)
+        self._cover_downloader.enable()
 
         await self._prepare()
         if self._stream_available:

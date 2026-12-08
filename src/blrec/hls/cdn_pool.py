@@ -280,22 +280,38 @@ class MultiCDNHostPool:
         if not h:
             return 0.0
         now = self._now()
+        cooldown_log: Optional[Tuple[float, int, float]] = None
         with self._lock:
             item = self._entry(h)
             self._prune_slow_events(item, now)
             prev = self._current_penalty_ms(item, now)
             item.slow_events.append(now)
+            entered_or_extended_cooldown = False
             if len(item.slow_events) >= self._SLOW_COOLDOWN_THRESHOLD:
-                item.slow_cooldown_until = max(
-                    item.slow_cooldown_until, now + self._SLOW_COOLDOWN_SEC
-                )
+                new_until = now + self._SLOW_COOLDOWN_SEC
+                if new_until > item.slow_cooldown_until:
+                    item.slow_cooldown_until = new_until
+                    entered_or_extended_cooldown = True
             added = min(
                 self._SLOW_PENALTY_STEP_MAX_MS,
                 max(self._SLOW_PENALTY_STEP_MIN_MS, float(elapsed_ms) * 0.25),
             )
             item.slow_penalty_ms = min(self._SLOW_PENALTY_MAX_MS, prev + added)
             item.slow_penalty_at = now
-            return item.slow_penalty_ms
+            penalty_ms = item.slow_penalty_ms
+            if entered_or_extended_cooldown:
+                cooldown_log = (
+                    item.slow_cooldown_until - now,
+                    len(item.slow_events),
+                    penalty_ms,
+                )
+        if cooldown_log is not None:
+            cooldown_sec, slow_count, final_penalty = cooldown_log
+            logger.debug(
+                f'MultiCDN slow cooldown for {h}: {cooldown_sec:.0f}s '
+                f'(slow_events={slow_count}, penalty={final_penalty:.0f}ms)'
+            )
+        return penalty_ms
 
     def success(
         self,
@@ -496,10 +512,10 @@ class MultiCDNHostPool:
         current_host: Optional[str],
         count: int = 2,
         *,
-        min_gain_ms: float = 150.0,
+        min_gain_ms: float = 250.0,
         max_ratio: float = 0.6,
     ) -> List[str]:
-        """Return up to `count` hosts, keeping current_host first unless penalized, unhealthy, or clearly slower."""
+        """Return up to `count` hosts, keeping current_host first unless in cooldown, unhealthy, or clearly slower."""
         hosts = self.pick_all()
         cur = (current_host or '').strip().lower()
         limit = max(1, count)
@@ -515,7 +531,7 @@ class MultiCDNHostPool:
                 or cur_item.banned
                 or cur_item.blocked_until > now
                 or not cur_item.proven
-                or self._current_penalty_ms(cur_item, now) > 0.0
+                or self._is_in_slow_cooldown(cur_item, now)
             ):
                 return hosts[:limit]
 
