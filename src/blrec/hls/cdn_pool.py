@@ -255,19 +255,31 @@ class MultiCDNHostPool:
         if not h:
             return 0.0
         now = self._now()
+        cooldown_log: Optional[Tuple[float, int, float]] = None
         with self._lock:
             item = self._entry(h)
             self._prune_slow_events(item, now)
             prev = self._current_penalty_ms(item, now)
             item.slow_events.append(now)
+            entered_or_extended_cooldown = False
             if len(item.slow_events) >= self._SLOW_COOLDOWN_THRESHOLD:
-                item.slow_cooldown_until = max(
-                    item.slow_cooldown_until, now + self._SLOW_COOLDOWN_SEC
-                )
+                new_until = now + self._SLOW_COOLDOWN_SEC
+                if new_until > item.slow_cooldown_until:
+                    item.slow_cooldown_until = new_until
+                    entered_or_extended_cooldown = True
             added = min(self._SLOW_PENALTY_STEP_MAX_MS, max(self._SLOW_PENALTY_STEP_MIN_MS, float(elapsed_ms) * 0.25))
             item.slow_penalty_ms = min(self._SLOW_PENALTY_MAX_MS, prev + added)
             item.slow_penalty_at = now
-            return item.slow_penalty_ms
+            penalty_ms = item.slow_penalty_ms
+            if entered_or_extended_cooldown:
+                cooldown_log = (item.slow_cooldown_until - now, len(item.slow_events), penalty_ms)
+        if cooldown_log is not None:
+            cooldown_sec, slow_count, final_penalty = cooldown_log
+            logger.debug(
+                f'MultiCDN slow cooldown for {h}: {cooldown_sec:.0f}s '
+                f'(slow_events={slow_count}, penalty={final_penalty:.0f}ms)'
+            )
+        return penalty_ms
 
     def success(
         self,
@@ -382,7 +394,7 @@ class MultiCDNHostPool:
         current_host: Optional[str],
         limit: Optional[int],
         *,
-        break_on_penalty: bool,
+        break_on_cooldown: bool,
         min_gain_ms: float,
         max_ratio: float,
     ) -> List[str]:
@@ -397,7 +409,7 @@ class MultiCDNHostPool:
             cur_item = self._health.get(cur)
             best_item = self._health.get(hosts[0])
             if not self._is_healthy(cur_item, now) or (
-                break_on_penalty and self._current_penalty_ms(cur_item, now) > 0.0  # type: ignore[arg-type]
+                break_on_cooldown and self._is_in_slow_cooldown(cur_item, now)  # type: ignore[arg-type]
             ):
                 return clip(hosts)
             if (
@@ -435,7 +447,7 @@ class MultiCDNHostPool:
     ) -> List[str]:
         """Return hosts keeping current_host first unless unhealthy or clearly slower."""
         return self._pick_sticky(
-            current_host, None, break_on_penalty=False, min_gain_ms=min_gain_ms, max_ratio=max_ratio
+            current_host, None, break_on_cooldown=False, min_gain_ms=min_gain_ms, max_ratio=max_ratio
         )
 
     def pick_with_sticky(
@@ -443,12 +455,12 @@ class MultiCDNHostPool:
         current_host: Optional[str],
         count: int = 2,
         *,
-        min_gain_ms: float = 150.0,
+        min_gain_ms: float = 250.0,
         max_ratio: float = 0.6,
     ) -> List[str]:
-        """Return up to `count` hosts, keeping current_host first unless penalized, unhealthy, or clearly slower."""
+        """Return up to `count` hosts, keeping current_host first unless in cooldown, unhealthy, or clearly slower."""
         return self._pick_sticky(
-            current_host, count, break_on_penalty=True, min_gain_ms=min_gain_ms, max_ratio=max_ratio
+            current_host, count, break_on_cooldown=True, min_gain_ms=min_gain_ms, max_ratio=max_ratio
         )
 
     def _unproven_unlocked(self, now: float) -> List[str]:
