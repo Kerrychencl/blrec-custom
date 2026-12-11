@@ -166,7 +166,7 @@ class StreamURLResolver(AsyncCooperationMixin):
                         logger.warning
                         if (
                             not retryable
-                            or cnt in (1, 5, 10)
+                            or cnt == 10
                             or (cnt > 10 and cnt % 50 == 0)
                         )
                         else logger.debug

@@ -1,0 +1,361 @@
+import { Link } from 'react-router-dom';
+import { ExternalLink, Scissors, ScrollText } from 'lucide-react';
+import { BiliImage } from './BiliImage';
+import { isTaskPostprocessing, PostprocessProgress } from './PostprocessProgress';
+import { TaskCardMenu } from './TaskCardMenu';
+import {
+  formatBytes,
+  formatDuration,
+  formatQuality,
+  formatRate,
+  formatRunningStatus,
+  formatStreamFormat,
+} from '../lib/format';
+import type { TaskData } from '../types/api';
+
+export interface TaskActionHandlers {
+  busyRoomIds: ReadonlySet<number>;
+  onToggleMonitor: (task: TaskData) => void;
+  onToggleRecorder: (task: TaskData) => void;
+  onRefreshRoomInfo: (task: TaskData) => void;
+  onCut: (task: TaskData) => void;
+  onOpenSettings: (task: TaskData) => void;
+  onViewLogs: (roomId: number) => void;
+  onRemoveImmediate: (task: TaskData) => void;
+}
+
+interface TaskCardProps extends TaskActionHandlers {
+  task: TaskData;
+  variant: 'featured' | 'compact';
+}
+
+export function TaskCard({
+  task,
+  variant,
+  busyRoomIds,
+  onToggleMonitor,
+  onToggleRecorder,
+  onRefreshRoomInfo,
+  onCut,
+  onOpenSettings,
+  onViewLogs,
+  onRemoveImmediate,
+}: TaskCardProps) {
+  const { user_info: user, room_info: room, task_status: st } = task;
+  const busy = busyRoomIds.has(room.room_id);
+  const isRecording = st.running_status === 'recording';
+  const isPostprocessing = isTaskPostprocessing(st);
+  const isLive = room.live_status === 1;
+  const isStopped = st.running_status === 'stopped' || !st.monitor_enabled;
+
+  if (variant === 'compact') {
+    return (
+      <article
+        className="flex flex-col justify-between gap-3 rounded-lg border p-3 transition-colors"
+        style={{
+          background: isStopped ? 'var(--bg-card-stopped)' : 'var(--bg-surface)',
+          borderColor: isStopped ? 'var(--border-card-stopped)' : 'var(--border-subtle)',
+          boxShadow: isStopped ? 'none' : 'var(--shadow-card)',
+        }}
+      >
+        <div className="flex items-start gap-2.5">
+          <Link to={`/tasks/${room.room_id}`} className="shrink-0">
+            <BiliImage
+              src={user.face}
+              alt={`${user.name} 頭像`}
+              kind="avatar"
+              className={`h-10 w-10 rounded-full object-cover ${isStopped ? 'grayscale opacity-60' : ''}`}
+            />
+          </Link>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2">
+              <Link
+                to={`/tasks/${room.room_id}`}
+                className="truncate text-sm font-semibold no-underline hover:underline"
+                style={{ color: isStopped ? 'var(--text-muted)' : 'var(--text-primary)' }}
+              >
+                {user.name}
+              </Link>
+              <span
+                className="shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold"
+                style={{
+                  background: isStopped ? 'var(--bg-hover)' : 'transparent',
+                  color: isStopped
+                    ? 'var(--text-muted)'
+                    : isLive
+                      ? 'var(--live)'
+                      : 'var(--ok)',
+                }}
+              >
+                {isStopped ? '已停止' : isLive ? '直播中・未錄' : formatRunningStatus(st.running_status)}
+              </span>
+            </div>
+            <p
+              className="mt-0.5 truncate text-xs"
+              style={{ color: isStopped ? 'var(--text-muted)' : 'var(--text-secondary)' }}
+              title={room.title}
+            >
+              {room.title || '（無標題）'}
+            </p>
+            <div
+              className="mt-1 flex flex-wrap items-center gap-x-2 text-xs"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <span className="font-mono-num">#{room.room_id}</span>
+              <span>{room.area_name || room.parent_area_name}</span>
+            </div>
+          </div>
+        </div>
+
+        {isPostprocessing && <PostprocessProgress status={st} />}
+
+        {/* Footer: Recorder switch on left; Logs + Three-dots menu on right */}
+        <div
+          className="flex items-center justify-between gap-2 border-t pt-2.5"
+          style={{ borderColor: isStopped ? 'var(--border-card-stopped)' : 'var(--border-subtle)' }}
+        >
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={st.recorder_enabled}
+              aria-label={`${user.name} 錄製開關`}
+              disabled={busy}
+              onClick={() => onToggleRecorder(task)}
+              title={st.recorder_enabled ? '點擊關閉自動錄製' : '點擊開啟自動錄製'}
+              className="app-switch app-switch-live disabled:opacity-50"
+            >
+              <span className="app-switch-thumb" />
+            </button>
+            <span
+              className="text-xs font-medium"
+              style={{ color: isStopped ? 'var(--text-muted)' : 'var(--text-secondary)' }}
+            >
+              錄製
+            </span>
+          </div>
+
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => onViewLogs(room.room_id)}
+              title="查看該房日誌"
+              aria-label={`查看 ${user.name} 日誌`}
+              className="flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)]"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <ScrollText aria-hidden="true" className="h-4 w-4" />
+            </button>
+            <TaskCardMenu
+              task={task}
+              busy={busy}
+              onToggleMonitor={onToggleMonitor}
+              onRefreshRoomInfo={onRefreshRoomInfo}
+              onOpenSettings={onOpenSettings}
+              onRemoveImmediate={onRemoveImmediate}
+            />
+          </div>
+        </div>
+      </article>
+    );
+  }
+
+  /* Featured Card: Recording or Postprocessing */
+  const statusColor = isRecording ? 'var(--live)' : 'var(--warn)';
+
+  return (
+    <article
+      className="flex flex-col rounded-lg border"
+      style={{
+        background: 'var(--bg-surface)',
+        borderColor: 'var(--border-subtle)',
+        borderLeftWidth: '3px',
+        borderLeftColor: statusColor,
+        boxShadow: 'var(--shadow-card)',
+      }}
+    >
+      {/* Top Row: Cover + Identity (no badge blocking cover, enlarged title > streamer name, no CDN host) */}
+      <div className="flex gap-3 p-3.5 pb-3">
+        <Link
+          to={`/tasks/${room.room_id}`}
+          className="relative aspect-video w-32 shrink-0 overflow-hidden rounded sm:w-36"
+          style={{ background: 'var(--bg-subtle)' }}
+        >
+          <BiliImage
+            src={room.cover}
+            alt={`${user.name} 直播封面`}
+            kind="cover"
+            className="h-full w-full object-cover"
+          />
+        </Link>
+
+        <div className="flex min-w-0 flex-1 flex-col justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <BiliImage
+                src={user.face}
+                alt={`${user.name} 頭像`}
+                kind="avatar"
+                className="h-6 w-6 shrink-0 rounded-full object-cover"
+              />
+              <Link
+                to={`/tasks/${room.room_id}`}
+                className="truncate text-sm font-semibold no-underline hover:underline"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {user.name}
+              </Link>
+              <a
+                href={`https://live.bilibili.com/${room.room_id}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="前往 Bilibili 直播間"
+                aria-label={`開啟 ${user.name} 的 Bilibili 直播間`}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <ExternalLink aria-hidden="true" className="h-4 w-4" />
+              </a>
+            </div>
+            <p
+              className="mt-1.5 line-clamp-2 text-base font-bold leading-snug"
+              style={{ color: 'var(--text-primary)' }}
+              title={room.title}
+            >
+              {room.title}
+            </p>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+            <span className="font-mono-num">#{room.room_id}</span>
+            {st.real_quality_number && (
+              <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                {formatQuality(st.real_quality_number)}
+              </span>
+            )}
+            {st.real_stream_format && (
+              <span className="font-mono-num font-medium" style={{ color: 'var(--text-secondary)' }}>
+                {formatStreamFormat(st.real_stream_format)}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Telemetry Row */}
+      <div
+        className="grid grid-cols-4 gap-2 border-t px-3.5 py-2.5 text-center"
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
+        <div>
+          <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            時長
+          </div>
+          <div className="font-mono-num mt-0.5 text-xs font-semibold sm:text-sm">
+            {formatDuration(st.rec_elapsed)}
+          </div>
+        </div>
+        <div>
+          <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            寫入
+          </div>
+          <div className="font-mono-num mt-0.5 text-xs font-semibold sm:text-sm">
+            {formatRate(st.rec_rate)}
+          </div>
+        </div>
+        <div>
+          <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            大小
+          </div>
+          <div className="font-mono-num mt-0.5 text-xs font-semibold sm:text-sm">
+            {formatBytes(st.rec_total)}
+          </div>
+        </div>
+        <div>
+          <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            彈幕
+          </div>
+          <div className="font-mono-num mt-0.5 text-xs font-semibold sm:text-sm">
+            {st.danmu_total.toLocaleString()}
+          </div>
+        </div>
+      </div>
+
+      {/* Real Postprocessing Progress */}
+      {isPostprocessing && (
+        <div className="border-t px-3.5 py-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
+          <PostprocessProgress status={st} />
+        </div>
+      )}
+
+      {/* Action Footer */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 border-t px-3.5 py-2"
+        style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
+      >
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={st.recorder_enabled}
+              aria-label={`${user.name} 錄製開關`}
+              disabled={busy}
+              onClick={() => onToggleRecorder(task)}
+              title={st.recorder_enabled ? '點擊關閉錄製' : '點擊開啟錄製'}
+              className="app-switch app-switch-live disabled:opacity-50"
+            >
+              <span className="app-switch-thumb" />
+            </button>
+            <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+              錄製
+            </span>
+          </div>
+
+          {isRecording && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onCut(task)}
+              title="手動立即分段"
+              className="flex h-7 items-center gap-1 rounded border px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+            >
+              <Scissors aria-hidden="true" className="h-3.5 w-3.5" />
+              分段
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => onViewLogs(room.room_id)}
+            title="查看該房即時日誌"
+            aria-label={`查看 ${user.name} 日誌`}
+            className="flex h-7 items-center gap-1 rounded px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <ScrollText aria-hidden="true" className="h-3.5 w-3.5" />
+            日誌
+          </button>
+          <Link
+            to={`/tasks/${room.room_id}`}
+            className="flex h-7 items-center rounded px-2 text-xs font-medium no-underline transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            詳情
+          </Link>
+          <TaskCardMenu
+            task={task}
+            busy={busy}
+            onToggleMonitor={onToggleMonitor}
+            onRefreshRoomInfo={onRefreshRoomInfo}
+            onOpenSettings={onOpenSettings}
+            onRemoveImmediate={onRemoveImmediate}
+          />
+        </div>
+      </div>
+    </article>
+  );
+}

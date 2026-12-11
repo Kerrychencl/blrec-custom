@@ -1,0 +1,176 @@
+import type {
+  AppInfo,
+  AppStatus,
+  DanmakuFileDetail,
+  LogFilesResponse,
+  LogTailResponse,
+  ResponseMessage,
+  Settings,
+  StreamProfile,
+  TaskData,
+  TaskOptions,
+  TaskParam,
+  VideoFileDetail,
+} from '../types/api';
+
+export class ApiError extends Error {
+  status: number;
+  detail?: unknown;
+
+  constructor(message: string, status: number, detail?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+function resolveApiUrl(path: string): string {
+  const clean = path.replace(/^\/+/, '');
+  return new URL(clean, document.baseURI).toString();
+}
+
+export function resolveWsUrl(path: string): string {
+  const httpUrl = resolveApiUrl(path);
+  return httpUrl.replace(/^http/, 'ws');
+}
+
+function getStoredApiKey(): string {
+  try {
+    return localStorage.getItem('app-api-key') || '';
+  } catch {
+    return '';
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const apiKey = getStoredApiKey();
+  const res = await fetch(resolveApiUrl(path), {
+    ...init,
+    headers: {
+      ...(apiKey ? { 'X-API-KEY': apiKey } : {}),
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.headers ?? {}),
+    },
+  });
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+
+  const text = await res.text();
+  let parsed: unknown = undefined;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text;
+    }
+  }
+
+  if (!res.ok) {
+    let msg = `請求失敗 (${res.status})`;
+    if (parsed && typeof parsed === 'object') {
+      const rec = parsed as Record<string, unknown>;
+      if (typeof rec.message === 'string' && rec.message) msg = rec.message;
+      else if (typeof rec.detail === 'string' && rec.detail) msg = rec.detail;
+      else if (Array.isArray(rec.detail) && rec.detail.length > 0) {
+        const first = rec.detail[0] as Record<string, unknown>;
+        msg = typeof first?.msg === 'string' ? first.msg : JSON.stringify(rec.detail);
+      }
+    }
+    throw new ApiError(msg, res.status, parsed);
+  }
+
+  return parsed as T;
+}
+
+export const api = {
+  /* App */
+  getAppStatus: () => request<AppStatus>('/api/v1/app/status'),
+  getAppInfo: () => request<AppInfo>('/api/v1/app/info'),
+  restartApp: () => request<ResponseMessage>('/api/v1/app/restart', { method: 'POST' }),
+  exitApp: () => request<void>('/api/v1/app/exit', { method: 'POST' }),
+
+  /* Update */
+  getLatestVersion: () => request<string>('/api/v1/update/version/latest'),
+
+  /* Tasks */
+  getAllTasks: () => request<TaskData[]>('/api/v1/tasks/data?page=1&size=100&select=all'),
+  getTaskData: (roomId: number) => request<TaskData>(`/api/v1/tasks/${roomId}/data`),
+  getTaskParam: (roomId: number) => request<TaskParam>(`/api/v1/tasks/${roomId}/param`),
+  getTaskMetadata: (roomId: number) => request<Record<string, unknown>>(`/api/v1/tasks/${roomId}/metadata`),
+  getTaskProfile: (roomId: number) => request<StreamProfile>(`/api/v1/tasks/${roomId}/profile`),
+  getTaskVideos: (roomId: number) => request<VideoFileDetail[]>(`/api/v1/tasks/${roomId}/videos`),
+  getTaskDanmakus: (roomId: number) => request<DanmakuFileDetail[]>(`/api/v1/tasks/${roomId}/danmakus`),
+
+  updateAllTaskInfos: () => request<ResponseMessage>('/api/v1/tasks/info', { method: 'POST' }),
+  updateTaskInfo: (roomId: number) => request<ResponseMessage>(`/api/v1/tasks/${roomId}/info`, { method: 'POST' }),
+
+  addTask: (roomId: number) =>
+    request<ResponseMessage<{ room_id: number }>>(`/api/v1/tasks/${roomId}`, { method: 'POST' }),
+  removeTask: (roomId: number) =>
+    request<ResponseMessage>(`/api/v1/tasks/${roomId}`, { method: 'DELETE' }),
+
+  startTask: (roomId: number) =>
+    request<ResponseMessage>(`/api/v1/tasks/${roomId}/start`, { method: 'POST' }),
+  stopTask: (roomId: number, force = false) =>
+    request<ResponseMessage>(`/api/v1/tasks/${roomId}/stop`, {
+      method: 'POST',
+      body: JSON.stringify({ force, background: true }),
+    }),
+  startAllTasks: () => request<ResponseMessage>('/api/v1/tasks/start', { method: 'POST' }),
+  stopAllTasks: (force = false) =>
+    request<ResponseMessage>('/api/v1/tasks/stop', {
+      method: 'POST',
+      body: JSON.stringify({ force, background: true }),
+    }),
+
+  enableRecorder: (roomId: number) =>
+    request<ResponseMessage>(`/api/v1/tasks/${roomId}/recorder/enable`, { method: 'POST' }),
+  disableRecorder: (roomId: number, force = false) =>
+    request<ResponseMessage>(`/api/v1/tasks/${roomId}/recorder/disable`, {
+      method: 'POST',
+      body: JSON.stringify({ force, background: true }),
+    }),
+
+  cutStream: (roomId: number) =>
+    request<ResponseMessage>(`/api/v1/tasks/${roomId}/cut`, { method: 'POST' }),
+
+  /* Logs */
+  getLogFiles: (limit = 50) => request<LogFilesResponse>(`/api/v1/logs/files?limit=${limit}`),
+  getLogTail: (params: { file?: string; lines?: number; level?: string; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params.file) qs.set('file', params.file);
+    if (params.lines) qs.set('lines', String(params.lines));
+    if (params.level) qs.set('level', params.level);
+    if (params.q) qs.set('q', params.q);
+    return request<LogTailResponse>(`/api/v1/logs/tail?${qs.toString()}`);
+  },
+
+  /* Settings */
+  getSettings: () => request<Settings>('/api/v1/settings'),
+  patchSettings: (payload: Record<string, unknown>) =>
+    request<Partial<Settings>>('/api/v1/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  getTaskOptions: (roomId: number) => request<TaskOptions>(`/api/v1/settings/tasks/${roomId}`),
+  patchTaskOptions: (roomId: number, payload: Partial<TaskOptions>) =>
+    request<TaskOptions>(`/api/v1/settings/tasks/${roomId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  /* Validation */
+  validateDir: (path: string) =>
+    request<ResponseMessage>('/api/v1/validation/dir', {
+      method: 'POST',
+      body: JSON.stringify({ path }),
+    }),
+  validateCookie: (cookie: string) =>
+    request<ResponseMessage<{ mid?: number; uname?: string }>>('/api/v1/validation/cookie', {
+      method: 'POST',
+      body: JSON.stringify({ cookie }),
+    }),
+};

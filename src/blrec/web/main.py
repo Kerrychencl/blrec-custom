@@ -18,7 +18,7 @@ from blrec.web.middlewares.route_redirect import RouteRedirectMiddleware
 
 from ..application import Application
 from . import security
-from .routers import application, settings, tasks, update, validation, websockets
+from .routers import application, logs, settings, tasks, update, validation, websockets
 from .schemas import ResponseMessage
 
 _env_settings = EnvSettings()
@@ -81,7 +81,7 @@ async def on_shuntdown() -> None:
     await app.exit()
 
 
-for _mod in (tasks, settings, application, validation, websockets, update):
+for _mod in (tasks, settings, application, validation, websockets, update, logs):
     _mod.app = app  # type: ignore[attr-defined]
     api.include_router(_mod.router)  # type: ignore[attr-defined]
 

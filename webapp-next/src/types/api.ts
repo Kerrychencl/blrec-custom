@@ -1,0 +1,371 @@
+export type StreamFormat = 'flv' | 'ts' | 'fmp4';
+export type RecordingMode = 'standard' | 'raw';
+export type QualityNumber = 20000 | 10000 | 401 | 400 | 250 | 150 | 80;
+export type CoverSaveStrategy = 'default' | 'dedup';
+export type DeleteStrategy = 'auto' | 'safe' | 'never';
+export type LogLevel = 'TRACE' | 'DEBUG' | 'INFO' | 'SUCCESS' | 'WARNING' | 'ERROR' | 'CRITICAL';
+
+export type RunningStatus = 'stopped' | 'waiting' | 'recording' | 'remuxing' | 'injecting';
+export type PostprocessorStatus = 'waiting' | 'remuxing' | 'injecting';
+
+export interface ResponseMessage<T = Record<string, unknown>> {
+  code: number;
+  message: string;
+  data?: T;
+}
+
+export interface AppStatus {
+  cpu_percent: number;
+  memory_percent: number;
+  num_threads: number;
+}
+
+export interface AppInfo {
+  name: string;
+  version: string;
+  pid: number;
+  ppid: number;
+  create_time: number;
+  cwd: string;
+  exe: string;
+  cmdline: string[];
+}
+
+export interface UserInfo {
+  name: string;
+  gender: string;
+  face: string;
+  uid: number;
+}
+
+export interface RoomInfo {
+  uid: number;
+  room_id: number;
+  short_room_id: number;
+  area_id: number;
+  area_name: string;
+  parent_area_id: number;
+  parent_area_name: string;
+  live_status: 0 | 1 | 2;
+  live_start_time: number;
+  online: number;
+  title: string;
+  cover: string;
+  tags: string;
+  description: string;
+}
+
+export interface Progress {
+  count: number;
+  total: number;
+}
+
+export interface TaskStatus {
+  monitor_enabled: boolean;
+  recorder_enabled: boolean;
+  running_status: RunningStatus;
+  stream_url: string;
+  stream_host: string;
+  dl_total: number;
+  dl_rate: number;
+  rec_elapsed: number;
+  rec_total: number;
+  rec_rate: number;
+  danmu_total: number;
+  danmu_rate: number;
+  real_stream_format: StreamFormat | null;
+  real_quality_number: QualityNumber | null;
+  recording_path: string | null;
+  postprocessor_status: PostprocessorStatus;
+  postprocessing_path: string | null;
+  postprocessing_progress: Progress | null;
+}
+
+export interface TaskData {
+  user_info: UserInfo;
+  room_info: RoomInfo;
+  task_status: TaskStatus;
+}
+
+export interface TaskParam {
+  out_dir: string;
+  path_template: string;
+  filesize_limit: number;
+  duration_limit: number;
+  base_api_urls: string[];
+  base_live_api_urls: string[];
+  base_play_info_api_urls: string[];
+  user_agent: string;
+  cookie: string;
+  danmu_uname: boolean;
+  record_gift_send: boolean;
+  record_free_gifts: boolean;
+  record_guard_buy: boolean;
+  record_super_chat: boolean;
+  save_raw_danmaku: boolean;
+  stream_format: StreamFormat;
+  recording_mode: RecordingMode;
+  quality_number: QualityNumber;
+  fmp4_stream_timeout: number;
+  read_timeout: number;
+  disconnection_timeout: number | null;
+  buffer_size: number;
+  save_cover: boolean;
+  cover_save_strategy: CoverSaveStrategy;
+  remux_to_mp4: boolean;
+  inject_extra_metadata: boolean;
+  delete_source: DeleteStrategy;
+}
+
+export interface StreamProfileStream {
+  index?: number;
+  codec_name?: string;
+  codec_long_name?: string;
+  profile?: string;
+  codec_type?: 'video' | 'audio' | string;
+  width?: number;
+  height?: number;
+  pix_fmt?: string;
+  r_frame_rate?: string;
+  avg_frame_rate?: string;
+  bit_rate?: string;
+  sample_rate?: string;
+  channels?: number;
+  channel_layout?: string;
+  [key: string]: unknown;
+}
+
+export interface StreamProfile {
+  streams?: StreamProfileStream[];
+  format?: {
+    format_name?: string;
+    format_long_name?: string;
+    nb_streams?: number;
+    probe_score?: number;
+    tags?: Record<string, string | undefined>;
+    [key: string]: unknown;
+  };
+}
+
+export interface VideoFileDetail {
+  path: string;
+  size: number;
+  status: 'recording' | 'remuxing' | 'injecting' | 'completed' | 'missing' | 'unknown';
+}
+
+export interface DanmakuFileDetail {
+  path: string;
+  size: number;
+  status: 'recording' | 'completed' | 'missing' | 'unknown';
+}
+
+export interface LogFileInfo {
+  name: string;
+  size: number;
+  mtime: string;
+}
+
+export interface LogFilesResponse {
+  log_dir: string;
+  files: LogFileInfo[];
+}
+
+export interface LogEntry {
+  ts: string;
+  level: string;
+  source: string;
+  room_id: string;
+  text: string;
+  raw: string;
+}
+
+export interface LogTailResponse {
+  file: string;
+  size: number;
+  mtime: string;
+  total_returned: number;
+  entries: LogEntry[];
+}
+
+/* ---------- Settings (camelCase JSON per Pydantic alias_generator) ---------- */
+
+export type Nullable<T> = { [K in keyof T]?: T[K] | null };
+
+export interface OutputSettings {
+  outDir: string;
+  pathTemplate: string;
+  filesizeLimit: number;
+  durationLimit: number;
+}
+
+export type OutputOptions = Nullable<Omit<OutputSettings, 'outDir'>>;
+
+export interface LoggingSettings {
+  logDir: string;
+  consoleLogLevel: LogLevel;
+  backupCount: number;
+}
+
+export interface BiliApiSettings {
+  baseApiUrls: string[];
+  baseLiveApiUrls: string[];
+  basePlayInfoApiUrls: string[];
+}
+
+export interface HeaderSettings {
+  userAgent: string;
+  cookie: string;
+}
+
+export type HeaderOptions = Nullable<HeaderSettings>;
+
+export interface DanmakuSettings {
+  danmuUname: boolean;
+  recordGiftSend: boolean;
+  recordFreeGifts: boolean;
+  recordGuardBuy: boolean;
+  recordSuperChat: boolean;
+  saveRawDanmaku: boolean;
+}
+
+export type DanmakuOptions = Nullable<DanmakuSettings>;
+
+export interface RecorderSettings {
+  streamFormat: StreamFormat;
+  recordingMode: RecordingMode;
+  qualityNumber: QualityNumber;
+  fmp4StreamTimeout: number;
+  readTimeout: number;
+  disconnectionTimeout: number;
+  bufferSize: number;
+  saveCover: boolean;
+  coverSaveStrategy: CoverSaveStrategy;
+}
+
+export type RecorderOptions = Nullable<RecorderSettings>;
+
+export interface PostprocessingSettings {
+  remuxToMp4: boolean;
+  injectExtraMetadata: boolean;
+  deleteSource: DeleteStrategy;
+}
+
+export type PostprocessingOptions = Nullable<PostprocessingSettings>;
+
+export interface SpaceSettings {
+  checkInterval: number;
+  spaceThreshold: number;
+  recycleRecords: boolean;
+}
+
+export interface MessageTemplateFields {
+  beganMessageType: string;
+  beganMessageTitle: string;
+  beganMessageContent: string;
+  endedMessageType: string;
+  endedMessageTitle: string;
+  endedMessageContent: string;
+  spaceMessageType: string;
+  spaceMessageTitle: string;
+  spaceMessageContent: string;
+  errorMessageType: string;
+  errorMessageTitle: string;
+  errorMessageContent: string;
+}
+
+export interface NotificationCommonFields extends MessageTemplateFields {
+  enabled: boolean;
+  notifyBegan: boolean;
+  notifyEnded: boolean;
+  notifyError: boolean;
+  notifySpace: boolean;
+}
+
+export interface EmailNotificationSettings extends NotificationCommonFields {
+  srcAddr: string;
+  dstAddr: string;
+  authCode: string;
+  smtpHost: string;
+  smtpPort: number;
+}
+
+export interface ServerchanNotificationSettings extends NotificationCommonFields {
+  sendkey: string;
+}
+
+export interface PushdeerNotificationSettings extends NotificationCommonFields {
+  server: string;
+  pushkey: string;
+}
+
+export interface PushplusNotificationSettings extends NotificationCommonFields {
+  token: string;
+  topic: string;
+}
+
+export interface TelegramNotificationSettings extends NotificationCommonFields {
+  token: string;
+  chatid: string;
+  server: string;
+}
+
+export interface BarkNotificationSettings extends NotificationCommonFields {
+  server: string;
+  pushkey: string;
+}
+
+export interface WebhookEventSettings {
+  liveBegan: boolean;
+  liveEnded: boolean;
+  roomChange: boolean;
+  recordingStarted: boolean;
+  recordingFinished: boolean;
+  recordingCancelled: boolean;
+  videoFileCreated: boolean;
+  videoFileCompleted: boolean;
+  danmakuFileCreated: boolean;
+  danmakuFileCompleted: boolean;
+  rawDanmakuFileCreated: boolean;
+  rawDanmakuFileCompleted: boolean;
+  coverImageDownloaded: boolean;
+  videoPostprocessingCompleted: boolean;
+  postprocessingCompleted: boolean;
+  spaceNoEnough: boolean;
+  errorOccurred: boolean;
+}
+
+export interface WebhookSettings extends WebhookEventSettings {
+  url: string;
+}
+
+export interface TaskOptions {
+  output: OutputOptions;
+  header: HeaderOptions;
+  danmaku: DanmakuOptions;
+  recorder: RecorderOptions;
+  postprocessing: PostprocessingOptions;
+}
+
+export interface Settings {
+  version: string;
+  output: OutputSettings;
+  logging: LoggingSettings;
+  biliApi: BiliApiSettings;
+  header: HeaderSettings;
+  danmaku: DanmakuSettings;
+  recorder: RecorderSettings;
+  postprocessing: PostprocessingSettings;
+  space: SpaceSettings;
+  emailNotification: EmailNotificationSettings;
+  serverchanNotification: ServerchanNotificationSettings;
+  pushdeerNotification: PushdeerNotificationSettings;
+  pushplusNotification: PushplusNotificationSettings;
+  telegramNotification: TelegramNotificationSettings;
+  barkNotification: BarkNotificationSettings;
+  webhooks: WebhookSettings[];
+}
+
+export interface LiveEventMessage {
+  type: string;
+  data: Record<string, unknown>;
+}
