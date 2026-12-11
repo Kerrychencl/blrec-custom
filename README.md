@@ -1,268 +1,197 @@
-# Bilibili Live Streaming Recorder (**blrec-custom-slim**)
+# Bilibili Live Streaming Recorder (blrec-custom)
 
-这是一个前后端分离的 B 站直播录制工具。前端使用了响应式设计，可适应不同的屏幕尺寸；后端是用 Python 写的，可以跨平台运行。
+基於 [acgnhiki/blrec](https://github.com/acgnhiki/blrec)（`v2.0.0-beta.5`）深度翻新與強化穩定性的 B 站直播自動錄製工具（目前版本 **`v3.0.0`**，主分支 `custom-slim`）。
 
-这个工具是自动化的，会自动完成直播的录制, 在出现未处理异常时会发送通知，空间不足能够自动回收空间，还有详细日志记录，因此可以长期无人值守运行在服务器上。
+支援自動開播錄製、同步彈幕、無縫拼接、自動轉檔、硬碟空間回收與事件通知；本版特別重做全站繁體中文網頁控制台並內建即時日誌檢視，即使在背景常駐（無黑窗）掛機，也能只靠瀏覽器一眼掌握多個直播間的即時狀態。
 
-## 屏幕截图
+## 畫面預覽
 
 ![webapp](https://github.com/user-attachments/assets/10ae92be-aa27-4c14-861f-57e441b58ee2)
 
-![terminal](https://user-images.githubusercontent.com/33854576/128959819-70d72937-65da-4c15-b61c-d2da65bf42be.png)
+---
 
-## 功能
+## 本版（`blrec-custom v3.0.0`）核心強化
 
-- 自动完成直播录制
-- 同步保存弹幕
-- 自动修复时间戳问题：跳变、反跳等。
-- 直播流参数改变自动分割文件，避免出现花屏等问题。
-- 流中断自动拼接且支持 **无缝** 拼接，不会因网络中断而使录播文件片段化。
-- `flv` 文件添加关键帧等元数据，使定位播放和拖进度条不会卡顿。
-- 可选录制的画质
-- 可自定义文件保存路径和文件名
-- 支持按文件大小或时长分割文件
-- 支持转换 `flv` 为 `mp4` 格式（需要安装 `ffmpeg`）
-- 硬盘空间检测并支持空间不足自动删除旧录播文件。
-- 事件通知（支持邮箱、`ServerChan`、`PushDeer`、`pushplus`、`Telegram`、`Bark` ）
-- `Webhook`（可配合 `REST API` 实现录制控制，录制完成后压制、上传等自定义需求）
+### 全新繁體中文網頁介面與無黑窗監看
+- **現代化網頁翻新**：以 React + TypeScript + Tailwind CSS 全新重構（`webapp-next/`），靜態檔案由舊版超過 1,600 個精簡為 3 個；預設深色並支援深色／淺色主題切換與偏好記憶。
+- **頂部全域總覽條**：常駐顯示錄製中台數、後處理中台數、總寫入速度、CPU 與記憶體使用率，右上角集中收納近期警告／錯誤快報與重啟／結束選單。
+- **盯台總覽雙視圖**：
+  - **狀態分區卡片視圖**：錄製中與後處理中房間自動置頂呈現時長、寫入速度、檔案大小、彈幕數、實測畫質與後處理進度條；待機與已停止房間以緊湊卡片呈現，並嚴格保留設定順序不再跳動。
+  - **精簡清單視圖**：一列一個房間對齊即時數據，預設直接展開目前線路主機與串流格式（FLV／fMP4）。
+- **防誤觸操作與完整設定**：支援一次批量貼上多個房間號或直播間網址新增房間、三層橫向確認刪除；新版單房詳情捨棄重型折線圖改用簡潔數據卡片；完整保留 10 大類系統設定與單房覆寫（繼承欄位預設鎖定防誤改，內建目錄與 Cookie 驗證）。
+- **內建網頁即時日誌（取代黑窗）**：新增即時日誌頁面（`/logs`）與日誌查詢介面，支援切換歷史 `.log` 檔、依等級過濾（全部／INFO+／WARNING+／ERROR）、房間號與關鍵字搜尋、自動輪詢與自動捲底。
+
+### 串流錄製與長期掛機穩定性強化
+- **Multi-CDN 智慧選路與對沖下載**：參考 [Bilibili-thread-ripper](https://github.com/MrTangLuyao/Bilibili-thread-ripper) 設計，依實際分片總耗時動態排序各節點，支援海外節點優先、雙階段對沖請求、慢速節點冷卻與防頻繁抖動切換。
+- **HEVC 智慧切換與 404 熔斷**：支援指定房間自動嘗試同畫質 HEVC 串流，並以串流編號綁定 404 連續失敗冷卻門檻（開播／下播自動重置）。
+- **畫質回退、FLV 防護與後處理保底**：補上畫質自動回退、FLV 分析保護，以及停止任務時避免漏掉後處理（轉封裝／寫入中繼資料）的修正。
+- **取流節流與日誌降噪**：取流連續失敗時採階梯式拉長重試間隔並折疊重複警告；串流結束後的殘留 ENDLIST 改為持續跳過並降級除錯日誌；修復下播空窗期重複觸發事件與通知的問題。
+- **Cookie 到期主動監控**：定時檢測 Bilibili Cookie 有效狀態，即將失效或已失效時主動提醒，避免無聲降畫質。
+- **防卡死與彈幕重連加固**：封面與彈幕改為非阻塞鎖避免多房互卡；修復停錄佇列阻塞、彈幕半開死連線、冷門房間重連觸頂失聯，以及漏片彈幕時間軸異常跳動。
+- **封面自動 16:9 與轉檔安全**：因應部分直播封面非 16:9 的狀況（[相關說明](https://www.bilibili.com/video/BV1R9hd6aEwG/)），自動透過 FFmpeg 將非 16:9 封面補齊為 16:9（逾時則降級保留原圖）；轉封裝參數與子行程回收加固，免疫特殊字元路徑與殘留程序。
+- **繁體化通知與程式碼瘦身**：全套通知範本改為原生繁體中文；去重整併核心模組（程式碼精簡約 19%），並於啟動時輸出關鍵參數摘要與規範退出碼，方便搭配外部看門狗腳本自動重啟。
 
 ---
-### 個人客製與穩定性強化（`custom-stable-slim` 分支）
 
-> 以下為本 Fork 基於 `v2.0.0-beta.5` 新增的個人向優化。
+## 基礎功能
 
-* **重做前端**：使用gemini neon重新翻修了整個前端樣式。
-* **瘦身**：基於 custom-stable 分支進行一次瘦身，約減少18%左右的代碼。
-* **前端台灣繁體漢化**：將前端與通知內容都改為繁體中文+台灣本土化用語。 
-* **Multi-CDN 智慧選路與對沖下載**：仿 [Threadripper](https://github.com/MrTangLuyao/Bilibili-thread-ripper)，透過比較各個CDN，選出當前的最佳路線進行錄製，以實際分片總耗時（`total_ms`）作為主排序依據，支援海外節點優先與雙階段對沖請求，減少慢節點搶佔與頻繁切換。
-* **HEVC 智慧切換與 404 熔斷保護**：支援在指定房間遇到二壓或純 HEVC 推流時自動嘗試同畫質 HEVC，並將 404 冷卻綁定至當前串流編號，開播與下播自動重置。
-* **取流階梯退避與下播防重**：取流連續失敗時自動拉長重試間隔並折疊重複警告，降低觸發風控風險；修復下播空窗期重複觸發事件與通知的問題。
-* **長期掛機與彈幕重連加固**：將封面與彈幕寫入鎖改為 `asyncio.Lock` 避免多房卡死；修復佇列滿載停錄阻塞、彈幕半開死連線及冷門房間重連次數觸頂失聯的問題。
-* **彈幕時間軸與轉檔安全優化**：修正漏片彈幕時間軸累計並加入異常大跳號保護；`ffmpeg` 轉封裝改用安全參數列表（免疫特殊字元路徑），超時或停錄時強制回收子行程。
-* **封面 16:9 處理與運行診斷**：因應近期直播錄製提取的封面不再是 16:9（[已有主播提到這個狀況](https://www.bilibili.com/video/BV1R9hd6aEwG/)），因此新增了透過 ffmpeg 自動將非 16:9 封面轉為 16:9 的支援，若轉檔超時也會自動降級保留原圖。此外，啟動日誌現在會輸出關鍵運行參數摘要，並進一步規範了退出碼，方便搭配外部看門狗腳本實現閃退自動重啟。
-* **無頭(headless)模式**：沒有後端的終端存在，只透過前端查看錄製狀態。
-  
+- 自動偵測開播並完成直播錄製，同步保存彈幕
+- 自動修復時間軸跳變、反跳；串流參數改變時自動分段，避免花屏
+- 串流中斷自動無縫拼接，降低錄播檔案碎片化
+- 自動為 `flv` 寫入關鍵幀等中繼資料，播放拖曳進度條不卡頓
+- 可選錄製畫質、自訂儲存路徑與檔名、依檔案大小或時長自動分段
+- 支援透過 `ffmpeg` 自動將錄播轉封裝為 `mp4`
+- 硬碟空間偵測，空間不足時自動清理舊錄播檔
+- 事件通知（支援 Email、`ServerChan`、`PushDeer`、`pushplus`、`Telegram`、`Bark`）
+- `Webhook`（可搭配 `REST API` 自訂錄製控制、壓制或上傳流程）
 
-## 前提条件
+---
 
-    Python 3.8+
-    ffmpeg、 ffprobe
+## 安裝與升級
 
-## 安装
+### 1. Windows 免安裝綠色版（推薦）
 
-- 通过 pip 或者 pipx 安装
+支援 Windows 10+ 或 Windows Server 2016+，壓縮包已內建獨立 Python 執行環境與 `ffmpeg`，免額外安裝環境。
 
-    `pip install blrec` 或者 `pipx install blrec`
+- **首次安裝**：
+  1. 前往 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載 `blrec-custom-v3.0.0-win64.zip`。
+  2. 解壓縮後執行 `run.bat`（或直接執行 `run.ps1`）。
+  3. 瀏覽器會自動開啟 `http://localhost:2233`。
+- **從舊版升級**：
+  1. 先完整關閉舊版程式，避免連接埠衝突。
+  2. 將舊目錄中的 `settings.toml` 複製到新版目錄覆蓋。
+  3. 執行新版目錄的 `run.bat` 啟動。
+- **移除方式**：關閉程式後直接刪除資料夾即可。
 
-    使用的一些库需要自己编译，Windows 没安装 C / C++ 编译器会安装出错，
-    参考 [Python Can't install packages](https://stackoverflow.com/questions/64261546/python-cant-install-packages) 先安装好 [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)。
+> **預設啟動說明**：`run.bat` 會直接呼叫 `run.ps1` 啟動；預設僅綁定本機 `127.0.0.1:2233` 且不啟用 API Key。若需修改綁定位址、連接埠或加入進階環境變數，請直接編輯 `run.ps1`。
 
-- 免安装绿色版
+### 2. Python 套件安裝（`.whl`）
 
-    支持 Windows 10+ 或 Windows Server 2016+，下载后解压运行 `run.bat` 或 `run.ps1` 。
+**事前準備**：`Python 3.8+`（建議 `3.10` 或 `3.11`）、`ffmpeg`、`ffprobe`。
 
-    不是官方或最新系统可能需要安装系统更新或缺少的 `C` 或 `C++` 运行时库
+> 請勿直接執行 `pip install blrec`，該指令會安裝 PyPI 上的上游原版而非本客製版。
 
-    下载
+- **安裝／升級**：從 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載對應版本的 `.whl` 檔案後執行：
+  ```bash
+  pip install blrec-3.0.0-py3-none-any.whl --upgrade
+  ```
+- **移除**：
+  ```bash
+  pip uninstall blrec
+  ```
+- Windows 若缺少編譯工具導致相依套件安裝失敗，可安裝 [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) 或改用免安裝綠色版。
 
-    - Releases: https://github.com/acgnhiki/blrec/releases
-    - 网盘: https://gooyie.lanzoui.com/b01om2zte  密码: 2233
+### 3. Docker（自行建置）
 
-## 更新
+本專案未在 Docker Hub 發布預建映像（`acgnhiki/blrec` 為上游原版映像）。若需於容器內執行本版，請在專案根目錄依 [Dockerfile](Dockerfile) 自行建置映像；容器內預設路徑為設定 `/cfg/settings.toml`、日誌 `/log`、錄播 `/rec`，預設開放連接埠 `2233`。
 
-- 通过 pip 或者 pipx 安装的用以下方式更新
+---
 
-    `pip install blrec --upgrade` 或者 `pipx upgrade blrec`
+## 使用方式與安全提醒
 
-- 免安装绿色版
+### 命令列常用參數
 
-    - 下载并解压新版本
-    - 确保旧版本已经关闭退出以避免之后出现端口冲突
-    - 把旧版本的设置文件 `settings.toml` 复制并覆盖新版本的设置文件
-    - 运行新版本的 `run.bat`
-
-## 卸载
-
-- 通过 pip 或者 pipx 安装的用以下方式卸载
-
-    `pip uninstall blrec` 或者 `pipx uninstall blrec`
-
-- 免安装绿色版
-
-    删除解压后的文件夹
-
-
-## Docker
-
-### 环境变量
-
-- 默认设置文件位置: `ENV BLREC_DEFAULT_SETTINGS_FILE=/cfg/settings.toml`
-- 默认日志存放目录: `ENV BLREC_DEFAULT_LOG_DIR=/log`
-- 默认录播存放目录: `ENV BLREC_DEFAULT_OUT_DIR=/rec`
-- 默认时区: `ENV TZ="Asia/Shanghai"`
-
-### 默认参数运行
-
-`sudo docker run -v /etc/blrec:/cfg -v /var/log/blrec:/log -v ~/blrec:/rec -dp 2233:2233 acgnhiki/blrec`
-
-### 命令行参数用法
-
+查看完整說明：
 ```bash
-sudo docker run \
-    -v /etc/blrec:/cfg -v /var/log/blrec:/log -v ~/blrec:/rec \
-    -dp 2233:2233 acgnhiki/blrec \
-    -c /cfg/another_settings.toml \
-    --key-file path/to/key-file \
-    --cert-file path/to/cert-file \
-    --api-key bili2233
+blrec --help
 ```
 
-## 使用方法
+預設啟動（瀏覽器開啟 `http://localhost:2233`）：
+```bash
+blrec
+```
+- 預設設定檔位置：`~/.blrec/settings.toml`（綠色版為當前目錄 `settings.toml`）
+- 預設日誌目錄：`~/.blrec/logs`（綠色版為當前目錄 `日志文件`）
+- 預設錄播目錄：`.`（綠色版為當前目錄 `录播文件`）
 
-### 命令行参数用法
+指定路徑與網路綁定（**命令列參數會覆蓋設定檔內對應項目**）：
+```bash
+blrec -c path/to/settings.toml -o path/to/records --log-dir path/to/logs --host 127.0.0.1 --port 2233 --ipv4
+```
 
-`blrec --help`
+### 網路安全與 API Key 注意事項
 
-### 默认参数运行
+- **預設僅限本機存取**：新版網頁介面（`webapp-next`）以本機自用為定位，**未內建登入或 API Key 輸入彈窗**，因此 `run.ps1` 預設綁定 `127.0.0.1` 且不加 `--api-key`。
+- **若需區網或外網存取**：請勿直接將未受保護的 `2233` 連接埠暴露於公網，建議透過 HTTPS 反向代理（如 Nginx、Caddy）或內網穿透／VPN（如 Tailscale）控管存取權限。
+- **後端 `--api-key` 驗證**：若為外部自動化腳本直接呼叫後端 API，仍可搭配 `--key-file`、`--cert-file` 與 `--api-key`（或環境變數 `BLREC_API_KEY`，長度 8～80 碼英數字）啟用後端驗證；同一 IP 連續錯誤 3 次會被加入黑名單並回傳 `403`（重啟後清空）。
 
-在命令行终端里执行 `blrec` ，然后浏览器访问 `http://localhost:2233`。
+### 進階環境變數（選用）
 
-默认设置文件位置：`~/.blrec/settings.toml`
+可在 `run.ps1`（如 `$env:BLREC_HEVC_ROOMS = "*"`）或系統環境中設定以下客製參數微調行為：
 
-默认日志文件目录： `~/.blrec/logs`
-
-默认录播文件目录: `.`
-
-### 指定设置文件和录播与日志保存位置
-
-`blrec -c path/to/settings.toml -o path/to/records --log-dir path/to/logs`
-
-如果指定的设置文件不存在会自动创建
-
-**命令行参数会覆盖掉设置文件的对应的设置**
-
-### 绑定主机和端口
-
-默认为本地运行，主机和端口绑定为： `localhost:2233`
-
-需要外网访问，把主机绑定到 `0.0.0.0`，端口绑定则按照自己的情况修改。
-
-例如：`blrec --host 0.0.0.0 --port 8000`
-
-### 网络安全
-
-指定 `SSL` 证书使用 **https** 协议并指定 `api key` 可防止被恶意访问和泄漏设置里的敏感信息
-
-例如：`blrec --key-file path/to/key-file --cert-file path/to/cert-file --api-key bili2233`
-
-如果指定了 api key，浏览器第一次访问会弹对话框要求输入 api key。
-
-输入的 api key 会被保存在浏览器的 `local storage` 以避免每次都得输入
-
-如果在不信任的环境下，请使用浏览器的隐式模式访问。
-
-### 关于 api-key
-
-api key 可以使用数字和字母，长度限制为最短 8 最长 80。
-
-3 次尝试内 api key 正确客户端 ip 会自动加入白名单，3 次错误后则 ip 会被加入黑名单，黑名单后请求会被拒绝 (403)。
-
-黑名单和白名单数以及同时尝试连接的 ip 数量限制各为 100，黑名单或白名单到达限制后不再接受除了白名单内的其它 ip 。
-
-只有重启才会清空黑名单和白名单。
-
-## 作为 ASGI 应用运行
-
-    uvicorn blrec.web:app
-
-或者
-
-    hypercorn blrec.web:app
-
-作为 ASGI 应用运行，参数通过环境变量指定。
-
-- `BLREC_CONFIG` 指定设置文件
-- `BLREC_OUT_DIR` 指定录播存放位置
-- `BLREC_LOG_DIR` 指定日志存放位置
-- `BLREC_API_KEY` 指定 `api key`
-
-### bash
-
-    BLREC_CONFIG=path/to/settings.toml BLREC_OUT_DIR=path/to/dir BLREC_API_KEY=******** uvicorn blrec.web:app --host 0.0.0.0 --port 8000
-
-### cmd
-
-    set BLREC_CONFIG=D:\\path\\to\\config.toml & set BLREC_OUT_DIR=D:\\path\\to\\dir & set BLREC_API_KEY=******** uvicorn blrec.web:app --host 0.0.0.0 --port 8000
-
-## Webhook
-
-程序在运行过程中会触发一些事件，如果是支持 `webhook` 的事件，就会给所设置的 `webhook` 网络地址发送 POST 请求。
-
-关于支持的事件和 `POST` 请求所发送的数据，详见 wiki。
-
-## REST API
-
-后端 `web` 框架用的是 `FastApi` , 要查看自动生成的交互式 `API` 文档，访问 `http://localhost:2233/docs` （默认主机和端口绑定）。
-
-## Progressive Web App（PWA）
-
-前端其实是一个渐进式网络应用，可以通过地址栏右侧的图标安装，然后像原生应用一样从桌面启动运行。
-
-**注意：PWA 要在本地访问或者在 `https` 下才支持。**
-
----
-
-## 开发
-
-1. 克隆代码
-
-    `git clone https://github.com/acgnhiki/blrec.git`
-
-2. 进入项目目录
-
-    `cd blrec`
-
-3. 创建虚拟环境
-
-    `python3 -m venv .venv`
-
-4. 激活虚拟环境
-
-    `source .venv/bin/activate`
-
-5. 以可编辑方式安装
-
-    `pip install -e .[dev]`
-
-6. 修改代码
-
-    ……
-
-7. 运行 blrec
-
-    `blrec`
-
-8. 退出虚拟环境
-
-    `deactivate`
-
----
-
-## 常见问题
-
-[FAQ](FAQ.md)
-
-## 更新日志
-
-[CHANGELOG](CHANGELOG.md)
-
----
-
-## 其它相关工具或项目
-
-| 名称 | 链接 | 简介 |
+| 環境變數 | 預設值 | 說明 |
 | --- | --- | --- |
-| 录播姬 | [官网](https://rec.danmuji.org/) | 简单易用成熟稳定的 B 站直播录制工具 |
-| rclone | [官网](https://rclone.org/) | 可以挂载网盘用于存放录播文件 |
-| alist | [官网](https://alist-doc.nn.ci/) | 网盘文件浏览、播放 |
-| filebrowser | [官网](https://filebrowser.org/) | 服务器文件管理 |
+| `BLREC_MULTI_CDN` | `1` | Multi-CDN 智慧選路開關，設為 `0` 關閉 |
+| `BLREC_HLS_HEDGE_MS` | `500` | HLS 分片對沖下載觸發延遲（毫秒） |
+| `BLREC_PLAYLIST_HEDGE_MS` | `700` | 播放清單對沖請求延遲（毫秒，最低不小於 `700`） |
+| `BLREC_HEVC_ROOMS` | 空（關閉） | 啟用同畫質 HEVC 優先的房間號，逗號分隔（如 `12345,67890`），填 `*` 代表全部房間 |
+| `BLREC_COVER_16_9_MODE` | `blur` | 非 16:9 封面處理模式：`blur`（模糊補邊）、`crop`（置中裁切）或 `off`（關閉） |
+| `BLREC_COVER_KEEP_ORIG` | `0` | 設為 `1` 時，轉成 16:9 後額外保留原始封面檔案 |
+| `BLREC_TRY_RAW_STREAM` | `0` | 設為 `1` 時嘗試請求原始串流 |
+| `BLREC_IPV4` | `0` | 設為 `1` 時強制僅使用 IPv4（同 `--ipv4`） |
+
+### 作為 ASGI 應用運行
+
+```bash
+BLREC_CONFIG=path/to/settings.toml BLREC_OUT_DIR=path/to/dir BLREC_LOG_DIR=path/to/logs uvicorn blrec.web:app --host 127.0.0.1 --port 2233
+```
+
+### REST API 與 Webhook
+
+- 啟動後可至 `http://localhost:2233/docs` 查看自動產生的互動式 API 文件。
+- 支援的事件類型與 Webhook 推送格式，可參考上游 [blrec Wiki](https://github.com/acgnhiki/blrec/wiki)。
+
+---
+
+## 開發與建置
+
+### 1. 取得原始碼
+
+```bash
+git clone -b custom-slim https://github.com/Kerrychencl/blrec-custom.git
+cd blrec-custom
+```
+
+### 2. 後端開發環境
+
+```bash
+python -m venv .venv
+# Windows PowerShell: .\.venv\Scripts\Activate.ps1
+# Linux / macOS: source .venv/bin/activate
+pip install -e .[dev]
+blrec
+```
+
+### 3. 前端開發與建置（`webapp-next/`）
+
+新版前端採用 React + TypeScript + Vite + Tailwind CSS，使用 `pnpm` 管理相依套件（建議 Node.js 18+）：
+
+```bash
+cd webapp-next
+pnpm install
+pnpm dev      # 本機開發預覽
+pnpm build    # 建置並輸出至 ../src/blrec/data/webapp
+```
+
+> 目錄中的 `webapp/` 為上游舊版前端，僅作唯讀參考；實際程式啟動與打包皆使用 `src/blrec/data/webapp/`。
+
+---
+
+## 參考文件與相關工具
+
+- **本版更新紀錄**：[Releases](https://github.com/Kerrychencl/blrec-custom/releases)
+- **上游既有文件**：[FAQ](FAQ.md) ｜ [CHANGELOG](CHANGELOG.md)
+
+| 名稱 | 連結 | 簡介 |
+| --- | --- | --- |
+| 錄播姬 | [官網](https://rec.danmuji.org/) | 簡單易用、成熟穩定的 B 站直播錄製工具 |
+| rclone | [官網](https://rclone.org/) | 掛載雲端空間以存放或同步錄播檔案 |
+| alist | [官網](https://alist-doc.nn.ci/) | 雲端檔案瀏覽與線上播放 |
+| filebrowser | [官網](https://filebrowser.org/) | 伺服器網頁檔案管理 |
+
+---
+
+## 致謝
+
+- 上游原版專案：[acgnhiki/blrec](https://github.com/acgnhiki/blrec)
+- Multi-CDN 選路思路參考：[Bilibili-thread-ripper](https://github.com/MrTangLuyao/Bilibili-thread-ripper)
