@@ -6,7 +6,7 @@
 
 ## 屏幕截图
 
-![webapp](https://user-images.githubusercontent.com/33854576/128959800-451d03e7-c9f9-4732-ac90-97fdb6b88972.png)
+![webapp](https://github.com/user-attachments/assets/10ae92be-aa27-4c14-861f-57e441b58ee2)
 
 ![terminal](https://user-images.githubusercontent.com/33854576/128959819-70d72937-65da-4c15-b61c-d2da65bf42be.png)
 
@@ -31,6 +31,7 @@
 
 > 以下為本 Fork 基於 `v2.0.0-beta.5` 新增的個人向優化。
 
+* **重做前端**：使用gemini neon重新翻修了整個前端樣式。
 * **瘦身**：基於 custom-stable 分支進行一次瘦身，約減少18%左右的代碼。
 * **前端台灣繁體漢化**：將前端與通知內容都改為繁體中文+台灣本土化用語。 
 * **Multi-CDN 智慧選路與對沖下載**：仿 [Threadripper](https://github.com/MrTangLuyao/Bilibili-thread-ripper)，透過比較各個CDN，選出當前的最佳路線進行錄製，以實際分片總耗時（`total_ms`）作為主排序依據，支援海外節點優先與雙階段對沖請求，減少慢節點搶佔與頻繁切換。
@@ -39,6 +40,8 @@
 * **長期掛機與彈幕重連加固**：將封面與彈幕寫入鎖改為 `asyncio.Lock` 避免多房卡死；修復佇列滿載停錄阻塞、彈幕半開死連線及冷門房間重連次數觸頂失聯的問題。
 * **彈幕時間軸與轉檔安全優化**：修正漏片彈幕時間軸累計並加入異常大跳號保護；`ffmpeg` 轉封裝改用安全參數列表（免疫特殊字元路徑），超時或停錄時強制回收子行程。
 * **封面 16:9 處理與運行診斷**：因應近期直播錄製提取的封面不再是 16:9（[已有主播提到這個狀況](https://www.bilibili.com/video/BV1R9hd6aEwG/)），因此新增了透過 ffmpeg 自動將非 16:9 封面轉為 16:9 的支援，若轉檔超時也會自動降級保留原圖。此外，啟動日誌現在會輸出關鍵運行參數摘要，並進一步規範了退出碼，方便搭配外部看門狗腳本實現閃退自動重啟。
+* **無頭(headless)模式**：沒有後端的終端存在，只透過前端查看錄製狀態。
+  
 
 ## 前提条件
 
