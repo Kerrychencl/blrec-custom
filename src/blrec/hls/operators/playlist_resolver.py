@@ -43,8 +43,7 @@ class PlaylistResolver:
             is_endlist = bool(playlist.is_endlist)
 
             if self._after_endlist_reset:
-                self._after_endlist_reset = False
-                if is_endlist and not self._stream_url_resolver.is_room_living():
+                if is_endlist:
                     logger.debug('Skipping residual ENDLIST playlist after stream ended')
                     self._last_playlist_endlist = True
                     attempts += 1
@@ -52,6 +51,7 @@ class PlaylistResolver:
                         attempts = 0
                         observer.on_error(NoNewSegments())
                     return
+                self._after_endlist_reset = False
 
             self._last_playlist_endlist = is_endlist
             if is_endlist:
@@ -107,5 +107,6 @@ class PlaylistResolver:
     def _before_retry(self, exc: Exception) -> None:
         if isinstance(exc, NoNewSegments):
             self._after_endlist_reset = self._last_playlist_endlist
-            logger.warning('No new segments received, trying to update the stream url.')
+            log = logger.debug if self._last_playlist_endlist else logger.warning
+            log('No new segments received, trying to update the stream url.')
             self._stream_url_resolver.reset()

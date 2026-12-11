@@ -19,6 +19,7 @@ __all__ = ('RequestExceptionHandler',)
 
 _T = TypeVar('_T')
 _404_BACKOFF_STEPS = (1.0, 2.0, 3.0, 5.0)
+_HEVC_404_FALLBACK_THRESHOLD = 4
 _RETRYABLE_REQUEST_ERRORS = (
     requests.exceptions.RequestException,
     urllib3.exceptions.HTTPError,
@@ -64,7 +65,7 @@ class RequestExceptionHandler:
                 else:
                     self._consecutive_404 += 1
                 path_lower = path.lower()
-                if self._consecutive_404 >= 2 and ('_prohevc' in path_lower or 'hevc' in path_lower):
+                if self._consecutive_404 >= _HEVC_404_FALLBACK_THRESHOLD and ('_prohevc' in path_lower or 'hevc' in path_lower):
                     self._stream_url_resolver.mark_hevc_404(900.0, stream_key=path)
                 log = (
                     logger.warning

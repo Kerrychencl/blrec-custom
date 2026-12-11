@@ -1,0 +1,302 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { api, resolveWsUrl } from '../api/client';
+import type { AppStatus, LogEntry, TaskData } from '../types/api';
+
+export interface AlertItem {
+  id: string;
+  ts: string;
+  level: string;
+  room_id: string;
+  text: string;
+  source: 'log' | 'exception';
+}
+
+interface LiveMonitorContextValue {
+  tasks: TaskData[];
+  appStatus: AppStatus | null;
+  alerts: AlertItem[];
+  loading: boolean;
+  connected: boolean;
+  lastUpdatedAt: number | null;
+  recordingCount: number;
+  postprocessingCount: number;
+  totalRecRate: number;
+  refreshTasks: () => Promise<void>;
+  refreshAlerts: () => Promise<void>;
+  clearExceptionAlerts: () => void;
+}
+
+const LiveMonitorContext = createContext<LiveMonitorContextValue | null>(null);
+
+function extractRoomIdFromText(text: string): string {
+  const m = text.match(/\b(\d{4,10})\b/);
+  return m ? m[1] : '';
+}
+
+function nowTimeString(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+export function LiveMonitorProvider({ children }: { children: ReactNode }) {
+  const [tasks, setTasks] = useState<TaskData[]>([]);
+  const [appStatus, setAppStatus] = useState<AppStatus | null>(null);
+  const [logAlerts, setLogAlerts] = useState<AlertItem[]>([]);
+  const [wsExceptions, setWsExceptions] = useState<AlertItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [connected, setConnected] = useState(true);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
+  const mountedRef = useRef(true);
+
+  const refreshTasks = useCallback(async () => {
+    try {
+      const data = await api.getAllTasks();
+      if (!mountedRef.current) return;
+      setTasks(data);
+      setConnected(true);
+      setLastUpdatedAt(Date.now());
+    } catch {
+      if (!mountedRef.current) return;
+      setConnected(false);
+    } finally {
+      if (mountedRef.current) setLoading(false);
+    }
+  }, []);
+
+  const refreshAppStatus = useCallback(async () => {
+    try {
+      const status = await api.getAppStatus();
+      if (!mountedRef.current) return;
+      setAppStatus(status);
+    } catch {
+      // handled by tasks poll connectivity state
+    }
+  }, []);
+
+  const refreshAlerts = useCallback(async () => {
+    try {
+      const res = await api.getLogTail({ level: 'WARNING', lines: 30 });
+      if (!mountedRef.current) return;
+      const mapped: AlertItem[] = res.entries
+        .slice()
+        .reverse()
+        .slice(0, 15)
+        .map((entry: LogEntry, idx: number) => ({
+          id: `log-${entry.ts}-${idx}`,
+          ts: entry.ts,
+          level: entry.level,
+          room_id: entry.room_id,
+          text: entry.text.split('\n')[0] || entry.raw,
+          source: 'log',
+        }));
+      setLogAlerts(mapped);
+    } catch {
+      // keep existing alerts on transient failure
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void refreshTasks();
+    void refreshAppStatus();
+    void refreshAlerts();
+
+    let taskTimer: number | null = null;
+    const scheduleTaskPoll = () => {
+      const delay = hasPostprocessingRef.current ? 550 : 1500;
+      taskTimer = window.setTimeout(async () => {
+        if (document.visibilityState === 'visible') {
+          await refreshTasks();
+        }
+        if (mountedRef.current) {
+          scheduleTaskPoll();
+        }
+      }, delay);
+    };
+    scheduleTaskPoll();
+
+    const statusTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshAppStatus();
+      }
+    }, 2500);
+
+    const alertTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshAlerts();
+      }
+    }, 6000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshTasks();
+        void refreshAppStatus();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      mountedRef.current = false;
+      if (taskTimer !== null) window.clearTimeout(taskTimer);
+      window.clearInterval(statusTimer);
+      window.clearInterval(alertTimer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [refreshTasks, refreshAppStatus, refreshAlerts]);
+
+  // WebSocket for live events (triggers immediate task refresh on state transitions)
+  useEffect(() => {
+    let ws: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let closedByCleanup = false;
+    let refreshQueued = false;
+
+    const connect = () => {
+      try {
+        ws = new WebSocket(resolveWsUrl('/ws/v1/events'));
+      } catch {
+        return;
+      }
+      ws.onmessage = () => {
+        if (refreshQueued) return;
+        refreshQueued = true;
+        window.setTimeout(() => {
+          refreshQueued = false;
+          void refreshTasks();
+        }, 250);
+      };
+      ws.onclose = () => {
+        if (!closedByCleanup) {
+          reconnectTimer = window.setTimeout(connect, 4000);
+        }
+      };
+      ws.onerror = () => {
+        ws?.close();
+      };
+    };
+
+    connect();
+    return () => {
+      closedByCleanup = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      ws?.close();
+    };
+  }, [refreshTasks]);
+
+  // WebSocket for live exceptions
+  useEffect(() => {
+    let ws: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let closedByCleanup = false;
+
+    const connect = () => {
+      try {
+        ws = new WebSocket(resolveWsUrl('/ws/v1/exceptions'));
+      } catch {
+        return;
+      }
+      ws.onmessage = (evt) => {
+        const raw = typeof evt.data === 'string' ? evt.data.trim() : '';
+        if (!raw) return;
+        const firstLine = raw.split('\n').filter(Boolean).pop() || raw.slice(0, 180);
+        const item: AlertItem = {
+          id: `exc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          ts: nowTimeString(),
+          level: 'ERROR',
+          room_id: extractRoomIdFromText(raw),
+          text: firstLine,
+          source: 'exception',
+        };
+        setWsExceptions((prev) => [item, ...prev].slice(0, 10));
+      };
+      ws.onclose = () => {
+        if (!closedByCleanup) {
+          reconnectTimer = window.setTimeout(connect, 5000);
+        }
+      };
+      ws.onerror = () => {
+        ws?.close();
+      };
+    };
+
+    connect();
+    return () => {
+      closedByCleanup = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      ws?.close();
+    };
+  }, []);
+
+  const clearExceptionAlerts = useCallback(() => {
+    setWsExceptions([]);
+  }, []);
+
+  const alerts = useMemo(() => {
+    return [...wsExceptions, ...logAlerts].slice(0, 15);
+  }, [wsExceptions, logAlerts]);
+
+  const hasPostprocessingRef = useRef(false);
+
+  const { recordingCount, postprocessingCount, totalRecRate } = useMemo(() => {
+    let rec = 0;
+    let post = 0;
+    let rate = 0;
+    for (const t of tasks) {
+      const st = t.task_status;
+      if (st.running_status === 'recording') {
+        rec += 1;
+      }
+      if (
+        st.running_status === 'remuxing' ||
+        st.running_status === 'injecting' ||
+        st.postprocessor_status === 'remuxing' ||
+        st.postprocessor_status === 'injecting'
+      ) {
+        post += 1;
+      }
+      if (Number.isFinite(st.rec_rate) && st.rec_rate > 0) {
+        rate += st.rec_rate;
+      }
+    }
+    return { recordingCount: rec, postprocessingCount: post, totalRecRate: rate };
+  }, [tasks]);
+
+  hasPostprocessingRef.current = postprocessingCount > 0;
+
+  return (
+    <LiveMonitorContext.Provider
+      value={{
+        tasks,
+        appStatus,
+        alerts,
+        loading,
+        connected,
+        lastUpdatedAt,
+        recordingCount,
+        postprocessingCount,
+        totalRecRate,
+        refreshTasks,
+        refreshAlerts,
+        clearExceptionAlerts,
+      }}
+    >
+      {children}
+    </LiveMonitorContext.Provider>
+  );
+}
+
+export function useLiveMonitor(): LiveMonitorContextValue {
+  const ctx = useContext(LiveMonitorContext);
+  if (!ctx) throw new Error('useLiveMonitor must be used inside LiveMonitorProvider');
+  return ctx;
+}

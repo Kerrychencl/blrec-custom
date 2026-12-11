@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+import os
+import re
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, HTTPException, Query, status
+
+from ...application import Application
+
+app: Application = None  # type: ignore  # bypass flake8 F821
+
+router = APIRouter(
+    prefix='/api/v1/logs',
+    tags=['logs'],
+)
+
+_LOG_LINE_RE = re.compile(
+    r'^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) \| (\w+)\s+\| ([^|]+) \| (\d*)\s*- (.*)$'
+)
+_LEVEL_RANK = {
+    'TRACE': 5,
+    'DEBUG': 10,
+    'INFO': 20,
+    'SUCCESS': 25,
+    'WARNING': 30,
+    'ERROR': 40,
+    'CRITICAL': 50,
+}
+_TAIL_READ_LIMIT = 2 * 1024 * 1024  # 2 MiB max tail window
+
+
+def _resolve_log_dir() -> str:
+    settings = getattr(app, '_settings', None)
+    if settings is None:
+        mgr = getattr(app, '_settings_manager', None)
+        settings = getattr(mgr, '_settings', None) or getattr(mgr, 'settings', None)
+    raw_dir = getattr(getattr(settings, 'logging', None), 'log_dir', '') or ''
+    if not raw_dir:
+        return ''
+    expanded = os.path.expanduser(raw_dir)
+    if os.path.isabs(expanded):
+        return os.path.abspath(expanded)
+    # Resolve relative to settings file directory if available, else cwd
+    settings_path = getattr(settings, '_path', None)
+    if settings_path:
+        base = os.path.dirname(os.path.abspath(settings_path))
+        cand = os.path.abspath(os.path.join(base, expanded))
+        if os.path.isdir(cand):
+            return cand
+    return os.path.abspath(expanded)
+
+
+def _list_log_files(log_dir: str) -> List[Dict[str, Any]]:
+    if not log_dir or not os.path.isdir(log_dir):
+        return []
+    items: List[Dict[str, Any]] = []
+    for name in os.listdir(log_dir):
+        if not name.endswith('.log'):
+            continue
+        full = os.path.join(log_dir, name)
+        if not os.path.isfile(full):
+            continue
+        try:
+            st = os.stat(full)
+        except OSError:
+            continue
+        items.append({
+            'name': name,
+            'size': st.st_size,
+            'mtime': datetime.fromtimestamp(st.st_mtime).strftime('%Y-%m-%d %H:%M:%S'),
+            '_mtime_ts': st.st_mtime,
+        })
+    items.sort(key=lambda x: x['_mtime_ts'], reverse=True)
+    for it in items:
+        it.pop('_mtime_ts', None)
+    return items
+
+
+def _safe_log_path(log_dir: str, filename: str) -> str:
+    if (
+        not filename
+        or not filename.endswith('.log')
+        or '/' in filename
+        or '\\' in filename
+        or '..' in filename
+    ):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Invalid log filename')
+    real_dir = os.path.realpath(log_dir)
+    candidate = os.path.realpath(os.path.join(real_dir, filename))
+    if not candidate.startswith(real_dir + os.sep) or not os.path.isfile(candidate):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Log file not found')
+    return candidate
+
+
+def _read_tail_text(path: str, max_bytes: int = _TAIL_READ_LIMIT) -> str:
+    size = os.path.getsize(path)
+    with open(path, 'rb') as f:
+        if size > max_bytes:
+            f.seek(size - max_bytes)
+            f.readline()  # discard partial first line
+        data = f.read()
+    return data.decode('utf-8', errors='replace')
+
+
+def _parse_entries(text: str) -> List[Dict[str, Any]]:
+    entries: List[Dict[str, Any]] = []
+    for raw in text.splitlines():
+        m = _LOG_LINE_RE.match(raw)
+        if m:
+            ts, lvl, src, rid, msg = m.groups()
+            entries.append({
+                'ts': ts,
+                'level': lvl.upper(),
+                'source': src.strip(),
+                'room_id': rid.strip(),
+                'text': msg,
+                'raw': raw,
+            })
+        elif entries:
+            entries[-1]['text'] += '\n' + raw
+            entries[-1]['raw'] += '\n' + raw
+        elif raw.strip():
+            entries.append({
+                'ts': '',
+                'level': 'INFO',
+                'source': '',
+                'room_id': '',
+                'text': raw,
+                'raw': raw,
+            })
+    return entries
+
+
+@router.get('/files')
+async def get_log_files(limit: int = Query(30, ge=1, le=200)) -> Dict[str, Any]:
+    log_dir = _resolve_log_dir()
+    files = _list_log_files(log_dir)[:limit]
+    return {'log_dir': log_dir, 'files': files}
+
+
+@router.get('/tail')
+async def get_log_tail(
+    file: Optional[str] = Query(None),
+    lines: int = Query(300, ge=20, le=2000),
+    level: str = Query('ALL'),
+    q: str = Query(''),
+) -> Dict[str, Any]:
+    log_dir = _resolve_log_dir()
+    files = _list_log_files(log_dir)
+    if not files:
+        return {'file': '', 'size': 0, 'mtime': '', 'total_returned': 0, 'entries': []}
+
+    target_name = file.strip() if file else files[0]['name']
+    path = _safe_log_path(log_dir, target_name)
+    st = os.stat(path)
+
+    text = _read_tail_text(path)
+    entries = _parse_entries(text)
+
+    lvl_upper = (level or 'ALL').strip().upper()
+    if lvl_upper != 'ALL' and lvl_upper in _LEVEL_RANK:
+        min_rank = _LEVEL_RANK[lvl_upper]
+        entries = [e for e in entries if _LEVEL_RANK.get(e['level'], 20) >= min_rank]
+
+    kw = (q or '').strip().lower()
+    if kw:
+        entries = [e for e in entries if kw in e['raw'].lower()]
+
+    if len(entries) > lines:
+        entries = entries[-lines:]
+
+    return {
+        'file': target_name,
+        'size': st.st_size,
+        'mtime': datetime.fromtimestamp(st.st_mtime).strftime('%Y-%m-%d %H:%M:%S'),
+        'total_returned': len(entries),
+        'entries': entries,
+    }

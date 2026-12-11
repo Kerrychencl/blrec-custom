@@ -1,0 +1,34 @@
+import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { Layout } from './components/Layout';
+import { LiveMonitorProvider } from './context/LiveMonitorContext';
+import { ThemeProvider } from './context/ThemeContext';
+import { ToastProvider } from './context/ToastContext';
+import { AboutPage } from './pages/AboutPage';
+import { LogsPage } from './pages/LogsPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { TaskDetailPage } from './pages/TaskDetailPage';
+import { TasksPage } from './pages/TasksPage';
+
+export function App() {
+  return (
+    <ThemeProvider>
+      <ToastProvider>
+        <LiveMonitorProvider>
+          <HashRouter>
+            <Routes>
+              <Route element={<Layout />}>
+                <Route path="/tasks" element={<TasksPage />} />
+                <Route path="/tasks/:roomId" element={<TaskDetailPage />} />
+                <Route path="/logs" element={<LogsPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="/about" element={<AboutPage />} />
+                <Route path="/" element={<Navigate to="/tasks" replace />} />
+                <Route path="*" element={<Navigate to="/tasks" replace />} />
+              </Route>
+            </Routes>
+          </HashRouter>
+        </LiveMonitorProvider>
+      </ToastProvider>
+    </ThemeProvider>
+  );
+}
