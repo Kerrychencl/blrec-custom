@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import random
 import struct
 import time
 import zlib
@@ -21,10 +22,47 @@ from ..exception import exception_callback
 from ..utils.mixins import AsyncStoppableMixin
 from ..utils.string import extract_buvid_from_cookie, extract_uid_from_cookie
 from .api import AppApi, WebApi
-from .exceptions import DanmakuClientAuthError
+from .exceptions import ApiRequestError, DanmakuClientAuthError
 from .typing import ApiPlatform, Danmaku
 
 __all__ = 'DanmakuClient', 'DanmakuListener', 'Danmaku', 'DanmakuCommand'
+
+_CONNECT_RATE_LOCK: Optional[asyncio.Lock] = None
+_CONNECT_RATE_LOOP: Optional[asyncio.AbstractEventLoop] = None
+_LAST_CONNECT_TIME: float = 0.0
+_DEFAULT_DANMAKU_CONNECT_INTERVAL: Final[float] = 1.0
+_CONNECT_JITTER_MAX: Final[float] = 0.3
+
+
+def _get_danmaku_connect_interval() -> float:
+    raw = os.environ.get('BLREC_DANMAKU_CONNECT_INTERVAL')
+    if raw is None or not raw.strip():
+        return _DEFAULT_DANMAKU_CONNECT_INTERVAL
+    try:
+        return float(raw)
+    except ValueError:
+        logger.warning(
+            f'Invalid BLREC_DANMAKU_CONNECT_INTERVAL={raw!r}, using default {_DEFAULT_DANMAKU_CONNECT_INTERVAL}'
+        )
+        return _DEFAULT_DANMAKU_CONNECT_INTERVAL
+
+
+async def _throttle_connect() -> None:
+    global _CONNECT_RATE_LOCK, _CONNECT_RATE_LOOP, _LAST_CONNECT_TIME
+    interval = _get_danmaku_connect_interval()
+    if interval <= 0:
+        return
+    loop = asyncio.get_running_loop()
+    if _CONNECT_RATE_LOCK is None or loop is not _CONNECT_RATE_LOOP:
+        _CONNECT_RATE_LOCK = asyncio.Lock()
+        _CONNECT_RATE_LOOP = loop
+    async with _CONNECT_RATE_LOCK:
+        now = time.monotonic()
+        if _LAST_CONNECT_TIME > 0.0:
+            wait_sec = (_LAST_CONNECT_TIME + interval + random.uniform(0.0, _CONNECT_JITTER_MAX)) - now
+            if wait_sec > 0.0:
+                await asyncio.sleep(wait_sec)
+        _LAST_CONNECT_TIME = time.monotonic()
 
 
 class DanmakuListener(EventListener):
@@ -37,6 +75,7 @@ class DanmakuListener(EventListener):
 
 class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
     _HEARTBEAT_INTERVAL: Final[int] = 30
+    _RISK_CONTROL_COOLDOWN_SEC: Final[float] = 300.0
 
     def __init__(
         self,
@@ -66,6 +105,8 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
         self._connected_at: float = 0.0
         self._MAX_RETRIES: Final[int] = max_retries
         self._reconnect_lock: asyncio.Lock = asyncio.Lock()
+        self._stop_event: asyncio.Event = asyncio.Event()
+        self._risk_control_until: float = 0.0
         self._ws: Optional[aiohttp.ClientWebSocketResponse] = None
         self._heartbeat_task: Optional[asyncio.Task[Any]] = None
         self._message_loop_task: Optional[asyncio.Task[Any]] = None
@@ -95,14 +136,18 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
         self._buvid = extract_buvid_from_cookie(cookie) or ''
 
     async def _do_start(self) -> None:
-        await self._update_danmu_info()
-        await self._connect()
+        self._stop_event.clear()
+        self._risk_control_until = 0.0
+        await self._update_danmu_info(allow_cooldown=False)
+        if self._risk_control_until <= time.monotonic():
+            await self._connect(allow_cooldown=False)
         self._message_loop_task = asyncio.create_task(self._message_loop())
         self._message_loop_task.add_done_callback(exception_callback)
         self._logger.debug('Created message loop')
         self._logger.debug('Started danmaku client')
 
     async def _do_stop(self) -> None:
+        self._stop_event.set()
         await self._cancel_task('_message_loop_task')
         self._logger.debug('Terminated message loop')
         await self._disconnect()
@@ -128,18 +173,23 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
         wait=wait_exponential(multiplier=0.1, max=10),
         retry=retry_if_exception_type((asyncio.TimeoutError, aiohttp.ClientError, ConnectionError)),
     )
-    async def _connect(self) -> None:
+    async def _connect(self, *, allow_cooldown: bool = True) -> None:
         self._logger.debug('Connecting to server...')
+        await _throttle_connect()
+        if self.stopped:
+            return
         try:
             await self._connect_websocket()
             await self._send_auth()
             await self._handle_auth_reply(await self._recieve_auth_reply())
         except Exception:
             await self._close_websocket()
+            if self.stopped:
+                return
             self._host_index += 1
             if self._host_index >= len(self._danmu_info['host_list']):
                 self._host_index = 0
-                await self._update_danmu_info()
+                await self._update_danmu_info(allow_cooldown=allow_cooldown)
             raise
         else:
             self._connected_at = time.monotonic()
@@ -202,11 +252,49 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
         else:
             raise DanmakuClientAuthError(f'Unexpected code: {code}')
 
-    async def _update_danmu_info(self) -> None:
+    async def _interruptible_sleep(self, seconds: float) -> None:
+        if seconds <= 0 or self.stopped:
+            return
+        with suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(self._stop_event.wait(), timeout=seconds)
+
+    async def _fetch_danmu_info_with_cooldown(
+        self, api: Union[WebApi, AppApi], *, allow_cooldown: bool = True
+    ) -> Dict[str, Any]:
+        for attempt in range(2):
+            try:
+                return await api.get_danmu_info(self._room_id)
+            except ApiRequestError as exc:
+                if exc.code == -352 and attempt == 0:
+                    cooldown = self._RISK_CONTROL_COOLDOWN_SEC
+                    if not allow_cooldown:
+                        self._risk_control_until = time.monotonic() + cooldown
+                        self._logger.warning(
+                            f'Hit Bilibili -352 risk control when updating danmu info; '
+                            f'deferring {cooldown:.0f}s cooldown to background reconnect loop...'
+                        )
+                        return COMMON_DANMU_INFO
+                    self._logger.warning(
+                        f'Hit Bilibili -352 risk control when updating danmu info; '
+                        f'cooling down for {cooldown:.0f}s before refreshing WBI key and retrying...'
+                    )
+                    await self._interruptible_sleep(cooldown)
+                    if self.stopped:
+                        return self._danmu_info
+                    if isinstance(api, WebApi):
+                        with suppress(Exception):
+                            await api._update_wbi_key()
+                    continue
+                raise
+        return self._danmu_info
+
+    async def _update_danmu_info(self, *, allow_cooldown: bool = True) -> None:
         self._logger.debug(f'Updating danmu info via {self._api_platform} api...')
         api: Union[WebApi, AppApi] = self.webapi if self._api_platform == 'web' else self.appapi
         try:
-            self._danmu_info = await api.get_danmu_info(self._room_id)
+            self._danmu_info = await self._fetch_danmu_info_with_cooldown(
+                api, allow_cooldown=allow_cooldown
+            )
         except Exception as exc:
             self._logger.warning(f'Failed to update danmu info: {repr(exc)}')
             self._danmu_info = COMMON_DANMU_INFO
@@ -255,6 +343,30 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
     @async_task_with_logger_context
     async def _message_loop(self) -> None:
         while not self.stopped:
+            if self._risk_control_until > 0.0:
+                remaining = self._risk_control_until - time.monotonic()
+                if remaining > 0.0:
+                    self._logger.debug(
+                        f'Waiting {remaining:.0f}s for -352 risk control cooldown in background...'
+                    )
+                    await self._interruptible_sleep(remaining)
+                    if self.stopped:
+                        return
+                self._risk_control_until = 0.0
+                if self._api_platform == 'web':
+                    with suppress(Exception):
+                        await self.webapi._update_wbi_key()
+                await self._update_danmu_info(allow_cooldown=False)
+                if self.stopped:
+                    return
+                if self._risk_control_until > time.monotonic():
+                    continue
+                if self._ws is None:
+                    try:
+                        await self.reconnect()
+                    except Exception as exc:
+                        await self._handle_receive_error(exc)
+                    continue
             for msg in await self._receive():
                 await self._emit('danmaku_received', msg)
 

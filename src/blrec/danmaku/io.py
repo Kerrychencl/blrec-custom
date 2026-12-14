@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import html
-import unicodedata
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator, Final, List, Optional
 
@@ -61,8 +61,90 @@ class DanmakuReader:
 
 
 class DanmakuWriter:
+    _XML_STYLE: Final[str] = (
+        '<BlrecXmlStyle>'
+        '<z:stylesheet version="1.0" id="s" xml:id="s" xmlns:z="http://www.w3.org/1999/XSL/Transform">'
+        '<z:output method="html"/>'
+        '<z:template match="/">'
+        '<html><meta name="viewport" content="width=device-width"/>'
+        '<title>blrec 彈幕文件 - <z:value-of select="/i/metadata/user_name"/></title>'
+        '<style>'
+        'body{margin:0;font-family:system-ui,-apple-system,sans-serif}'
+        'h1,h2,p,table{margin-left:8px}'
+        'table{border-spacing:0;border-collapse:collapse}'
+        'td,th{border:1px solid grey;padding:2px 6px}'
+        'th{position:sticky;top:0;background:#4098de;color:#fff}'
+        'tr:hover{background:#d9f4ff}'
+        'div.tbl{overflow:auto;max-height:80vh;max-width:100vw;width:fit-content}'
+        '</style>'
+        '<h1>blrec 彈幕 XML 文件</h1>'
+        '<p>本文件相容 B 站彈幕 XML 格式，自帶樣式可直接使用 Chrome / Edge / Firefox 開啟預覽。</p>'
+        '<table>'
+        '<tr><td>錄播工具</td><td><z:value-of select="/i/metadata/recorder"/></td></tr>'
+        '<tr><td>房間號</td><td><z:value-of select="/i/metadata/room_id"/></td></tr>'
+        '<tr><td>主播名</td><td><z:value-of select="/i/metadata/user_name"/></td></tr>'
+        '<tr><td>直播標題</td><td><z:value-of select="/i/metadata/room_title"/></td></tr>'
+        '<tr><td>分區</td><td><z:value-of select="/i/metadata/parent_area"/> / <z:value-of select="/i/metadata/area"/></td></tr>'
+        '<tr><td>錄製開始時間</td><td><z:value-of select="/i/metadata/record_start_time"/></td></tr>'
+        '<tr><td><a href="#d">彈幕</a></td><td>共 <z:value-of select="count(/i/d)"/> 條記錄</td></tr>'
+        '<tr><td><a href="#guard">上船</a></td><td>共 <z:value-of select="count(/i/guard)"/> 條記錄</td></tr>'
+        '<tr><td><a href="#sc">SC</a></td><td>共 <z:value-of select="count(/i/sc)"/> 條記錄</td></tr>'
+        '<tr><td><a href="#gift">禮物</a></td><td>共 <z:value-of select="count(/i/gift)"/> 條記錄</td></tr>'
+        '</table>'
+        '<h2 id="d">彈幕</h2>'
+        '<div id="dm" class="tbl"><table>'
+        '<tr><th>用戶名</th><th>出現時間</th><th>用戶ID</th><th>彈幕</th><th>參數</th></tr>'
+        '<z:for-each select="/i/d">'
+        '<tr><td><z:value-of select="@user"/></td><td></td><td><z:value-of select="@uid"/></td>'
+        '<td><z:value-of select="."/></td><td><z:value-of select="@p"/></td></tr>'
+        '</z:for-each></table></div>'
+        '<h2 id="guard">艦長購買</h2>'
+        '<div id="gd" class="tbl"><table>'
+        '<tr><th>用戶名</th><th>用戶ID</th><th>艦長等級</th><th>購買數量</th><th>價格</th><th>出現時間</th></tr>'
+        '<z:for-each select="/i/guard">'
+        '<tr><td><z:value-of select="@user"/></td>'
+        '<td><a target="_blank" rel="nofollow noreferrer"><z:attribute name="href"><z:text>https://space.bilibili.com/</z:text><z:value-of select="@uid"/></z:attribute><z:value-of select="@uid"/></a></td>'
+        '<td><z:value-of select="@level"/></td><td><z:value-of select="@count"/></td>'
+        '<td><z:value-of select="@price"/></td><td><z:value-of select="@ts"/></td></tr>'
+        '</z:for-each></table></div>'
+        '<h2 id="sc">SuperChat 醒目留言</h2>'
+        '<div id="sct" class="tbl"><table>'
+        '<tr><th>用戶名</th><th>用戶ID</th><th>內容</th><th>顯示時長</th><th>價格</th><th>出現時間</th></tr>'
+        '<z:for-each select="/i/sc">'
+        '<tr><td><z:value-of select="@user"/></td>'
+        '<td><a target="_blank" rel="nofollow noreferrer"><z:attribute name="href"><z:text>https://space.bilibili.com/</z:text><z:value-of select="@uid"/></z:attribute><z:value-of select="@uid"/></a></td>'
+        '<td><z:value-of select="."/></td><td><z:value-of select="@time"/></td>'
+        '<td><z:value-of select="@price"/></td><td><z:value-of select="@ts"/></td></tr>'
+        '</z:for-each></table></div>'
+        '<h2 id="gift">禮物</h2>'
+        '<div id="gft" class="tbl"><table>'
+        '<tr><th>用戶名</th><th>用戶ID</th><th>禮物名</th><th>禮物數量</th><th>價格</th><th>出現時間</th></tr>'
+        '<z:for-each select="/i/gift">'
+        '<tr><td><z:value-of select="@user"/></td>'
+        '<td><a target="_blank" rel="nofollow noreferrer"><z:attribute name="href"><z:text>https://space.bilibili.com/</z:text><z:value-of select="@uid"/></z:attribute><z:value-of select="@uid"/></a></td>'
+        '<td><z:value-of select="@giftname"/></td><td><z:value-of select="@giftcount"/></td>'
+        '<td><z:value-of select="@price"/></td><td><z:value-of select="@ts"/></td></tr>'
+        '</z:for-each></table></div>'
+        '<script>'
+        'const fmt=s=>{const v=parseFloat(s);if(isNaN(v))return s;const a=Math.max(0,v);'
+        'return `${String(Math.floor(a/3600)).padStart(2,"0")}:${String(Math.floor(a/60%60)).padStart(2,"0")}:${(a%60).toFixed(3).padStart(6,"0")}`};'
+        'Array.from(document.querySelectorAll("#dm tr")).slice(1).forEach(r=>{'
+        'const t=r.querySelectorAll("td"),p=t[4].textContent.split(",");'
+        't[1].textContent=fmt(p[0]);'
+        'const uid=(t[2].textContent||p[6]||"").trim();'
+        'if(uid){const el=document.createElement("a");el.target="_blank";el.rel="nofollow noreferrer";'
+        'el.href="https://space.bilibili.com/"+encodeURIComponent(uid);el.textContent=uid;t[2].replaceChildren(el);}'
+        '});'
+        '["#gd","#sct","#gft"].forEach(id=>Array.from(document.querySelectorAll(id+" tr")).slice(1).forEach(r=>{'
+        'const td=r.lastElementChild;if(td)td.textContent=fmt(td.textContent);'
+        '}));'
+        '</script>'
+        '</html>'
+        '</z:template></z:stylesheet></BlrecXmlStyle>'
+    )
     _XML_HEAD: Final[str] = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<?xml-stylesheet type="text/xsl" href="#s"?>\n'
         '<i>\n'
         '    <chatserver>chat.bilibili.com</chatserver>\n'
         '    <chatid>0</chatid>\n'
@@ -71,6 +153,7 @@ class DanmakuWriter:
         '    <state>0</state>\n'
         '    <real_name>0</real_name>\n'
         '    <source>e-r</source>\n'
+        f'    {_XML_STYLE}\n'
     )
 
     def __init__(self, path: str):
@@ -113,16 +196,17 @@ class DanmakuWriter:
         tz = timezone(timedelta(hours=8))
         live_ts = datetime.fromtimestamp(metadata.live_start_time, tz).isoformat()
         rec_ts = datetime.fromtimestamp(metadata.record_start_time, tz).isoformat()
+        esc = lambda s: html.escape(remove_control_characters(str(s)))
         return (
             '    <metadata>\n'
-            f'        <user_name>{html.escape(metadata.user_name)}</user_name>\n'
+            f'        <user_name>{esc(metadata.user_name)}</user_name>\n'
             f'        <room_id>{metadata.room_id}</room_id>\n'
-            f'        <room_title>{html.escape(metadata.room_title)}</room_title>\n'
-            f'        <area>{html.escape(metadata.area)}</area>\n'
-            f'        <parent_area>{html.escape(metadata.parent_area)}</parent_area>\n'
+            f'        <room_title>{esc(metadata.room_title)}</room_title>\n'
+            f'        <area>{esc(metadata.area)}</area>\n'
+            f'        <parent_area>{esc(metadata.parent_area)}</parent_area>\n'
             f'        <live_start_time>{live_ts}</live_start_time>\n'
             f'        <record_start_time>{rec_ts}</record_start_time>\n'
-            f'        <recorder>{metadata.recorder}</recorder>\n'
+            f'        <recorder>{esc(metadata.recorder)}</recorder>\n'
             '    </metadata>\n'
         )
 
@@ -163,5 +247,10 @@ def record_value_serializer(instance: Any, attribute: attr.Attribute[Any], value
     return remove_control_characters(value if isinstance(value, str) else str(value))
 
 
+_XML_INVALID_CHARS: Final = re.compile(
+    r'[^\x09\x0A\x0D\x20-\uD7FF\uE000-\uFFFD\U00010000-\U0010FFFF]'
+)
+
+
 def remove_control_characters(s: str) -> str:
-    return ''.join(c for c in s if unicodedata.category(c) != 'Cc')
+    return _XML_INVALID_CHARS.sub('', s)
