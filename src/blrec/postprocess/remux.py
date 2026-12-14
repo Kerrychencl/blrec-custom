@@ -18,8 +18,17 @@ _ERROR_PATTERN = re.compile(
     r'\b(error|missing|invalid|corrupt|illegal|overflow|out of range)\b', re.IGNORECASE
 )
 _EMPTY_MEDIA_PATTERN = re.compile(r'video:\s*0\s*KiB\s+audio:\s*0\s*KiB', re.IGNORECASE)
-_SIZE_PATTERN: Final = re.compile(r'size=\s*(?P<number>\d+)(?P<unit>[a-zA-Z]?B)')
-_UNIT_MULT = {'B': 1, 'kB': 1024, 'MB': 1024**2, 'GB': 1024**3}
+_SIZE_PATTERN: Final = re.compile(r'size=\s*(?P<number>\d+)(?P<unit>(?:[kKMG]i?)?B)')
+_UNIT_MULT = {
+    'B': 1,
+    'kB': 1024,
+    'KB': 1024,
+    'KiB': 1024,
+    'MB': 1024**2,
+    'MiB': 1024**2,
+    'GB': 1024**3,
+    'GiB': 1024**3,
+}
 
 
 @attr.s(auto_attribs=True, slots=True, frozen=True)
@@ -98,7 +107,7 @@ def remux_video(
                 return
             args: List[str] = ['ffmpeg', '-i', in_path]
             if metadata_path is not None:
-                args.extend(['-i', metadata_path, '-map_metadata', '1'])
+                args.extend(['-i', metadata_path, '-map_metadata', '1', '-map_chapters', '-1'])
             args.extend(['-codec', 'copy'])
             if remove_filler_data:
                 args.extend(['-bsf:v', 'filter_units=remove_types=12'])

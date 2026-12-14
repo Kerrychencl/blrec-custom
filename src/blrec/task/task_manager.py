@@ -27,6 +27,7 @@ from .models import DanmakuFileDetail, TaskData, TaskParam, VideoFileDetail
 from .task import RecordTask
 
 if TYPE_CHECKING:
+    from ..disk_space import SpaceReclaimer
     from ..setting import SettingsManager
 
 __all__ = ('RecordTaskManager',)
@@ -40,8 +41,14 @@ def _copy_attrs(dst: Any, src: Any, fields: Iterable[str]) -> None:
 
 
 class RecordTaskManager:
-    def __init__(self, settings_manager: SettingsManager) -> None:
+    def __init__(
+        self,
+        settings_manager: SettingsManager,
+        *,
+        space_reclaimer: Optional[SpaceReclaimer] = None,
+    ) -> None:
         self._settings_manager = settings_manager
+        self.space_reclaimer = space_reclaimer
         self._tasks: Dict[int, RecordTask] = {}
 
     async def load_all_tasks(self) -> None:
@@ -80,7 +87,7 @@ class RecordTaskManager:
     )
     async def add_task(self, settings: TaskSettings) -> None:
         logger.info(f'Adding task {settings.room_id}...')
-        task = RecordTask(settings.room_id)
+        task = RecordTask(settings.room_id, space_reclaimer=self.space_reclaimer)
         self._tasks[settings.room_id] = task
         try:
             bili_api = self._settings_manager.get_settings({'bili_api'}).bili_api
