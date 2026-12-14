@@ -30,6 +30,11 @@ class ConnectionErrorHandler(AsyncCooperationMixin):
         self._live = live
         self.disconnection_timeout = disconnection_timeout or 600
         self.check_interval = check_interval
+        self._waiting: bool = False
+
+    @property
+    def waiting(self) -> bool:
+        return self._waiting
 
     def __call__(self, source: Observable[_T]) -> Observable[_T]:
         return self._handle(source).pipe(utils_ops.retry(should_retry=self._should_retry))
@@ -52,10 +57,14 @@ class ConnectionErrorHandler(AsyncCooperationMixin):
         timeout = self.disconnection_timeout
         logger.info(f'Waiting {timeout} seconds for connection recovery... ')
         timebase = time.monotonic()
-        while not self._call_coroutine(self._live.check_connectivity()):
-            if timeout is not None and time.monotonic() - timebase > timeout:
-                logger.error(f'Connection not recovered in {timeout} seconds')
-                return False
-            time.sleep(self.check_interval)
-        logger.info('Connection recovered')
-        return True
+        self._waiting = True
+        try:
+            while not self._call_coroutine(self._live.check_connectivity()):
+                if timeout is not None and time.monotonic() - timebase > timeout:
+                    logger.error(f'Connection not recovered in {timeout} seconds')
+                    return False
+                time.sleep(self.check_interval)
+            logger.info('Connection recovered')
+            return True
+        finally:
+            self._waiting = False

@@ -1,8 +1,14 @@
+import asyncio
 import io
+import os
+import threading
+import time
 import logging
 from abc import ABC, abstractmethod
 from datetime import datetime
-from threading import Thread
+from concurrent.futures import Future
+from contextlib import suppress
+from threading import Event, Thread
 from typing import Any, Iterator, List, Optional, Tuple, Union
 
 import requests
@@ -47,6 +53,10 @@ class StreamRecorderImpl(
     AsyncStoppableMixin,
     ABC,
 ):
+    _STALL_TIMEOUT_SEC: float = 90.0
+    _STALL_RESTART_COOLDOWN_SEC: float = 600.0
+    _STALL_CHECK_INTERVAL_SEC: float = 5.0
+
     def __init__(
         self,
         live: Live,
@@ -95,6 +105,15 @@ class StreamRecorderImpl(
 
         self._subscription: abc.DisposableBase
         self._completed: bool = False
+        self._restarting: bool = False
+        self._restart_lock: asyncio.Lock = asyncio.Lock()
+        self._restart_done: asyncio.Event = asyncio.Event()
+        self._restart_done.set()
+        self._stall_stop_event: Event = Event()
+        self._stall_monitor_thread: Optional[Thread] = None
+        self._last_progress_count: int = 0
+        self._last_progress_time: float = 0.0
+        self._last_stall_restart_time: float = 0.0
         self._threads: List[Thread] = []
         self._files: List[str] = []
         self._stream_profile: StreamProfile = {}
@@ -218,21 +237,162 @@ class StreamRecorderImpl(
         self._record_start_time = None
         self._completed = False
 
-    async def _do_start(self) -> None:
-        self._logger.debug('Starting stream recorder...')
-        self._on_start()
-        self._reset()
-        self._run()
-        self._logger.debug('Started stream recorder')
+    def _get_stall_timeout(self) -> float:
+        raw = os.environ.get('BLREC_STALL_TIMEOUT_SEC')
+        if raw is None or not raw.strip():
+            return self._STALL_TIMEOUT_SEC
+        try:
+            return float(raw)
+        except ValueError:
+            self._logger.warning(f'Invalid BLREC_STALL_TIMEOUT_SEC={raw!r}, using default {self._STALL_TIMEOUT_SEC}')
+            return self._STALL_TIMEOUT_SEC
 
-    async def _do_stop(self) -> None:
-        self._logger.debug('Stopping stream recorder...')
+    def _start_stall_monitor(self) -> None:
+        timeout = self._get_stall_timeout()
+        if timeout <= 0:
+            return
+        self._stall_stop_event.clear()
+        self._last_progress_count = self._rec_statistics.count
+        self._last_progress_time = time.monotonic()
+        thread = Thread(
+            target=self._stall_monitor_loop,
+            args=(timeout,),
+            daemon=True,
+            name=f'StallMonitor::{self._live.room_id}',
+        )
+        self._stall_monitor_thread = thread
+        thread.start()
+
+    async def _stop_stall_monitor(self) -> None:
+        self._stall_stop_event.set()
+        thread = self._stall_monitor_thread
+        self._stall_monitor_thread = None
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            await self._loop.run_in_executor(None, thread.join, 5)
+
+    def _on_stall_restart_done(self, future: Future[Any]) -> None:
+        with suppress(Exception):
+            exc = future.exception()
+            if exc is not None:
+                self._logger.warning(f'Stall recovery restart failed: {repr(exc)}')
+
+    def _stall_monitor_loop(self, stall_timeout: float) -> None:
+        with logger.contextualize(room_id=self._live.room_id):
+            while not self._stall_stop_event.wait(self._STALL_CHECK_INTERVAL_SEC):
+                if self.stopped or self._restarting:
+                    continue
+                if self._connection_error_handler.waiting:
+                    self._last_progress_time = time.monotonic()
+                    continue
+                count = self._rec_statistics.count
+                now = time.monotonic()
+                if count > self._last_progress_count:
+                    self._last_progress_count = count
+                    self._last_progress_time = now
+                    continue
+                if count <= 0 and not self._files:
+                    self._last_progress_time = now
+                    continue
+                stalled_for = now - self._last_progress_time
+                if stalled_for < stall_timeout:
+                    continue
+                if (
+                    self._last_stall_restart_time > 0.0
+                    and (now - self._last_stall_restart_time) < self._STALL_RESTART_COOLDOWN_SEC
+                ):
+                    continue
+                self._last_stall_restart_time = now
+                self._logger.warning(
+                    f'Stream recording stalled for {stalled_for:.1f}s with no new bytes '
+                    f'(rec_total={count}), restarting stream recorder...'
+                )
+                try:
+                    future = self._run_coroutine(self.restart(keep_statistics=True))
+                    future.add_done_callback(self._on_stall_restart_done)
+                except RuntimeError:
+                    pass
+                return
+
+    async def _stop_pipeline(self) -> None:
+        await self._stop_stall_monitor()
         self._stream_param_holder.cancel()
         self._thread_factory('StreamRecorderDisposer')(self._dispose).start()
         for thread in self._threads:
             await self._loop.run_in_executor(None, thread.join, 30)
         self._threads.clear()
         self._on_stop()
+
+    async def restart(self, *, keep_statistics: bool = True) -> None:
+        if self.stopped or self._restarting or self._restart_lock.locked():
+            return
+        async with self._restart_lock:
+            if self.stopped or self._restarting:
+                return
+            self._restarting = True
+            self._restart_done.clear()
+            self._logger.debug('Restarting stream recorder...')
+            saved_files: List[str] = list(self._files) if keep_statistics else []
+            dl_snap: Optional[Tuple[int, float]] = None
+            rec_snap: Optional[Tuple[int, float]] = None
+            try:
+                if keep_statistics:
+                    self._dl_statistics.freeze()
+                    self._rec_statistics.freeze()
+                    dl_stat = self._dl_statistics._statistics
+                    rec_stat = self._rec_statistics._statistics
+                    dl_snap = (dl_stat._count, dl_stat._start_time)
+                    rec_snap = (rec_stat._count, rec_stat._start_time)
+
+                await self._stop_pipeline()
+                if self.stopped:
+                    self._logger.debug('Stream recorder restart aborted due to stop')
+                    return
+
+                self._stream_url_resolver.reset()
+                self._on_start()
+                self._reset()
+                if keep_statistics and saved_files:
+                    self._files.extend(saved_files)
+                self._run()
+
+                if keep_statistics and dl_snap is not None and rec_snap is not None:
+                    dl_count, dl_start = dl_snap
+                    rec_count, rec_start = rec_snap
+                    dl_stat = self._dl_statistics._statistics
+                    rec_stat = self._rec_statistics._statistics
+                    dl_stat._count += dl_count
+                    dl_stat._last_count += dl_count
+                    if dl_start > 0.0:
+                        dl_stat._start_time = dl_start
+                    rec_stat._count += rec_count
+                    rec_stat._last_count += rec_count
+                    if rec_start > 0.0:
+                        rec_stat._start_time = rec_start
+
+                self._logger.debug('Restarted stream recorder')
+            finally:
+                self._restarting = False
+                self._restart_done.set()
+                if not self.stopped and (
+                    self._stall_monitor_thread is None or not self._stall_monitor_thread.is_alive()
+                ):
+                    self._start_stall_monitor()
+
+    async def _do_start(self) -> None:
+        self._logger.debug('Starting stream recorder...')
+        self._on_start()
+        self._reset()
+        self._run()
+        self._start_stall_monitor()
+        self._logger.debug('Started stream recorder')
+
+    async def _do_stop(self) -> None:
+        self._logger.debug('Stopping stream recorder...')
+        if self._restarting:
+            self._stall_stop_event.set()
+            await self._restart_done.wait()
+        else:
+            await self._stop_pipeline()
         self._logger.debug('Stopped stream recorder')
 
     def _on_start(self) -> None:
@@ -258,8 +418,10 @@ class StreamRecorderImpl(
         return factory
 
     def _dispose(self) -> None:
-        self._subscription.dispose()
-        del self._subscription
+        if hasattr(self, '_subscription'):
+            self._subscription.dispose()
+        if hasattr(self, '_subscription'):
+            del self._subscription
         self._on_completed()
 
     def _on_completed(self) -> None:
@@ -268,7 +430,8 @@ class StreamRecorderImpl(
         self._completed = True
         self._dl_statistics.freeze()
         self._rec_statistics.freeze()
-        self._emit_event('stream_recording_completed')
+        if not self._restarting:
+            self._emit_event('stream_recording_completed')
 
     def _on_profile_updated(self, profile: StreamProfile) -> None:
         self._logger.debug(f'Stream profile: {profile}')
