@@ -36,20 +36,26 @@ class DanmakuReceiver(DanmakuListener, StoppableMixin):
         return await self._queue.get()
 
     async def on_danmaku_received(self, danmu: Danmaku) -> None:
-        cmd: str = danmu['cmd']
+        cmd: str = danmu.get('cmd', '')
+        if not cmd:
+            return
         msg: DanmakuMsg
 
-        if cmd.startswith(DanmakuCommand.DANMU_MSG.value):
-            msg = DanmuMsg.from_danmu(danmu)
-        elif cmd == DanmakuCommand.SEND_GIFT.value:
-            msg = GiftSendMsg.from_danmu(danmu)
-        elif cmd == DanmakuCommand.GUARD_BUY.value:
-            msg = GuardBuyMsg.from_danmu(danmu)
-        elif cmd == DanmakuCommand.SUPER_CHAT_MESSAGE.value:
-            msg = SuperChatMsg.from_danmu(danmu)
-        elif cmd == DanmakuCommand.USER_TOAST_MSG.value:
-            msg = UserToastMsg.from_danmu(danmu)
-        else:
+        try:
+            if cmd.startswith(DanmakuCommand.DANMU_MSG.value):
+                msg = DanmuMsg.from_danmu(danmu)
+            elif cmd == DanmakuCommand.SEND_GIFT.value:
+                msg = GiftSendMsg.from_danmu(danmu)
+            elif cmd == DanmakuCommand.GUARD_BUY.value:
+                msg = GuardBuyMsg.from_danmu(danmu)
+            elif cmd == DanmakuCommand.SUPER_CHAT_MESSAGE.value:
+                msg = SuperChatMsg.from_danmu(danmu)
+            elif cmd == DanmakuCommand.USER_TOAST_MSG.value:
+                msg = UserToastMsg.from_danmu(danmu)
+            else:
+                return
+        except Exception as e:
+            self._logger.debug(f'Failed to parse danmaku ({cmd}): {repr(e)}')
             return
 
         try:

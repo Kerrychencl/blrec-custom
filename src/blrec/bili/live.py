@@ -4,6 +4,7 @@ import os
 import re
 import time
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 import aiohttp
 from jsonpath import jsonpath
@@ -138,11 +139,17 @@ class Live:
         return self._headers
 
     def _update_headers(self) -> None:
+        def _sanitize(val: str) -> str:
+            cleaned = val.replace('\r', '').replace('\n', '')
+            if cleaned.isascii():
+                return cleaned
+            return ''.join(ch if ord(ch) < 128 else quote(ch, safe='') for ch in cleaned)
+
         self._headers = {
             **BASE_HEADERS,
             'Referer': f'https://live.bilibili.com/{self._room_id}',
-            'User-Agent': self._user_agent,
-            'Cookie': self._cookie,
+            'User-Agent': _sanitize(self._user_agent),
+            'Cookie': _sanitize(self._cookie),
         }
 
     @property
