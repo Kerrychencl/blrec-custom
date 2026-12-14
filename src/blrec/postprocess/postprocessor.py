@@ -4,7 +4,7 @@ import asyncio
 import os
 from contextlib import suppress
 from pathlib import PurePath
-from typing import Any, Awaitable, Callable, Dict, Final, Iterator, List, Optional, Tuple, TypeVar, Union
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, Final, Iterator, List, Optional, Tuple, TypeVar, Union
 
 from loguru import logger
 from reactivex import Observable
@@ -32,6 +32,9 @@ from .helpers import discard_file, files_related, get_extra_metadata
 from .models import DeleteStrategy, PostprocessorStatus
 from .remux import RemuxingProgress, RemuxingResult, remux_video
 from .typing import Progress
+
+if TYPE_CHECKING:
+    from ..disk_space import SpaceReclaimer
 
 __all__ = (
     'Postprocessor',
@@ -66,6 +69,7 @@ class Postprocessor(
         remux_to_mp4: bool = False,
         inject_extra_metadata: bool = False,
         delete_source: DeleteStrategy = DeleteStrategy.AUTO,
+        space_reclaimer: Optional[SpaceReclaimer] = None,
     ) -> None:
         super().__init__()
         self._init_for_debug(live.room_id)
@@ -76,10 +80,12 @@ class Postprocessor(
         self.remux_to_mp4 = remux_to_mp4
         self.inject_extra_metadata = inject_extra_metadata
         self.delete_source = delete_source
+        self._space_reclaimer = space_reclaimer
         self._status = PostprocessorStatus.WAITING
         self._postprocessing_path: Optional[str] = None
         self._postprocessing_progress: Optional[Progress] = None
         self._completed_files: List[str] = []
+        self._queued_paths: Dict[str, int] = {}
 
     @property
     def recorder(self) -> Recorder:
@@ -103,15 +109,35 @@ class Postprocessor(
     async def on_recording_started(self, recorder: Recorder) -> None:
         self._completed_files.clear()
 
+    def _track_queued_path(self, path: str) -> None:
+        self._queued_paths[path] = self._queued_paths.get(path, 0) + 1
+
+    def _untrack_queued_path(self, path: str) -> None:
+        remaining = self._queued_paths.get(path, 0) - 1
+        if remaining <= 0:
+            self._queued_paths.pop(path, None)
+        else:
+            self._queued_paths[path] = remaining
+
     async def on_video_file_completed(self, recorder: Recorder, path: str) -> None:
+        self._track_queued_path(path)
         self._queue.put_nowait(path)
 
     async def on_danmaku_file_completed(self, recorder: Recorder, path: str) -> None:
         self._completed_files.append(path)
 
+    def enqueue_video_file(self, path: str) -> bool:
+        queue = getattr(self, '_queue', None)
+        if self.stopped or queue is None:
+            return False
+        self._track_queued_path(path)
+        queue.put_nowait(path)
+        return True
+
     async def _do_start(self) -> None:
         self._recorder.add_listener(self)
         self._queue: asyncio.Queue[str] = asyncio.Queue()
+        self._queued_paths.clear()
         self._scheduler = ThreadPoolScheduler()
         self._task = asyncio.create_task(self._worker())
         self._task.add_done_callback(exception_callback)
@@ -123,6 +149,7 @@ class Postprocessor(
         self._task.cancel()
         with suppress(asyncio.CancelledError):
             await self._task
+        self._queued_paths.clear()
         del self._queue, self._scheduler, self._task
         self._logger.debug('Stopped postprocessor')
 
@@ -157,6 +184,7 @@ class Postprocessor(
             except Exception as exc:
                 submit_exception(exc)
             finally:
+                self._untrack_queued_path(video_path)
                 self._queue.task_done()
 
     async def _process_flv(self, video_path: str) -> str:
@@ -193,7 +221,7 @@ class Postprocessor(
         self._status = PostprocessorStatus.REMUXING
         result_path, remux_result = await self._remux_video_to_mp4(video_path)
         if remux_result.is_empty_output():
-            self._logger.warning(
+            self._logger.info(
                 f"Detected 0-second empty m4s output for '{video_path}', cleaning up empty artifacts"
             )
             if not self._debug:
@@ -242,23 +270,69 @@ class Postprocessor(
             raise NotImplementedError(in_path)
 
         out_path = str(PurePath(src_path).with_suffix('.mp4'))
+        part_path = str(PurePath(src_path).with_suffix('.part.mp4'))
+        with suppress(OSError):
+            if os.path.exists(part_path):
+                os.remove(part_path)
+        if self._space_reclaimer is not None:
+            try:
+                src_size = os.path.getsize(orig_in)
+            except OSError:
+                src_size = 0
+            if src_size > 0:
+                required_bytes = int(src_size * 1.2)
+                protected_paths: List[str] = [orig_in, src_path, *self._queued_paths.keys()]
+                rec_path = getattr(self._recorder, 'recording_path', None)
+                if rec_path:
+                    protected_paths.append(rec_path)
+                try:
+                    await self._space_reclaimer.free_space_for(
+                        required_bytes, exclude_paths=protected_paths
+                    )
+                except Exception as exc:
+                    self._logger.warning(f'Failed to pre-check disk space before remux: {repr(exc)}')
         metadata_path = await make_metadata_file(orig_in)
         self._logger.info(f"Remuxing '{src_path}' to '{out_path}' ...")
-        remux_result = await self._remux_video(src_path, out_path, metadata_path)
+        remux_result = await self._remux_video(src_path, part_path, metadata_path, remove_filler_data=True)
+
+        if remux_result.is_failed() and not remux_result.is_empty_output():
+            self._logger.warning(
+                f"Remuxing '{src_path}' failed with filler removal enabled; retrying without filler removal..."
+            )
+            with suppress(OSError):
+                if os.path.exists(part_path):
+                    os.remove(part_path)
+            remux_result = await self._remux_video(
+                src_path, part_path, metadata_path, remove_filler_data=False
+            )
 
         if remux_result.is_empty_output():
+            with suppress(OSError):
+                if os.path.exists(part_path):
+                    os.remove(part_path)
             result_path = out_path
         elif remux_result.is_failed():
+            with suppress(OSError):
+                if os.path.exists(part_path):
+                    os.remove(part_path)
             self._logger.error(f"Failed to remux '{src_path}' to '{out_path}'")
             result_path = orig_in
-        elif remux_result.is_warned():
-            self._logger.warning('Remuxing done, but ran into problems.')
-            result_path = out_path
-        elif remux_result.is_successful():
-            self._logger.info(f"Successfully remuxed '{src_path}' to '{out_path}'")
-            result_path = out_path
         else:
-            result_path = out_path
+            try:
+                os.replace(part_path, out_path)
+            except OSError as e:
+                self._logger.error(f"Failed to finalize remuxed file '{out_path}': {repr(e)}")
+                with suppress(OSError):
+                    if os.path.exists(part_path):
+                        os.remove(part_path)
+                remux_result = RemuxingResult(1, f'{remux_result.output}\n{repr(e)}')
+                result_path = orig_in
+            else:
+                if remux_result.is_warned():
+                    self._logger.warning('Remuxing done, but ran into problems.')
+                elif remux_result.is_successful():
+                    self._logger.info(f"Successfully remuxed '{src_path}' to '{out_path}'")
+                result_path = out_path
 
         self._logger.debug(f'ffmpeg output:\n{remux_result.output}')
         if not self._debug and ext == '.flv':
@@ -270,15 +344,33 @@ class Postprocessor(
         path: str,
         obs: Observable[Any],
         *,
-        on_next: Optional[Callable[[Any, asyncio.Future[_T]], None]] = None,
+        on_next: Optional[Callable[[Any, Callable[[Any], None]], None]] = None,
         resolve_on_complete: bool = True,
     ) -> Awaitable[_T]:
-        future: asyncio.Future[_T] = asyncio.Future()
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[_T] = loop.create_future()
         self._postprocessing_path = path
+
+        def _set_result(val: Any) -> None:
+            if not future.done():
+                future.set_result(val)
+
+        def _set_exception(exc: BaseException) -> None:
+            if not future.done():
+                future.set_exception(exc)
+
+        def resolve(val: Any) -> None:
+            with suppress(RuntimeError):
+                loop.call_soon_threadsafe(_set_result, val)
+
+        def reject(exc: BaseException) -> None:
+            with suppress(RuntimeError):
+                loop.call_soon_threadsafe(_set_exception, exc)
+
         sub = obs.subscribe(
-            on_next=(lambda v: on_next(v, future)) if on_next else None,
-            on_error=future.set_exception,
-            on_completed=(lambda: future.set_result(None)) if resolve_on_complete else None,  # type: ignore[arg-type]
+            on_next=(lambda v: on_next(v, resolve)) if on_next else None,
+            on_error=reject,
+            on_completed=(lambda: resolve(None)) if resolve_on_complete else None,
             scheduler=self._scheduler,
         )
         future.add_done_callback(lambda _: sub.dispose())
@@ -291,19 +383,27 @@ class Postprocessor(
         return self._run_obs(
             path,
             inject_metadata(path, metadata, display_progress=DISPLAY_PROGRESS),
-            on_next=lambda v, _f: setattr(self, '_postprocessing_progress', v),
+            on_next=lambda v, _r: setattr(self, '_postprocessing_progress', v),
         )
 
-    def _remux_video(self, in_path: str, out_path: str, metadata_path: str) -> Awaitable[RemuxingResult]:
-        def on_next(value: Union[RemuxingProgress, RemuxingResult], fut: asyncio.Future[RemuxingResult]) -> None:
+    def _remux_video(
+        self, in_path: str, out_path: str, metadata_path: str, *, remove_filler_data: bool = True
+    ) -> Awaitable[RemuxingResult]:
+        def on_next(value: Union[RemuxingProgress, RemuxingResult], resolve: Callable[[Any], None]) -> None:
             if isinstance(value, RemuxingProgress):
                 self._postprocessing_progress = value
             elif isinstance(value, RemuxingResult):
-                fut.set_result(value)
+                resolve(value)
 
         return self._run_obs(
             in_path,
-            remux_video(in_path, out_path, metadata_path, display_progress=DISPLAY_PROGRESS, remove_filler_data=True),
+            remux_video(
+                in_path,
+                out_path,
+                metadata_path,
+                display_progress=DISPLAY_PROGRESS,
+                remove_filler_data=remove_filler_data,
+            ),
             on_next=on_next,
             resolve_on_complete=False,
         )

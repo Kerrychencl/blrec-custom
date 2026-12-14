@@ -1,7 +1,12 @@
+from __future__ import annotations
+
+import asyncio
 import os
 from contextlib import suppress
 from pathlib import PurePath
-from typing import Iterator, Optional, Tuple
+from typing import TYPE_CHECKING, Iterator, List, Optional, Tuple
+
+from loguru import logger
 
 from blrec.bili.danmaku_client import DanmakuClient
 from blrec.bili.live import Live
@@ -13,9 +18,13 @@ from blrec.event.event_submitters import (
     RecorderEventSubmitter,
 )
 from blrec.flv.metadata_injection import InjectingProgress
+from blrec.hls.recovery import recover_incomplete_hls_recordings
 from blrec.postprocess import DeleteStrategy, Postprocessor, PostprocessorStatus
 from blrec.postprocess.remux import RemuxingProgress
 from blrec.utils.mixins import bind_properties
+
+if TYPE_CHECKING:
+    from blrec.disk_space import SpaceReclaimer
 
 from .models import (
     DanmakuFileDetail,
@@ -50,6 +59,7 @@ class RecordTask:
         remux_to_mp4: bool = False,
         inject_extra_metadata: bool = True,
         delete_source: DeleteStrategy = DeleteStrategy.AUTO,
+        space_reclaimer: Optional[SpaceReclaimer] = None,
     ) -> None:
         super().__init__()
         self._live = Live(room_id, user_agent, cookie)
@@ -61,6 +71,7 @@ class RecordTask:
         self._remux_to_mp4 = remux_to_mp4
         self._inject_extra_metadata = inject_extra_metadata
         self._delete_source = delete_source
+        self._space_reclaimer = space_reclaimer
         self._ready = False
         self._monitor_enabled: bool = False
         self._recorder_enabled: bool = False
@@ -203,11 +214,30 @@ class RecordTask:
         self._live_monitor.disable()
         await self._danmaku_client.stop()
 
+    async def recover_incomplete_recordings(self) -> List[str]:
+        out_dir = self.out_dir if hasattr(self, '_recorder') else self._out_dir
+        if not out_dir:
+            return []
+        loop = asyncio.get_running_loop()
+        recovered = await loop.run_in_executor(
+            None, recover_incomplete_hls_recordings, out_dir, self._room_id
+        )
+        if recovered and self.remux_to_mp4 and hasattr(self, '_postprocessor') and not self._postprocessor.stopped:
+            for path in recovered:
+                self._postprocessor.enqueue_video_file(path)
+        return recovered
+
     async def enable_recorder(self) -> None:
         if self._recorder_enabled:
             return
         self._recorder_enabled = True
         await self._postprocessor.start()
+        try:
+            await self.recover_incomplete_recordings()
+        except Exception as exc:
+            logger.bind(room_id=self._room_id).warning(
+                f'Failed to recover incomplete HLS recordings: {repr(exc)}'
+            )
         await self._recorder.start()
 
     async def disable_recorder(self, force: bool = False) -> None:
@@ -243,6 +273,7 @@ class RecordTask:
             remux_to_mp4=self._remux_to_mp4,
             inject_extra_metadata=self._inject_extra_metadata,
             delete_source=self._delete_source,
+            space_reclaimer=self._space_reclaimer,
         )
         self._postprocessor_event_submitter = PostprocessorEventSubmitter(self._postprocessor)
 

@@ -334,6 +334,7 @@ class Application:
         self._space_reclaimer = SpaceReclaimer(self._space_monitor, self._out_dir)
         self._settings_manager.apply_space_reclaimer_settings()
         self._space_reclaimer.enable()
+        self._task_manager.space_reclaimer = self._space_reclaimer
         for attr_name, cls, apply_name in _NOTIFIER_SPECS:
             setattr(self, attr_name, cls())
             getattr(self._settings_manager, apply_name)()
@@ -343,6 +344,7 @@ class Application:
         self._cookie_monitor = CookieMonitor(self._settings_manager, self._telegram_notifier)
 
     def _destroy(self) -> None:
+        self._task_manager.space_reclaimer = None
         for attr_name in ('_space_reclaimer', '_space_monitor', '_webhook_emitter', '_exception_handler'):
             getattr(self, attr_name).disable()
             delattr(self, attr_name)
