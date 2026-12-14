@@ -131,12 +131,11 @@ class SegmentFetcher:
         url: str,
         *,
         stop_event: Optional[threading.Event] = None,
-        verify_rounds: Optional[int] = None,
+        verify_rounds: Optional[int] = 5,
     ) -> bytes:
         data = fetch_fn()
-        rounds = 0
-        while verify_rounds is None or rounds < max(1, verify_rounds):
-            rounds += 1
+        max_rounds = max(1, verify_rounds if verify_rounds is not None else 5)
+        for _ in range(max_rounds):
             if stop_event is not None:
                 if stop_event.wait(timeout=1.0):
                     return data
@@ -152,7 +151,7 @@ class SegmentFetcher:
             if matched:
                 return data
             data = _data
-        return data
+        raise SegmentDataCorrupted(url)
 
     def _fetch_single_threaded(
         self, source: Observable[m3u8.Segment]
@@ -168,14 +167,16 @@ class SegmentFetcher:
             def on_next(seg: m3u8.Segment) -> None:
                 nonlocal attempts, last_segment
                 url = ''
+                init_data: Optional[InitSectionData] = None
                 try:
                     if hasattr(seg, 'init_section') and (
                         last_segment is None or seg.init_section != last_segment.init_section
                     ):
                         url = seg.init_section.absolute_uri
-                        data = self._verify_init_section(lambda: self._fetch_segment(url), url)
-                        observer.on_next(InitSectionData(segment=seg, payload=data))
-                    last_segment = seg
+                        init_bytes = self._verify_init_section(
+                            lambda: self._fetch_segment(url), url, verify_rounds=5
+                        )
+                        init_data = InitSectionData(segment=seg, payload=init_bytes)
 
                     url = seg.absolute_uri
                     size, crc32 = _parse_seg_meta(seg)
@@ -203,7 +204,10 @@ class SegmentFetcher:
                         attempts = 0
                         observer.on_error(FetchSegmentError(exc))
                 else:
+                    if init_data is not None:
+                        observer.on_next(init_data)
                     observer.on_next(SegmentData(segment=seg, payload=data))
+                    last_segment = seg
                     attempts = 0
 
             def dispose() -> None:

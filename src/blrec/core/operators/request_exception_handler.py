@@ -69,7 +69,7 @@ class RequestExceptionHandler:
                     self._stream_url_resolver.mark_hevc_404(900.0, stream_key=path)
                 log = (
                     logger.warning
-                    if self._consecutive_404 in (1, 5) or self._consecutive_404 % 10 == 0
+                    if self._consecutive_404 == 5 or self._consecutive_404 % 10 == 0
                     else logger.debug
                 )
                 log(f'{compact_exc(exc)} (x{self._consecutive_404})')

@@ -157,6 +157,9 @@ class StreamRecorder(
     async def on_stream_recording_completed(self) -> None:
         await self._emit('stream_recording_completed')
 
+    async def on_duration_lost(self, duration: float) -> None:
+        await self._emit('duration_lost', duration)
+
     async def _wait_fmp4_stream(self) -> bool:
         end_time = time.monotonic() + self.fmp4_stream_timeout
         available = False

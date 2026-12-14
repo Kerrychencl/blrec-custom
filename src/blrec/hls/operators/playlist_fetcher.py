@@ -88,6 +88,7 @@ class PlaylistFetcher(SupportDebugMixin):
                 last_host = hostname_of(url)
 
                 while not stop_event.is_set():
+                    next_variant_url: Optional[str] = None
                     try:
                         content, used_url, preferred_url = self._fetch_playlist_with_fallback(
                             active_url,
@@ -101,6 +102,12 @@ class PlaylistFetcher(SupportDebugMixin):
                             logger.debug(f'PlaylistFetcher switched sticky CDN host: {last_host} -> {preferred_host}')
                             last_host = preferred_host
                         active_url = preferred_url
+                        if playlist_debug_file is not None:
+                            playlist_debug_file.write(content + '\n')
+                        playlist = m3u8.loads(content, uri=used_url)
+                        if playlist.is_variant:
+                            logger.debug('Playlist changed to variant playlist')
+                            next_variant_url = self._get_best_quality_url(playlist)
                     except Exception as e:
                         if stop_event.is_set():
                             break
@@ -109,12 +116,8 @@ class PlaylistFetcher(SupportDebugMixin):
                         observer.on_error(e)
                         break
                     else:
-                        if playlist_debug_file is not None:
-                            playlist_debug_file.write(content + '\n')
-                        playlist = m3u8.loads(content, uri=used_url)
-                        if playlist.is_variant:
-                            logger.debug('Playlist changed to variant playlist')
-                            on_next(self._get_best_quality_url(playlist))
+                        if next_variant_url is not None:
+                            on_next(next_variant_url)
                             break
                         observer.on_next(playlist)
                         if stop_event.wait(timeout=1.0):
