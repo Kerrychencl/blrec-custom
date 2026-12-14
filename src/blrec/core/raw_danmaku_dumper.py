@@ -1,6 +1,7 @@
 import asyncio
 import json
 from contextlib import suppress
+from typing import Any, Optional
 
 import aiofiles
 from aiofiles.threadpool.text import AsyncTextIOWrapper
@@ -46,7 +47,9 @@ class RawDanmakuDumper(
 
     def _do_disable(self) -> None:
         self._stream_recorder.remove_listener(self)
-        asyncio.create_task(self._stop_dumping())
+        task = getattr(self, '_dump_task', None)
+        if task is not None:
+            asyncio.create_task(self._stop_dumping(task))
         self._logger.debug('Disabled raw danmaku dumper')
 
     async def on_video_file_created(self, video_path: str, record_start_time: int) -> None:
@@ -60,12 +63,16 @@ class RawDanmakuDumper(
         async with self._lock:
             await self._stop_dumping()
 
-    async def _stop_dumping(self) -> None:
-        if hasattr(self, '_dump_task'):
-            self._dump_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await self._dump_task
-            del self._dump_task  # type: ignore
+    async def _stop_dumping(self, target: Optional[asyncio.Task[Any]] = None) -> None:
+        task = target if target is not None else getattr(self, '_dump_task', None)
+        if task is None:
+            return
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        if getattr(self, '_dump_task', None) is task:
+            with suppress(AttributeError):
+                del self._dump_task  # type: ignore
 
     @async_task_with_logger_context
     async def _do_dump(self) -> None:

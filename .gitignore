@@ -150,6 +150,7 @@ _*/
 .idea/
 
 # Local backups, config and runtime artifacts
+.mcp-trash/
 *.bak
 *.orig.bak
 settings.toml
