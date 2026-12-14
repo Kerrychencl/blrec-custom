@@ -23,6 +23,7 @@ class PlaylistResolver:
         self._last_sequence_number: Optional[int] = None
         self._last_playlist_endlist: bool = False
         self._after_endlist_reset: bool = False
+        self._consecutive_no_new_segments: int = 0
 
     def __call__(self, source: Observable[m3u8.M3U8]) -> Observable[m3u8.Segment]:
         return self._solve(source).pipe(
@@ -35,6 +36,7 @@ class PlaylistResolver:
         self._last_sequence_number = None
         self._last_playlist_endlist = False
         self._after_endlist_reset = False
+        self._consecutive_no_new_segments = 0
         attempts = 0
 
         def on_next(observer: abc.ObserverBase[m3u8.Segment], playlist: m3u8.M3U8) -> None:
@@ -92,6 +94,7 @@ class PlaylistResolver:
                     observer.on_error(NoNewSegments())
                 return
             attempts = 0
+            self._consecutive_no_new_segments = 0
             for seg in new_segments:
                 observer.on_next(seg)
 
@@ -107,6 +110,11 @@ class PlaylistResolver:
     def _before_retry(self, exc: Exception) -> None:
         if isinstance(exc, NoNewSegments):
             self._after_endlist_reset = self._last_playlist_endlist
-            log = logger.debug if self._last_playlist_endlist else logger.warning
+            self._consecutive_no_new_segments += 1
+            log = (
+                logger.debug
+                if self._last_playlist_endlist or self._consecutive_no_new_segments < 2
+                else logger.warning
+            )
             log('No new segments received, trying to update the stream url.')
             self._stream_url_resolver.reset()

@@ -91,6 +91,8 @@ def ffprobe(data: bytes) -> StreamProfile:
         'ffprobe',
         '-show_streams',
         '-show_format',
+        '-show_data_hash',
+        'sha256',
         '-print_format',
         'json',
         'pipe:0',

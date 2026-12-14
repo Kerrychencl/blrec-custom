@@ -18,6 +18,49 @@ def _stream_of(profile: Dict[str, Any], kind: str) -> Optional[Dict[str, Any]]:
     return next((s for s in profile.get('streams', []) if s.get('codec_type') == kind), None)
 
 
+def _profile_fingerprint(profile: Dict[str, Any]) -> Optional[Tuple[Any, ...]]:
+    streams = profile.get('streams') or []
+    if not streams:
+        return None
+    video = _stream_of(profile, 'video')
+    audio = _stream_of(profile, 'audio')
+    if video is None and audio is None:
+        return None
+    if video is not None and not video.get('extradata_hash'):
+        return None
+    if audio is not None and not audio.get('extradata_hash'):
+        return None
+    v_fp = (
+        'video',
+        video.get('id'),
+        video.get('codec_name'),
+        video.get('codec_tag_string'),
+        video.get('profile'),
+        video.get('level'),
+        video.get('width'),
+        video.get('height'),
+        video.get('coded_width'),
+        video.get('coded_height'),
+        video.get('pix_fmt'),
+        video.get('time_base'),
+        video.get('extradata_hash'),
+    ) if video else None
+    a_fp = (
+        'audio',
+        audio.get('id'),
+        audio.get('codec_name'),
+        audio.get('codec_tag_string'),
+        audio.get('profile'),
+        audio.get('level'),
+        audio.get('sample_rate'),
+        audio.get('channels'),
+        audio.get('channel_layout'),
+        audio.get('time_base'),
+        audio.get('extradata_hash'),
+    ) if audio else None
+    return (len(streams), v_fp, a_fp)
+
+
 def _check_stream_diff(
     prev: Optional[Dict[str, Any]],
     curr: Optional[Dict[str, Any]],
@@ -99,16 +142,32 @@ class SegmentDumper:
     def _must_split_file(
         self, prev_init_item: Optional[InitSectionData], curr_init_item: InitSectionData
     ) -> bool:
-        curr_profile = ffprobe(curr_init_item.payload)
         if prev_init_item is None:
-            logger.debug(f'current init section profile: {curr_profile}')
+            try:
+                curr_profile = ffprobe(curr_init_item.payload)
+                logger.debug(f'current init section profile: {curr_profile}')
+            except Exception as e:
+                logger.warning(f'Failed to probe initial init section: {repr(e)}')
             return True
 
-        prev_profile = ffprobe(prev_init_item.payload)
-        logger.debug(f'previous init section profile: {prev_profile}')
-        logger.debug(f'current init section profile: {curr_profile}')
         if prev_init_item.payload == curr_init_item.payload:
             logger.debug('the current init section is identical to the previous one')
+            return False
+
+        try:
+            prev_profile = ffprobe(prev_init_item.payload)
+            curr_profile = ffprobe(curr_init_item.payload)
+        except Exception as e:
+            logger.warning(f'Failed to probe init section diff, splitting safely: {repr(e)}')
+            return True
+
+        logger.debug(f'previous init section profile: {prev_profile}')
+        logger.debug(f'current init section profile: {curr_profile}')
+
+        prev_fp = _profile_fingerprint(prev_profile)
+        curr_fp = _profile_fingerprint(curr_profile)
+        if prev_fp is not None and curr_fp is not None and prev_fp == curr_fp:
+            logger.debug('the current init section is semantically identical to the previous one')
             return False
 
         _check_stream_diff(
@@ -152,17 +211,22 @@ class SegmentDumper:
         ) -> None:
             nonlocal last_init_item, pending_init, pending_split
             if isinstance(item, InitSectionData):
-                ref_init = pending_init if pending_init is not None else last_init_item
-                if self._is_redundant(ref_init, item):
-                    if self._need_split_file(item):
+                try:
+                    ref_init = pending_init if pending_init is not None else last_init_item
+                    if self._is_redundant(ref_init, item):
+                        if self._need_split_file(item):
+                            pending_split = True
+                        return
+                    want_split = self._must_split_file(ref_init, item) or self._need_split_file(item)
+                    if self._file is not None and want_split:
+                        self._close_and_reset()
+                    pending_init = item
+                    if want_split:
                         pending_split = True
-                    return
-                want_split = self._must_split_file(ref_init, item) or self._need_split_file(item)
-                if self._file is not None and want_split:
+                except Exception as e:
+                    logger.error(f'Failed to process init section: {repr(e)}')
                     self._close_and_reset()
-                pending_init = item
-                if want_split:
-                    pending_split = True
+                    observer.on_error(e)
                 return
 
             need_open = self._file is None or pending_split or self._need_split_file(item)
