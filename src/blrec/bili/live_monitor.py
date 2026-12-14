@@ -1,6 +1,7 @@
 import asyncio
 import random
 from contextlib import suppress
+from typing import Any, Optional
 
 from loguru import logger
 
@@ -50,24 +51,32 @@ class LiveMonitor(EventEmitter[LiveEventListener], DanmakuListener, SwitchableMi
 
     def _do_disable(self) -> None:
         self._danmaku_client.remove_listener(self)
-        asyncio.create_task(self._cancel_task('_polling_task'))
-        asyncio.create_task(self._cancel_task('_checking_task'))
+        polling = getattr(self, '_polling_task', None)
+        checking = getattr(self, '_checking_task', None)
+        if polling is not None:
+            asyncio.create_task(self._cancel_task('_polling_task', polling))
+        if checking is not None:
+            asyncio.create_task(self._cancel_task('_checking_task', checking))
         self._logger.debug('Disabled live monitor')
 
     def _start_checking(self) -> None:
-        self._checking_task = asyncio.create_task(self._check_if_stream_available())
-        self._checking_task.add_done_callback(exception_callback)
-        asyncio.get_running_loop().call_later(1800, lambda: asyncio.create_task(self._cancel_task('_checking_task')))
+        task = asyncio.create_task(self._check_if_stream_available())
+        self._checking_task = task
+        task.add_done_callback(exception_callback)
+        asyncio.get_running_loop().call_later(
+            1800, lambda t=task: asyncio.create_task(self._cancel_task('_checking_task', t))
+        )
 
-    async def _cancel_task(self, attr_name: str) -> None:
-        if not hasattr(self, attr_name):
+    async def _cancel_task(self, attr_name: str, target: Optional[asyncio.Task[Any]] = None) -> None:
+        task = target if target is not None else getattr(self, attr_name, None)
+        if task is None:
             return
-        task = getattr(self, attr_name)
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
-        with suppress(AttributeError):
-            delattr(self, attr_name)
+        if getattr(self, attr_name, None) is task:
+            with suppress(AttributeError):
+                delattr(self, attr_name)
 
     async def on_client_reconnected(self) -> None:
         self._logger.warning('The Danmaku Client Reconnected')
@@ -87,7 +96,7 @@ class LiveMonitor(EventEmitter[LiveEventListener], DanmakuListener, SwitchableMi
             await self._handle_status_change(current_status)
 
     async def on_danmaku_received(self, danmu: Danmaku) -> None:
-        cmd = danmu['cmd']
+        cmd = danmu.get('cmd', '')
         if cmd == DanmakuCommand.LIVE.value:
             await self._live.update_room_info()
             await self._handle_status_change(LiveStatus.LIVE)

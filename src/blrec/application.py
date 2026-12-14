@@ -62,6 +62,7 @@ class Application:
         self._out_dir = settings.output.out_dir
         self._settings_manager = SettingsManager(self, settings)
         self._task_manager = RecordTaskManager(self._settings_manager)
+        self._exiting: bool = False
 
     @property
     def info(self) -> AppInfo:
@@ -93,6 +94,7 @@ class Application:
             await self.exit()
 
     async def launch(self) -> None:
+        self._exiting = False
         self._settings_manager.apply_logging_settings()
         logger.info('Launching Application...')
         self._setup()
@@ -127,16 +129,22 @@ class Application:
         logger.info('Aborted Application')
 
     async def _exit(self, force: bool = False) -> None:
-        if hasattr(self, '_cookie_monitor'):
-            await self._cookie_monitor.stop()
-            del self._cookie_monitor
-        if hasattr(self, '_loading_task'):
-            self._loading_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await self._loading_task
-        await self._task_manager.stop_all_tasks(force=force)
-        await self._task_manager.destroy_all_tasks()
-        self._destroy()
+        if self._exiting:
+            return
+        self._exiting = True
+        try:
+            if hasattr(self, '_cookie_monitor'):
+                await self._cookie_monitor.stop()
+                del self._cookie_monitor
+            if hasattr(self, '_loading_task'):
+                self._loading_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await self._loading_task
+            await self._task_manager.stop_all_tasks(force=force)
+            await self._task_manager.destroy_all_tasks()
+            self._destroy()
+        finally:
+            self._exiting = False
 
     async def restart(self) -> None:
         logger.info('Restarting Application...')

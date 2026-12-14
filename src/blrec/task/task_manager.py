@@ -57,9 +57,14 @@ class RecordTaskManager:
 
     async def destroy_all_tasks(self) -> None:
         logger.debug('Destroying all tasks...')
-        for task in self._tasks.values():
-            if task.ready:
-                await task.destroy()
+        ready_tasks = [task for task in self._tasks.values() if task.ready]
+        if ready_tasks:
+            results = await asyncio.gather(
+                *(task.destroy() for task in ready_tasks), return_exceptions=True
+            )
+            for res in results:
+                if isinstance(res, Exception):
+                    submit_exception(res)
         self._tasks.clear()
         malloc_trim(0)
         logger.debug('Successfully destroyed all task')
@@ -103,12 +108,27 @@ class RecordTaskManager:
         logger.info(f'Successfully added task {settings.room_id}')
 
     async def _for_all_ready(
-        self, label: str, op: Callable[[int], Awaitable[None]], *, copy: bool = False, trim: bool = False
+        self,
+        label: str,
+        op: Callable[[int], Awaitable[None]],
+        *,
+        copy: bool = False,
+        trim: bool = False,
+        concurrent: bool = False,
     ) -> None:
         logger.debug(f'{label}...')
         items = list(self._tasks.items()) if copy else self._tasks.items()
-        for room_id, task in items:
-            if task.ready:
+        ready_ids = [room_id for room_id, task in items if task.ready]
+        if concurrent:
+            if ready_ids:
+                results = await asyncio.gather(
+                    *(op(room_id) for room_id in ready_ids), return_exceptions=True
+                )
+                for res in results:
+                    if isinstance(res, Exception):
+                        submit_exception(res)
+        else:
+            for room_id in ready_ids:
                 await op(room_id)
         if trim:
             malloc_trim(0)
@@ -147,7 +167,9 @@ class RecordTaskManager:
         logger.debug('Started all tasks')
 
     async def stop_all_tasks(self, force: bool = False) -> None:
-        await self._for_all_ready('Stopping all tasks', lambda r: self.stop_task(r, force=force))
+        await self._for_all_ready(
+            'Stopping all tasks', lambda r: self.stop_task(r, force=force), concurrent=True
+        )
         logger.debug('Stopped all tasks')
 
     async def enable_task_monitor(self, room_id: int) -> None:

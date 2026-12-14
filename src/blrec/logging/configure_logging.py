@@ -1,14 +1,16 @@
+import logging
 import os
 import sys
 from datetime import datetime
-from typing import Optional
+from types import FrameType
+from typing import Optional, Union
 
 from loguru import logger
 from tqdm import tqdm
 
 from .typing import LOG_LEVEL
 
-__all__ = 'configure_logger', 'TqdmOutputStream'
+__all__ = 'configure_logger', 'InterceptHandler', 'TqdmOutputStream'
 
 LOGURU_CONSOLE_FORMAT = (
     '<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | '
@@ -27,6 +29,25 @@ LOGURU_FILE_FORMAT = (
 )
 
 
+class InterceptHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            level: Union[str, int] = logger.level(record.levelname).name
+        except ValueError:
+            level = record.levelno
+
+        frame: Optional[FrameType] = sys._getframe(1)
+        depth = 1
+        while frame is not None and (
+            frame.f_code.co_filename == logging.__file__
+            or frame.f_globals.get('__name__') == 'logging'
+        ):
+            frame = frame.f_back
+            depth += 1
+
+        logger.opt(depth=depth, exception=record.exc_info).log(level, record.getMessage())
+
+
 class TqdmOutputStream:
     def write(self, string: str = '') -> None:
         tqdm.write(string, file=sys.stderr, end='')
@@ -37,6 +58,7 @@ class TqdmOutputStream:
 
 _console_handler_id: Optional[int] = None
 _file_handler_id: Optional[int] = None
+_stdlib_logging_configured: bool = False
 
 _old_log_dir: Optional[str] = None
 _old_console_log_level: Optional[LOG_LEVEL] = None
@@ -49,10 +71,20 @@ def configure_logger(
     console_log_level: LOG_LEVEL = 'INFO',
     backup_count: Optional[int] = None,
 ) -> None:
-    global _console_handler_id, _file_handler_id
+    global _console_handler_id, _file_handler_id, _stdlib_logging_configured
     global _old_log_dir, _old_console_log_level, _old_backup_count
 
     logger.configure(extra={'room_id': ''})
+
+    if not _stdlib_logging_configured:
+        logging.basicConfig(handlers=[InterceptHandler()], level=logging.INFO, force=True)
+        for name in ('uvicorn', 'uvicorn.error', 'uvicorn.access', 'aiohttp', 'urllib3'):
+            std_logger = logging.getLogger(name)
+            std_logger.handlers.clear()
+            std_logger.propagate = True
+        logging.getLogger('uvicorn.access').setLevel(logging.WARNING)
+        logging.getLogger('urllib3').setLevel(logging.WARNING)
+        _stdlib_logging_configured = True
 
     if console_log_level != _old_console_log_level:
         if _console_handler_id is not None:
