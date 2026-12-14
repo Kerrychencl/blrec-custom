@@ -6,7 +6,17 @@
 
 ## 畫面預覽
 
-![webapp](https://github.com/user-attachments/assets/10ae92be-aa27-4c14-861f-57e441b58ee2)
+<img width="49%" alt="image" src="https://github.com/user-attachments/assets/b8411c08-73ad-46c2-842b-2653df05f87b" />
+<img width="49%" alt="image" src="https://github.com/user-attachments/assets/3f056740-2c64-46f0-9b66-08feef574854" />
+
+<img width="49%" alt="image" src="https://github.com/user-attachments/assets/f5130471-a69c-408e-b5ba-40d602ebf916" />
+<img width="49%" alt="image" src="https://github.com/user-attachments/assets/7f917e28-5d7a-423c-b073-b01b88a9a7d3" />
+
+<img width="49%" alt="image" src="https://github.com/user-attachments/assets/011eaf73-cb77-46a1-b1dd-7e320e3faf6d" />
+<img width="49%" alt="image" src="https://github.com/user-attachments/assets/01dba5f2-6455-48a7-a459-d17c264ec5de" />
+
+
+
 
 ---
 
@@ -18,18 +28,23 @@
 - **盯台總覽雙視圖**：
   - **狀態分區卡片視圖**：錄製中與後處理中房間自動置頂呈現時長、寫入速度、檔案大小、彈幕數、實測畫質與後處理進度條；待機與已停止房間以緊湊卡片呈現，並嚴格保留設定順序不再跳動。
   - **精簡清單視圖**：一列一個房間對齊即時數據，預設直接展開目前線路主機與串流格式（FLV／fMP4）。
-- **防誤觸操作與完整設定**：支援一次批量貼上多個房間號或直播間網址新增房間、三層橫向確認刪除；新版單房詳情捨棄重型折線圖改用簡潔數據卡片；完整保留 10 大類系統設定與單房覆寫（繼承欄位預設鎖定防誤改，內建目錄與 Cookie 驗證）。
 - **內建網頁即時日誌（取代黑窗）**：新增即時日誌頁面（`/logs`）與日誌查詢介面，支援切換歷史 `.log` 檔、依等級過濾（全部／INFO+／WARNING+／ERROR）、房間號與關鍵字搜尋、自動輪詢與自動捲底。
 
 ### 串流錄製與長期掛機穩定性強化
 - **Multi-CDN 智慧選路與對沖下載**：參考 [Bilibili-thread-ripper](https://github.com/MrTangLuyao/Bilibili-thread-ripper) 設計，依實際分片總耗時動態排序各節點，支援海外節點優先、雙階段對沖請求、慢速節點冷卻與防頻繁抖動切換。
-- **HEVC 智慧切換與 404 熔斷**：支援指定房間自動嘗試同畫質 HEVC 串流，並以串流編號綁定 404 連續失敗冷卻門檻（開播／下播自動重置）。
 - **畫質回退、FLV 防護與後處理保底**：補上畫質自動回退、FLV 分析保護，以及停止任務時避免漏掉後處理（轉封裝／寫入中繼資料）的修正。
 - **取流節流與日誌降噪**：取流連續失敗時採階梯式拉長重試間隔並折疊重複警告；串流結束後的殘留 ENDLIST 改為持續跳過並降級除錯日誌；修復下播空窗期重複觸發事件與通知的問題。
-- **Cookie 到期主動監控**：定時檢測 Bilibili Cookie 有效狀態，即將失效或已失效時主動提醒，避免無聲降畫質。
+- **Cookie 到期主動監控**：定時檢測 Bilibili Cookie 有效狀態（7天/3天/1天/過期），即將失效或已失效時主動提醒，避免無聲降畫質。
 - **防卡死與彈幕重連加固**：封面與彈幕改為非阻塞鎖避免多房互卡；修復停錄佇列阻塞、彈幕半開死連線、冷門房間重連觸頂失聯，以及漏片彈幕時間軸異常跳動。
 - **封面自動 16:9 與轉檔安全**：因應部分直播封面非 16:9 的狀況（[相關說明](https://www.bilibili.com/video/BV1R9hd6aEwG/)），自動透過 FFmpeg 將非 16:9 封面補齊為 16:9（逾時則降級保留原圖）；轉封裝參數與子行程回收加固，免疫特殊字元路徑與殘留程序。
-- **繁體化通知與程式碼瘦身**：全套通知範本改為原生繁體中文；去重整併核心模組（程式碼精簡約 19%），並於啟動時輸出關鍵參數摘要與規範退出碼，方便搭配外部看門狗腳本自動重啟。
+- **封面自動 16:9 與轉檔安全**：因應部分直播封面非 16:9 的狀況（[相關說明](https://www.bilibili.com/video/BV1R9hd6aEwG/)），自動透過 FFmpeg 將非 16:9 封面補齊為 16:9（逾時則降級保留原圖）；轉封裝參數與子行程回收加固，免疫特殊字元路徑與殘留程序。
+
+  | 原始封面（非 16:9） | 自動補齊 16:9 |
+  | :---: | :---: |
+  | <img height="200" alt="【七海Nana7mi】封面-7" src="https://github.com/user-attachments/assets/9173a69a-4b73-4dab-9782-8b2a143bd3a1" /> | <img height="200" alt="【七海Nana7mi】封面-7_改" src="https://github.com/user-attachments/assets/c7246d6c-4e4f-4e6c-b87c-49f4f700733c" /> |
+
+  <sub>示例封面主播：[七海Nana7mi](https://space.bilibili.com/434334701)</sub>
+- **程式碼瘦身**：去重整併核心模組（程式碼精簡約 19%），並於啟動時輸出關鍵參數摘要與規範退出碼，方便搭配外部看門狗腳本自動重啟。
 
 ---
 
