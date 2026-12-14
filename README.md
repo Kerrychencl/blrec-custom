@@ -1,6 +1,6 @@
 # Bilibili Live Streaming Recorder (blrec-custom)
 
-基於 [acgnhiki/blrec](https://github.com/acgnhiki/blrec)（`v2.0.0-beta.5`）深度翻新與強化穩定性的 B 站直播自動錄製工具（目前版本 **`v3.0.0`**，主分支 `custom-slim`）。
+基於 [acgnhiki/blrec](https://github.com/acgnhiki/blrec)（`v2.0.0-beta.5`）深度翻新與強化穩定性的 B 站直播自動錄製工具（目前版本 **`v3.1.0`**，主分支 `custom-slim`）。
 
 支援自動開播錄製、同步彈幕、無縫拼接、自動轉檔、硬碟空間回收與事件通知；本版特別重做全站繁體中文網頁控制台並內建即時日誌檢視，即使在背景常駐（無黑窗）掛機，也能只靠瀏覽器一眼掌握多個直播間的即時狀態。
 
@@ -18,9 +18,16 @@
 
 ---
 
-## 本版（`blrec-custom v3.0.0`）核心強化
+## 本版（`blrec-custom v3.1.0`）核心強化
 
-### 全新繁體中文網頁介面與無黑窗監看
+### `v3.1.0` 新增穩定性與無人值守改進
+- **HLS 嚴格語意指紋免切片與容錯**：使用 `ffprobe` 雜湊值搭配軌道編號、時間基準與規格層級比對，實質相同時免重複切檔、缺雜湊時保守切片；開頭段驗證加入次數上限並修補單線路首片失敗漏送開頭段的問題。
+- **彈幕 `-352` 背景冷卻與內嵌 XML 瀏覽器介面**：多房間建立彈幕連線加入節流；觸發 `-352` 風控時改由背景冷卻 5 分鐘並重整 WBI 金鑰，不阻塞開機或關機；過濾 XML 1.0 非法字元並內嵌類錄播姬風格表格介面，瀏覽器直接開啟 `.xml` 即可檢視彈幕；補齊 `25000`／`30000` 高畫質代碼。
+- **錄製假死自動重啟**：背景監控位元組進度，90 秒無新寫入且超過冷卻期時自動重啟並保留統計；正常斷線等待期間不提前切檔，手動停止時立刻中止重啟。
+- **原子化轉檔、開機殘檔補轉與空間排除保護**：轉檔先寫 `.part.mp4` 成功後再改名、去填充失敗自動重試、相容新版 FFmpeg 容量單位；開機自動掃描未轉完 `.m4s` 殘檔補轉；空間回收改為成組清附屬檔並加入排除保護名單（絕不誤刪當前轉檔、排隊或錄製中檔案），保護期折半預設關閉以守住 24 小時安全期。
+- **快速併發關機與日誌整理**：退出防重入、多房間改為併發停止大幅縮短關機耗時；修復監控與彈幕寫檔停止競態；統一攔截標準日誌並降低第三方套件刷屏。
+
+### 全新繁體中文網頁介面與無黑窗監看（`v3.0.0` 起）
 - **現代化網頁翻新**：以 React + TypeScript + Tailwind CSS 全新重構（`webapp-next/`），靜態檔案由舊版超過 1,600 個精簡為 3 個；預設深色並支援深色／淺色主題切換與偏好記憶。
 - **頂部全域總覽條**：常駐顯示錄製中台數、後處理中台數、總寫入速度、CPU 與記憶體使用率，右上角集中收納近期警告／錯誤快報與重啟／結束選單。
 - **盯台總覽雙視圖**：
@@ -66,7 +73,7 @@
 支援 Windows 10+ 或 Windows Server 2016+，壓縮包已內建獨立 Python 執行環境與 `ffmpeg`，免額外安裝環境。
 
 - **首次安裝**：
-  1. 前往 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載 `blrec-custom-v3.0.0-win64.zip`。
+  1. 前往 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載 `blrec-custom-v3.1.0-win64.zip`。
   2. 解壓縮後執行 `run.bat`（或直接執行 `run.ps1`）。
   3. 瀏覽器會自動開啟 `http://localhost:2233`。
 - **從舊版升級**：
@@ -85,7 +92,7 @@
 
 - **安裝／升級**：從 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載對應版本的 `.whl` 檔案後執行：
   ```bash
-  pip install blrec-3.0.0-py3-none-any.whl --upgrade
+  pip install blrec-3.1.0-py3-none-any.whl --upgrade
   ```
 - **移除**：
   ```bash
@@ -141,6 +148,9 @@ blrec -c path/to/settings.toml -o path/to/records --log-dir path/to/logs --host 
 | `BLREC_COVER_KEEP_ORIG` | `0` | 設為 `1` 時，轉成 16:9 後額外保留原始封面檔案 |
 | `BLREC_TRY_RAW_STREAM` | `0` | 設為 `1` 時嘗試請求原始串流 |
 | `BLREC_IPV4` | `0` | 設為 `1` 時強制僅使用 IPv4（同 `--ipv4`） |
+| `BLREC_STALL_TIMEOUT_SEC` | `90` | 錄製無新資料寫入時觸發假死自動重啟的秒數（設為 `0` 關閉） |
+| `BLREC_DANMAKU_CONNECT_INTERVAL` | `1.0` | 多房間建立彈幕連線的最小節流間隔（秒） |
+| `BLREC_REC_PROGRESSIVE_TTL` | `0` | 設為 `1` 時允許空間回收於不足時逐步折半保護期（預設關閉，維持 24 小時保護） |
 
 ### 作為 ASGI 應用運行
 
