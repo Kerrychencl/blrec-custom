@@ -7,6 +7,8 @@ from typing import Any, Dict, List, Literal, Optional, TypedDict, Union
 from reactivex import Observable, abc
 from reactivex.scheduler import CurrentThreadScheduler
 
+from blrec.utils.job_object import assign_process_to_job
+
 __all__ = (
     'ffprobe',
     'ffprobe_on',
@@ -99,6 +101,7 @@ def ffprobe(data: bytes) -> StreamProfile:
     ]
 
     with Popen(args, stdin=PIPE, stdout=PIPE, stderr=PIPE) as process:
+        assign_process_to_job(process)
         try:
             stdout, _stderr = process.communicate(data, timeout=10)
             profile = json.loads(stdout)

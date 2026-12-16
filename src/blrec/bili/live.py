@@ -3,7 +3,7 @@ import json
 import os
 import re
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Final, List, Optional
 from urllib.parse import quote
 
 import aiohttp
@@ -68,6 +68,8 @@ def _sort_by_host(info: Any) -> int:
 
 
 class Live:
+    _USER_INFO_CACHE_TTL: Final[float] = 600.0
+
     def __init__(self, room_id: int, user_agent: str = '', cookie: str = '') -> None:
         self._logger = logger.bind(room_id=room_id)
         self._room_id = room_id
@@ -82,6 +84,7 @@ class Live:
         self._webapi = WebApi(self._session, self.headers, room_id=room_id)
         self._room_info: RoomInfo
         self._user_info: UserInfo
+        self._user_info_updated_at: Optional[float] = None
         self._no_flv_stream: bool
         self._hevc_fallback_until: float = 0.0
         self._hevc_fallback_stream_key: str = ''
@@ -148,7 +151,7 @@ class Live:
         self._headers = {
             **BASE_HEADERS,
             'Referer': f'https://live.bilibili.com/{self._room_id}',
-            'User-Agent': _sanitize(self._user_agent),
+            'User-Agent': _sanitize(self._user_agent) or BASE_HEADERS['User-Agent'],
             'Cookie': _sanitize(self._cookie),
         }
 
@@ -179,6 +182,8 @@ class Live:
     async def init(self) -> None:
         self._room_info = await self.get_room_info()
         self._user_info = await self.get_user_info(self._room_info.uid)
+        if self._has_valid_user_info():
+            self._user_info_updated_at = time.monotonic()
         self._no_flv_stream = False
         if self.is_living():
             streams = await self.get_live_streams()
@@ -204,30 +209,54 @@ class Live:
     async def check_connectivity(self) -> bool:
         try:
             await self._session.head(
-                'https://live.bilibili.com/', timeout=3, headers={'User-Agent': self._user_agent}
+                'https://live.bilibili.com/', timeout=3, headers={'User-Agent': self._headers['User-Agent']}
             )
             return True
         except Exception as e:
             self._logger.warning(f'Check connectivity failed: {repr(e)}')
             return False
 
-    async def update_info(self, raise_exception: bool = False) -> bool:
+    def _has_valid_user_info(self) -> bool:
+        info = getattr(self, '_user_info', None)
+        return info is not None and isinstance(info.name, str) and bool(info.name.strip())
+
+    async def update_info(
+        self, raise_exception: bool = False, *, force_user_info: bool = False
+    ) -> bool:
         return all(
             await asyncio.gather(
-                self.update_user_info(raise_exception=raise_exception),
+                self.update_user_info(
+                    raise_exception=raise_exception, force=force_user_info
+                ),
                 self.update_room_info(raise_exception=raise_exception),
             )
         )
 
-    async def update_user_info(self, raise_exception: bool = False) -> bool:
-        try:
-            self._user_info = await self.get_user_info(self._room_info.uid)
+    async def update_user_info(
+        self, raise_exception: bool = False, *, force: bool = False
+    ) -> bool:
+        if (
+            not force
+            and self._has_valid_user_info()
+            and self._user_info_updated_at is not None
+            and (time.monotonic() - self._user_info_updated_at) < self._USER_INFO_CACHE_TTL
+        ):
             return True
+        try:
+            user_info = await self.get_user_info(self._room_info.uid)
         except Exception as e:
             self._logger.error(f'Failed to update user info: {repr(e)}')
             if raise_exception:
                 raise
             return False
+        if not user_info or not isinstance(user_info.name, str) or not user_info.name.strip():
+            self._logger.warning('Ignored empty user info name; keeping cached user info')
+            if raise_exception:
+                raise ValueError('Empty user name')
+            return False
+        self._user_info = user_info
+        self._user_info_updated_at = time.monotonic()
+        return True
 
     async def update_room_info(self, raise_exception: bool = False) -> bool:
         try:

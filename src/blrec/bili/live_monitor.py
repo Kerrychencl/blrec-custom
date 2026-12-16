@@ -123,6 +123,7 @@ class LiveMonitor(EventEmitter[LiveEventListener], DanmakuListener, SwitchableMi
             self._status_count += 1
             if self._status_count == 1:
                 assert prev_status != LiveStatus.LIVE
+                await self._live.update_user_info(force=True)
                 await self._emit('live_began', self._live)
                 self._start_checking()
             elif self._status_count == 2:
@@ -146,6 +147,8 @@ class LiveMonitor(EventEmitter[LiveEventListener], DanmakuListener, SwitchableMi
         current_status = self._live.room_info.live_status
         if current_status != self._previous_status:
             await self._handle_status_change(current_status)
+        else:
+            await self._live.update_user_info()
 
     @async_task_with_logger_context
     async def _poll_live_status(self) -> None:

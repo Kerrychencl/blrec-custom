@@ -17,6 +17,7 @@ from blrec.event.event_emitter import EventEmitter, EventListener
 from blrec.exception import submit_exception
 from blrec.path import cover_path
 from blrec.utils.hash import sha1sum
+from blrec.utils.job_object import assign_process_to_job
 from blrec.utils.mixins import SwitchableMixin
 
 from .stream_recorder import StreamRecorder, StreamRecorderEventListener
@@ -113,6 +114,7 @@ async def _run_ffmpeg_filter(ffmpeg: str, data: bytes, vf: str) -> Tuple[Optiona
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
     )
+    assign_process_to_job(proc)
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(input=data), timeout=10.0)
     except BaseException as exc:

@@ -1,7 +1,7 @@
 import re
 from enum import IntEnum
 from datetime import datetime
-from typing import cast
+from typing import Any, cast
 
 import attr
 from lxml import html
@@ -84,9 +84,15 @@ class UserInfo:
     uid: int
 
     @staticmethod
+    def _validate_name(name: Any) -> str:
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError('Empty user name')
+        return name
+
+    @staticmethod
     def from_web_api_data(data: ResponseData) -> 'UserInfo':
         return UserInfo(
-            name=data['name'],
+            name=UserInfo._validate_name(data['name']),
             gender=data['sex'],
             face=ensure_scheme(data['face'], 'https'),
             uid=data['mid'],
@@ -96,7 +102,7 @@ class UserInfo:
     def from_app_api_data(data: ResponseData) -> 'UserInfo':
         card = data['card']
         return UserInfo(
-            name=card['name'],
+            name=UserInfo._validate_name(card['name']),
             gender=card.get('sex', ''),
             face=ensure_scheme(card['face'], 'https'),
             uid=card['mid'],
@@ -107,7 +113,7 @@ class UserInfo:
         room_info = data['room_info']
         base_info = data['anchor_info']['base_info']
         return UserInfo(
-            name=base_info['uname'],
+            name=UserInfo._validate_name(base_info['uname']),
             gender=base_info['gender'],
             face=ensure_scheme(base_info['face'], 'https'),
             uid=room_info['uid'],
