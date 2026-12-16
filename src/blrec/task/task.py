@@ -19,7 +19,12 @@ from blrec.event.event_submitters import (
 )
 from blrec.flv.metadata_injection import InjectingProgress
 from blrec.hls.recovery import recover_incomplete_hls_recordings
-from blrec.postprocess import DeleteStrategy, Postprocessor, PostprocessorStatus
+from blrec.postprocess import (
+    DeleteStrategy,
+    Postprocessor,
+    PostprocessorStatus,
+    PostprocessQueueStore,
+)
 from blrec.postprocess.remux import RemuxingProgress
 from blrec.utils.mixins import bind_properties
 
@@ -60,6 +65,7 @@ class RecordTask:
         inject_extra_metadata: bool = True,
         delete_source: DeleteStrategy = DeleteStrategy.AUTO,
         space_reclaimer: Optional[SpaceReclaimer] = None,
+        postprocess_queue_store: Optional[PostprocessQueueStore] = None,
     ) -> None:
         super().__init__()
         self._live = Live(room_id, user_agent, cookie)
@@ -72,6 +78,7 @@ class RecordTask:
         self._inject_extra_metadata = inject_extra_metadata
         self._delete_source = delete_source
         self._space_reclaimer = space_reclaimer
+        self._postprocess_queue_store = postprocess_queue_store
         self._ready = False
         self._monitor_enabled: bool = False
         self._recorder_enabled: bool = False
@@ -238,7 +245,25 @@ class RecordTask:
             logger.bind(room_id=self._room_id).warning(
                 f'Failed to recover incomplete HLS recordings: {repr(exc)}'
             )
+        try:
+            self._postprocessor.recover_persisted_queue()
+        except Exception as exc:
+            logger.bind(room_id=self._room_id).warning(
+                f'Failed to recover persisted postprocess queue: {repr(exc)}'
+            )
         await self._recorder.start()
+
+    def can_enqueue_postprocess(self) -> bool:
+        return (
+            self._ready
+            and hasattr(self, '_postprocessor')
+            and not self._postprocessor.stopped
+        )
+
+    def enqueue_postprocess_file(self, path: str) -> bool:
+        if not self.can_enqueue_postprocess():
+            return False
+        return self._postprocessor.enqueue_video_file(path)
 
     async def disable_recorder(self, force: bool = False) -> None:
         if not self._recorder_enabled:
@@ -278,6 +303,7 @@ class RecordTask:
             inject_extra_metadata=self._inject_extra_metadata,
             delete_source=self._delete_source,
             space_reclaimer=self._space_reclaimer,
+            queue_store=self._postprocess_queue_store,
         )
         self._postprocessor_event_submitter = PostprocessorEventSubmitter(self._postprocessor)
 
