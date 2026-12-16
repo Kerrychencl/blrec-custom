@@ -251,8 +251,12 @@ class RecordTask:
             await self._recorder.stop()
             await self._postprocessor.stop()
 
-    async def update_info(self, raise_exception: bool = False) -> bool:
-        return await self._live.update_info(raise_exception=raise_exception)
+    async def update_info(
+        self, raise_exception: bool = False, *, force_user_info: bool = False
+    ) -> bool:
+        return await self._live.update_info(
+            raise_exception=raise_exception, force_user_info=force_user_info
+        )
 
     async def restart_danmaku_client(self) -> None:
         await self._danmaku_client.restart()

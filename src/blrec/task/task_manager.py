@@ -248,7 +248,9 @@ class RecordTaskManager:
 
     async def update_task_info(self, room_id: int) -> None:
         logger.debug(f'Updating info for task {room_id}...')
-        await self._get_task(room_id, check_ready=True).update_info(raise_exception=True)
+        await self._get_task(room_id, check_ready=True).update_info(
+            raise_exception=True, force_user_info=True
+        )
         logger.debug(f'Updated info for task {room_id}')
 
     async def update_all_task_infos(self) -> None:
