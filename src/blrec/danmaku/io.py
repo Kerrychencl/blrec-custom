@@ -39,6 +39,22 @@ class DanmakuReader:
             yield self._make_danmu(elem)
 
     def _read_metadata(self) -> Metadata:
+        rec_infos = self._tree.xpath('/i/BililiveRecorderRecordInfo')
+        if rec_infos:
+            info = rec_infos[0]
+            start_ts = int(datetime.fromisoformat(info.get('start_time')).timestamp())
+            rec_nodes = self._tree.xpath('/i/BililiveRecorder')
+            rec_ver = rec_nodes[0].get('version', '2.20.0') if rec_nodes else '2.20.0'
+            return Metadata(
+                user_name=info.get('name', ''),
+                room_id=int(info.get('roomid', '0')),
+                room_title=info.get('title', ''),
+                area=info.get('areanamechild', ''),
+                parent_area=info.get('areanameparent', ''),
+                live_start_time=start_ts,
+                record_start_time=start_ts,
+                recorder=f'BililiveRecorder {rec_ver}',
+            )
         get = lambda name: self._tree.xpath(f'/i/metadata/{name}')[0].text
         return Metadata(
             user_name=get('user_name'),
@@ -53,9 +69,10 @@ class DanmakuReader:
 
     def _make_danmu(self, elem: Element) -> Danmu:
         p = elem.get('p').split(',')
+        uid_val = elem.get('uid') or p[6]
         return Danmu(
             stime=float(p[0]), mode=int(p[1]), size=int(p[2]), color=int(p[3]),
-            date=int(p[4]), pool=int(p[5]), uid_hash=p[6], uid=elem.get('uid'),
+            date=int(p[4]), pool=int(p[5]), uid_hash=p[6], uid=uid_val,
             uname=elem.get('user'), dmid=int(p[7]), text=elem.text,
         )
 
@@ -242,6 +259,10 @@ class DanmakuWriter:
 def record_value_serializer(instance: Any, attribute: attr.Attribute[Any], value: Any) -> Any:
     if attribute.name == 'ts':
         return f'{value:.3f}'
+    if isinstance(instance, SuperChatRecord) and attribute.name == 'price':
+        if isinstance(value, (int, float)):
+            yuan = value / 1000
+            return str(int(yuan)) if yuan == int(yuan) else f'{yuan:g}'
     if attribute.name == 'cointype':
         return '金瓜子' if value == 'gold' else '银瓜子'
     return remove_control_characters(value if isinstance(value, str) else str(value))
