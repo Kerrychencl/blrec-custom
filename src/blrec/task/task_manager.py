@@ -28,6 +28,7 @@ from .task import RecordTask
 
 if TYPE_CHECKING:
     from ..disk_space import SpaceReclaimer
+    from ..postprocess import PostprocessQueueStore
     from ..setting import SettingsManager
 
 __all__ = ('RecordTaskManager',)
@@ -46,9 +47,11 @@ class RecordTaskManager:
         settings_manager: SettingsManager,
         *,
         space_reclaimer: Optional[SpaceReclaimer] = None,
+        postprocess_queue_store: Optional[PostprocessQueueStore] = None,
     ) -> None:
         self._settings_manager = settings_manager
         self.space_reclaimer = space_reclaimer
+        self.postprocess_queue_store = postprocess_queue_store
         self._tasks: Dict[int, RecordTask] = {}
 
     async def load_all_tasks(self) -> None:
@@ -87,7 +90,11 @@ class RecordTaskManager:
     )
     async def add_task(self, settings: TaskSettings) -> None:
         logger.info(f'Adding task {settings.room_id}...')
-        task = RecordTask(settings.room_id, space_reclaimer=self.space_reclaimer)
+        task = RecordTask(
+            settings.room_id,
+            space_reclaimer=self.space_reclaimer,
+            postprocess_queue_store=self.postprocess_queue_store,
+        )
         self._tasks[settings.room_id] = task
         try:
             bili_api = self._settings_manager.get_settings({'bili_api'}).bili_api
@@ -245,6 +252,18 @@ class RecordTaskManager:
 
     def cut_stream(self, room_id: int) -> bool:
         return self._get_task(room_id, check_ready=True).cut_stream()
+
+    def can_enqueue_postprocess(self, room_id: int) -> bool:
+        task = self._tasks.get(room_id)
+        if task is None:
+            return False
+        return task.can_enqueue_postprocess()
+
+    def enqueue_postprocess_file(self, room_id: int, path: str) -> bool:
+        task = self._tasks.get(room_id)
+        if task is None:
+            return False
+        return task.enqueue_postprocess_file(path)
 
     async def update_task_info(self, room_id: int) -> None:
         logger.debug(f'Updating info for task {room_id}...')

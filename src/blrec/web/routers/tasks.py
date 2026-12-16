@@ -1,5 +1,5 @@
 from itertools import islice
-from typing import Any, Awaitable, Callable, Dict, List
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import attr
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, status
@@ -45,6 +45,50 @@ async def get_task_data(
 ) -> List[Dict[str, Any]]:
     start = (page - 1) * size
     return [attr.asdict(d) for d in islice(filter(app.get_all_task_data()), start, start + size)]
+
+
+@router.get('/postprocess/queue')
+async def get_postprocess_queue(
+    room_id: Optional[int] = None,
+    status: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    return app.get_postprocess_queue(room_id=room_id, status=status)
+
+
+@router.get('/postprocess/failed')
+async def get_failed_postprocess_tasks(
+    room_id: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    return app.get_failed_postprocess_tasks(room_id=room_id)
+
+
+@router.post(
+    '/postprocess/failed/retry',
+    response_model=ResponseMessage,
+)
+async def retry_all_failed_postprocess_tasks(
+    room_id: Optional[int] = None,
+) -> ResponseMessage:
+    result = app.retry_all_failed_postprocess_tasks(room_id=room_id)
+    requeued_count = len(result['requeued'])
+    skipped_count = len(result['skipped'])
+    return ResponseMessage(
+        message=f'Requeued {requeued_count} failed postprocess task(s) (skipped {skipped_count})',
+        data=result,
+    )
+
+
+@router.post(
+    '/postprocess/failed/{item_id}/retry',
+    response_model=ResponseMessage,
+    responses={**not_found_responses, **forbidden_responses},
+)
+async def retry_postprocess_task(item_id: str) -> ResponseMessage:
+    item = app.retry_postprocess_task(item_id)
+    return ResponseMessage(
+        message='Postprocess task has been re-queued for retry',
+        data=item,
+    )
 
 
 @router.get('/{room_id}/data', responses={**not_found_responses})

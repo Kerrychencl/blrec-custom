@@ -1,7 +1,7 @@
 import asyncio
 import os
 from contextlib import suppress
-from typing import Awaitable, Callable, Iterator, List, Optional
+from typing import Any, Awaitable, Callable, Dict, Iterator, List, Optional
 
 import attr
 import psutil
@@ -13,9 +13,10 @@ from .bili.helpers import ensure_room_id
 from .core.typing import MetaData
 from .disk_space import SpaceMonitor, SpaceReclaimer
 from .event.event_submitters import SpaceEventSubmitter
-from .exception import ExceptionHandler, ExistsError, exception_callback
+from .exception import ExceptionHandler, ExistsError, ForbiddenError, NotFoundError, exception_callback
 from .flv.operators import StreamProfile
 from .memory_monitor import MemoryMonitor
+from .postprocess import PostprocessQueueStore, PostprocessTaskStatus
 from .notification import (
     BarkNotifier,
     EmailNotifier,
@@ -332,17 +333,115 @@ class Application:
     async def change_task_options(self, room_id: int, options: TaskOptions) -> TaskOptions:
         return await self._settings_manager.change_task_options(room_id, options)
 
+    def _resolve_postprocess_queue_path(self) -> str:
+        env_path = os.environ.get('BLREC_POSTPROCESS_QUEUE_PATH', '').strip()
+        if env_path:
+            return os.path.abspath(os.path.expanduser(env_path))
+        settings_path = getattr(self._settings_manager._settings, '_path', '')
+        if settings_path:
+            base_dir = os.path.dirname(os.path.abspath(settings_path))
+            return os.path.join(base_dir, 'postprocess_queue.json')
+        return os.path.join(os.path.abspath(self._out_dir or '.'), '.blrec_postprocess_queue.json')
+
+    def get_postprocess_queue(
+        self, *, room_id: Optional[int] = None, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        store = getattr(self, '_postprocess_queue_store', None)
+        if store is None:
+            return []
+        return [item.to_dict() for item in store.list_items(room_id=room_id, status=status)]
+
+    def get_failed_postprocess_tasks(
+        self, *, room_id: Optional[int] = None
+    ) -> List[Dict[str, Any]]:
+        return self.get_postprocess_queue(
+            room_id=room_id, status=PostprocessTaskStatus.FAILED.value
+        )
+
+    def retry_postprocess_task(self, item_id: str) -> Dict[str, Any]:
+        store = getattr(self, '_postprocess_queue_store', None)
+        if store is None:
+            raise ForbiddenError('Postprocess queue store is not initialized')
+        existing = store.get_item(item_id)
+        if existing is None:
+            raise NotFoundError(f'No postprocess task found for id {item_id!r}')
+        if not self._task_manager.can_enqueue_postprocess(existing.room_id):
+            raise ForbiddenError(
+                f'Postprocessor for room {existing.room_id} is not running; '
+                'enable recorder for the room before retrying'
+            )
+        item, err = store.prepare_retry(item_id)
+        if item is None:
+            raise ForbiddenError(err or 'Cannot retry postprocess task')
+        if not self._task_manager.enqueue_postprocess_file(item.room_id, item.source_path):
+            raise ForbiddenError(f'Failed to enqueue postprocess task for room {item.room_id}')
+        return item.to_dict()
+
+    def retry_all_failed_postprocess_tasks(
+        self, *, room_id: Optional[int] = None
+    ) -> Dict[str, Any]:
+        store = getattr(self, '_postprocess_queue_store', None)
+        if store is None:
+            return {'requeued': [], 'skipped': []}
+        failed_items = store.list_items(
+            room_id=room_id, status=PostprocessTaskStatus.FAILED.value
+        )
+        requeued: List[Dict[str, Any]] = []
+        skipped: List[Dict[str, Any]] = []
+        for entry in failed_items:
+            if not self._task_manager.can_enqueue_postprocess(entry.room_id):
+                skipped.append(
+                    {
+                        'id': entry.id,
+                        'room_id': entry.room_id,
+                        'source_path': entry.source_path,
+                        'reason': f'Postprocessor for room {entry.room_id} is not running',
+                    }
+                )
+                continue
+            item, err = store.prepare_retry(entry.id)
+            if item is None:
+                skipped.append(
+                    {
+                        'id': entry.id,
+                        'room_id': entry.room_id,
+                        'source_path': entry.source_path,
+                        'reason': err or 'Cannot retry',
+                    }
+                )
+                continue
+            if self._task_manager.enqueue_postprocess_file(item.room_id, item.source_path):
+                requeued.append(item.to_dict())
+            else:
+                skipped.append(
+                    {
+                        'id': entry.id,
+                        'room_id': entry.room_id,
+                        'source_path': entry.source_path,
+                        'reason': f'Failed to enqueue for room {entry.room_id}',
+                    }
+                )
+        return {'requeued': requeued, 'skipped': skipped}
+
     def _setup(self) -> None:
         self._exception_handler = ExceptionHandler()
         self._exception_handler.enable()
+        self._postprocess_queue_store = PostprocessQueueStore(
+            self._resolve_postprocess_queue_path()
+        )
         self._space_monitor = SpaceMonitor(self._out_dir)
         self._settings_manager.apply_space_monitor_settings()
         self._space_monitor.enable()
         self._space_event_submitter = SpaceEventSubmitter(self._space_monitor)
-        self._space_reclaimer = SpaceReclaimer(self._space_monitor, self._out_dir)
+        self._space_reclaimer = SpaceReclaimer(
+            self._space_monitor,
+            self._out_dir,
+            protected_paths_provider=self._postprocess_queue_store.get_protected_paths,
+        )
         self._settings_manager.apply_space_reclaimer_settings()
         self._space_reclaimer.enable()
         self._task_manager.space_reclaimer = self._space_reclaimer
+        self._task_manager.postprocess_queue_store = self._postprocess_queue_store
         for attr_name, cls, apply_name in _NOTIFIER_SPECS:
             setattr(self, attr_name, cls())
             getattr(self._settings_manager, apply_name)()
@@ -365,10 +464,13 @@ class Application:
 
     def _destroy(self) -> None:
         self._task_manager.space_reclaimer = None
+        self._task_manager.postprocess_queue_store = None
         for attr_name in ('_space_reclaimer', '_space_monitor', '_webhook_emitter', '_exception_handler'):
             getattr(self, attr_name).disable()
             delattr(self, attr_name)
         del self._space_event_submitter
+        if hasattr(self, '_postprocess_queue_store'):
+            del self._postprocess_queue_store
         for attr_name, _, _ in _NOTIFIER_SPECS:
             getattr(self, attr_name).disable()
             delattr(self, attr_name)

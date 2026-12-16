@@ -30,6 +30,7 @@ from ..utils.mixins import AsyncCooperationMixin, AsyncStoppableMixin, SupportDe
 from .ffmpeg_metadata import make_metadata_file
 from .helpers import discard_file, files_related, get_extra_metadata
 from .models import DeleteStrategy, PostprocessorStatus
+from .queue_store import PostprocessQueueStore
 from .remux import RemuxingProgress, RemuxingResult, remux_video
 from .typing import Progress
 
@@ -52,6 +53,19 @@ class PostprocessorEventListener(EventListener):
     async def on_postprocessing_completed(self, postprocessor: Postprocessor, files: List[str]) -> None: ...
 
 
+def _summarize_remux_failure(remux_result: RemuxingResult) -> str:
+    lines = [line.strip() for line in (remux_result.output or '').splitlines() if line.strip()]
+    for line in reversed(lines):
+        if any(
+            kw in line.lower()
+            for kw in ('error', 'invalid', 'corrupt', 'fail', 'no space', 'denied', 'cannot', 'unable', 'missing')
+        ):
+            return f'rc={remux_result.return_code}: {line[:300]}'
+    if lines:
+        return f'rc={remux_result.return_code}: {lines[-1][:300]}'
+    return f'ffmpeg remux failed (rc={remux_result.return_code})'
+
+
 class Postprocessor(
     EventEmitter[PostprocessorEventListener],
     RecorderEventListener,
@@ -70,6 +84,7 @@ class Postprocessor(
         inject_extra_metadata: bool = False,
         delete_source: DeleteStrategy = DeleteStrategy.AUTO,
         space_reclaimer: Optional[SpaceReclaimer] = None,
+        queue_store: Optional[PostprocessQueueStore] = None,
     ) -> None:
         super().__init__()
         self._init_for_debug(live.room_id)
@@ -81,11 +96,13 @@ class Postprocessor(
         self.inject_extra_metadata = inject_extra_metadata
         self.delete_source = delete_source
         self._space_reclaimer = space_reclaimer
+        self._queue_store = queue_store
         self._status = PostprocessorStatus.WAITING
         self._postprocessing_path: Optional[str] = None
         self._postprocessing_progress: Optional[Progress] = None
         self._completed_files: List[str] = []
         self._queued_paths: Dict[str, int] = {}
+        self._last_failure_reason: Optional[str] = None
 
     @property
     def recorder(self) -> Recorder:
@@ -120,6 +137,14 @@ class Postprocessor(
             self._queued_paths[path] = remaining
 
     async def on_video_file_completed(self, recorder: Recorder, path: str) -> None:
+        if path in self._queued_paths:
+            self._logger.debug(f'Skipped duplicate postprocess enqueue for {path}')
+            return
+        if self._queue_store is not None:
+            try:
+                self._queue_store.enqueue(self._live.room_id, path)
+            except Exception as exc:
+                self._logger.warning(f'Failed to persist postprocess enqueue for {path}: {repr(exc)}')
         self._track_queued_path(path)
         self._queue.put_nowait(path)
 
@@ -130,9 +155,32 @@ class Postprocessor(
         queue = getattr(self, '_queue', None)
         if self.stopped or queue is None:
             return False
+        if path in self._queued_paths:
+            self._logger.debug(f'Skipped duplicate postprocess enqueue for {path}')
+            return True
+        if self._queue_store is not None:
+            try:
+                self._queue_store.enqueue(self._live.room_id, path)
+            except Exception as exc:
+                self._logger.warning(f'Failed to persist postprocess enqueue for {path}: {repr(exc)}')
         self._track_queued_path(path)
         queue.put_nowait(path)
         return True
+
+    def recover_persisted_queue(self) -> List[str]:
+        if self._queue_store is None or self.stopped:
+            return []
+        recovered_items = self._queue_store.recover_for_room(self._live.room_id)
+        requeued: List[str] = []
+        for item in recovered_items:
+            if item.source_path in self._queued_paths:
+                continue
+            self._track_queued_path(item.source_path)
+            self._queue.put_nowait(item.source_path)
+            requeued.append(item.source_path)
+        if requeued:
+            self._logger.info(f'Recovered {len(requeued)} persisted postprocess task(s) from queue')
+        return requeued
 
     async def _do_start(self) -> None:
         self._recorder.add_listener(self)
@@ -167,6 +215,20 @@ class Postprocessor(
 
         async with self._worker_semaphore:
             self._logger.debug(f'Postprocessing... {video_path}')
+            self._last_failure_reason = None
+            if not os.path.isfile(video_path):
+                self._logger.warning(f"Source file missing before postprocessing, skipping: '{video_path}'")
+                if self._queue_store is not None:
+                    with suppress(Exception):
+                        self._queue_store.mark_skipped(video_path, 'Source file missing before processing')
+                self._untrack_queued_path(video_path)
+                self._queue.task_done()
+                return
+
+            if self._queue_store is not None:
+                with suppress(Exception):
+                    self._queue_store.mark_processing(video_path, room_id=self._live.room_id)
+
             await self._wait_for_metadata_file(video_path)
             try:
                 _, ext = os.path.splitext(video_path)
@@ -177,11 +239,23 @@ class Postprocessor(
                 else:
                     result_path = video_path
 
+                if self._queue_store is not None:
+                    with suppress(Exception):
+                        if self._last_failure_reason:
+                            self._queue_store.mark_failed(video_path, self._last_failure_reason)
+                        else:
+                            self._queue_store.mark_completed(video_path, result_path=result_path)
+
                 if result_path != video_path:
                     self._completed_files.append(result_path)
                 await self._emit('video_postprocessing_completed', self, result_path)
                 await self._emit('postprocessing_completed', self, [result_path, *files_related(result_path)])
+            except asyncio.CancelledError:
+                raise
             except Exception as exc:
+                if self._queue_store is not None:
+                    with suppress(Exception):
+                        self._queue_store.mark_failed(video_path, repr(exc))
                 submit_exception(exc)
             finally:
                 self._untrack_queued_path(video_path)
@@ -196,6 +270,8 @@ class Postprocessor(
         if self.remux_to_mp4:
             self._status = PostprocessorStatus.REMUXING
             result_path, remux_result = await self._remux_video_to_mp4(video_path)
+            if remux_result.is_failed() and not remux_result.is_empty_output():
+                self._last_failure_reason = _summarize_remux_failure(remux_result)
             if not self._debug and self._should_delete_source_files(remux_result):
                 await discard_file(video_path)
         elif self.inject_extra_metadata:
@@ -225,12 +301,15 @@ class Postprocessor(
                 f"Detected 0-second empty m4s output for '{video_path}', cleaning up empty artifacts"
             )
             if not self._debug:
-                if result_path != video_path:
+                if result_path != video_path and os.path.isfile(result_path):
                     await discard_file(result_path, 'DEBUG')
                 await self._discard_m4s_sources(video_path)
                 if os.path.isfile(xml_path := danmaku_path(video_path)):
                     await discard_file(xml_path, 'DEBUG')
             return result_path
+
+        if remux_result.is_failed():
+            self._last_failure_reason = _summarize_remux_failure(remux_result)
 
         if not self._debug and self._should_delete_source_files(remux_result):
             await self._discard_m4s_sources(video_path)
@@ -254,6 +333,7 @@ class Postprocessor(
                     metadata.update(await get_extra_metadata(path))
             await self._inject_metadata(path, metadata)
         except Exception as e:
+            self._last_failure_reason = f'Metadata injection failed: {repr(e)}'
             self._logger.error(f"Failed to inject metadata for '{path}': {repr(e)}")
             submit_exception(e)
         else:

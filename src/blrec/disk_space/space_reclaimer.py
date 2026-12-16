@@ -5,7 +5,7 @@ import os
 import time
 from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from loguru import logger
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_none
@@ -147,6 +147,7 @@ class SpaceReclaimer(SpaceEventListener, SwitchableMixin):
         rec_ttl: int = 60 * 60 * 24,
         recycle_records: bool = False,
         progressive_ttl: Optional[bool] = None,
+        protected_paths_provider: Optional[Callable[[], Iterable[str]]] = None,
     ) -> None:
         super().__init__()
         self._space_monitor = space_monitor
@@ -162,6 +163,7 @@ class SpaceReclaimer(SpaceEventListener, SwitchableMixin):
             raw_prog = os.environ.get('BLREC_REC_PROGRESSIVE_TTL', '').strip().lower()
             progressive_ttl = raw_prog in ('1', 'true', 'yes', 'on')
         self.progressive_ttl = bool(progressive_ttl)
+        self.protected_paths_provider = protected_paths_provider
         self._reclaim_lock = asyncio.Lock()
 
     async def on_space_no_enough(self, path: str, threshold: int, disk_usage: DiskUsage) -> None:
@@ -204,7 +206,13 @@ class SpaceReclaimer(SpaceEventListener, SwitchableMixin):
     ) -> bool:
         logger.info('Free space from records ...')
         groups = await self._scan_groups()
-        excluded_abs, excluded_groups = _build_excluded_keys(exclude_paths)
+        merged_excludes: List[str] = list(exclude_paths) if exclude_paths else []
+        if self.protected_paths_provider is not None:
+            try:
+                merged_excludes.extend(self.protected_paths_provider())
+            except Exception as exc:
+                logger.warning(f'Failed to collect protected paths for space reclaimer: {repr(exc)}')
+        excluded_abs, excluded_groups = _build_excluded_keys(merged_excludes)
         deleted_paths: Set[str] = set()
         now = time.time()
         ttl = self.rec_ttl
