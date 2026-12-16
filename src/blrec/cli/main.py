@@ -10,6 +10,7 @@ from uvicorn.config import LOGGING_CONFIG
 
 from .. import __prog__, __version__
 from ..logging import TqdmOutputStream
+from ..memory_monitor import get_requested_exit_code
 
 cli = typer.Typer()
 
@@ -106,8 +107,12 @@ def main() -> int:
     try:
         cli()
     except KeyboardInterrupt:
-        return 0
+        requested = get_requested_exit_code()
+        return requested if requested is not None else 0
     except SystemExit as e:
+        requested = get_requested_exit_code()
+        if requested is not None and e.code in (None, 0):
+            return requested
         if e.code is None:
             return 0
         if isinstance(e.code, int):
@@ -117,7 +122,8 @@ def main() -> int:
         logger.exception(e)
         return 2
     else:
-        return 0
+        requested = get_requested_exit_code()
+        return requested if requested is not None else 0
     finally:
         logger.info('Exit')
 
