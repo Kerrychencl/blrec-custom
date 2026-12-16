@@ -1,7 +1,8 @@
 import asyncio
 import json
 import logging
-from typing import Any, Callable
+from contextlib import suppress
+from typing import Any, Callable, Set, Tuple
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from loguru import logger
@@ -16,6 +17,49 @@ logging.getLogger('websockets').setLevel(logging.WARNING)
 
 app: Application = None  # type: ignore  # bypass flake8 F821
 router = APIRouter(tags=['websockets'])
+
+_ActiveWsEntry = Tuple[WebSocket, 'asyncio.Future[None]', Any]
+_active_websockets: Set[_ActiveWsEntry] = set()
+
+
+async def _close_ws_safely(websocket: WebSocket, code: int, reason: str) -> None:
+    with suppress(Exception):
+        await asyncio.wait_for(websocket.close(code=code, reason=reason), timeout=1.0)
+
+
+async def close_all_websockets(
+    code: int = 1001, reason: str = 'Server shutting down'
+) -> int:
+    entries = list(_active_websockets)
+    if not entries:
+        return 0
+    close_coros = []
+    for websocket, future, subscription in entries:
+        with suppress(Exception):
+            subscription.dispose()
+        if not future.done():
+            future.set_result(None)
+        close_coros.append(_close_ws_safely(websocket, code, reason))
+    await asyncio.gather(*close_coros, return_exceptions=True)
+    return len(entries)
+
+
+def request_close_all_websockets(
+    code: int = 1001, reason: str = 'Server shutting down'
+) -> int:
+    entries = list(_active_websockets)
+    if not entries:
+        return 0
+    for _websocket, future, subscription in entries:
+        with suppress(Exception):
+            subscription.dispose()
+        if not future.done():
+            with suppress(Exception):
+                future.set_result(None)
+    with suppress(RuntimeError):
+        loop = asyncio.get_running_loop()
+        loop.create_task(close_all_websockets(code=code, reason=reason))
+    return len(entries)
 
 
 async def _stream_ws(
@@ -40,7 +84,15 @@ async def _stream_ws(
                 future.set_exception(e)
 
     subscription = observable.subscribe(lambda item: asyncio.create_task(send(item)))
-    await future
+    entry: _ActiveWsEntry = (websocket, future, subscription)
+    _active_websockets.add(entry)
+    try:
+        await future
+    finally:
+        _active_websockets.discard(entry)
+        with suppress(Exception):
+            subscription.dispose()
+        await _close_ws_safely(websocket, 1001, 'Server shutting down')
 
 
 @router.websocket('/ws/v1/events')
