@@ -1,6 +1,6 @@
 # Bilibili Live Streaming Recorder (blrec-custom)
 
-基於 [acgnhiki/blrec](https://github.com/acgnhiki/blrec)（`v2.0.0-beta.5`）深度翻新與強化穩定性的 B 站直播自動錄製工具（目前版本 **`v3.1.0`**，主分支 `custom-slim`）。
+基於 [acgnhiki/blrec](https://github.com/acgnhiki/blrec)（`v2.0.0-beta.5`）深度翻新與強化穩定性的 B 站直播自動錄製工具（目前版本 **`v3.2.0`**，主分支 `custom-slim`）。
 
 支援自動開播錄製、同步彈幕、無縫拼接、自動轉檔、硬碟空間回收與事件通知；本版特別重做全站繁體中文網頁控制台並內建即時日誌檢視，即使在背景常駐（無黑窗）掛機，也能只靠瀏覽器一眼掌握多個直播間的即時狀態。
 
@@ -18,7 +18,14 @@
 
 ---
 
-## 本版（`blrec-custom v3.1.0`）核心強化
+## 本版（`blrec-custom v3.2.0`）核心強化
+
+### `v3.2.0` 新增長駐可靠度、斷電續轉與錄製歷史曲線
+- **SQLite 錄製歷史、心跳異常偵測與新版網頁曲線**：背景批次記錄每場錄製摘要、存活心跳與網路下載／硬碟寫入速率，不阻塞錄製主流程；重啟時自動將上次未正常結束的心跳場次標記為「異常中斷」並記下最後存活時間；速率資料自動多階降頻壓縮（5 秒→1 分鐘→5 分鐘）並預設保留 30 天，新版網頁新增「錄製歷史」頁與純向量雙速率趨勢曲線，並同步補齊 `25000`（原畫真彩）與 `30000`（杜比）畫質選單。
+- **持久化後處理佇列、斷電續做與手動重試**：以原子寫入保存每個後處理任務狀態（待處理、進行中、已完成、失敗與原因），重啟自動清理殘留 `.part.mp4` 並接續轉檔，來源檔遺失時安全略過不卡佇列；持久化未完成任務自動納入空間回收排除保護名單，並提供查詢失敗清單與手動重新排隊後端介面。
+- **長駐記憶體趨勢監控與全空閒安全自重啟**：每 5 分鐘採樣主程式記憶體與任務／連線狀態，1 小時滾動視窗偵測持續單向異常成長並透過現有通知管道預警（內建 6 小時冷卻）；預設僅預警，啟用 `BLREC_MEMORY_AUTO_RESTART=1` 後於全房間空閒與後處理清空時以非 0 退出碼優雅重啟交由守護腳本拉起。
+- **Windows 子程式生命週期綁定、轉檔診斷去重與主播名分級快取**：Windows 下將 `ffmpeg`／`ffprobe` 透過 Job Object 綁定主程式生命週期防止殭屍子程式殘留；轉檔錯誤輸出正規化合併重複警告並限制上限同時保留關鍵致命錯誤；主播名常態每 10 分鐘查詢一次、開播瞬間與手動刷新強制更新且防空白污染，同步更新預設 Chrome User-Agent。
+- **關機 WebSocket 清理與錄播姬彈幕相容**：程式退出時主動斷開活躍 WebSocket 連線避免卡關機；支援讀取錄播姬格式 XML 並修正醒目留言金額單位。
 
 ### `v3.1.0` 新增穩定性與無人值守改進
 - **HLS 嚴格語意指紋免切片與容錯**：使用 `ffprobe` 雜湊值搭配軌道編號、時間基準與規格層級比對，實質相同時免重複切檔、缺雜湊時保守切片；開頭段驗證加入次數上限並修補單線路首片失敗漏送開頭段的問題。
@@ -73,7 +80,7 @@
 支援 Windows 10+ 或 Windows Server 2016+，壓縮包已內建獨立 Python 執行環境與 `ffmpeg`，免額外安裝環境。
 
 - **首次安裝**：
-  1. 前往 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載 `blrec-custom-v3.1.0-win64.zip`。
+  1. 前往 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載 `blrec-custom-v3.2.0-win64.zip`。
   2. 解壓縮後執行 `run.bat`（或直接執行 `run.ps1`）。
   3. 瀏覽器會自動開啟 `http://localhost:2233`。
 - **從舊版升級**：
@@ -92,7 +99,7 @@
 
 - **安裝／升級**：從 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載對應版本的 `.whl` 檔案後執行：
   ```bash
-  pip install blrec-3.1.0-py3-none-any.whl --upgrade
+  pip install blrec-3.2.0-py3-none-any.whl --upgrade
   ```
 - **移除**：
   ```bash
@@ -151,6 +158,9 @@ blrec -c path/to/settings.toml -o path/to/records --log-dir path/to/logs --host 
 | `BLREC_STALL_TIMEOUT_SEC` | `90` | 錄製無新資料寫入時觸發假死自動重啟的秒數（設為 `0` 關閉） |
 | `BLREC_DANMAKU_CONNECT_INTERVAL` | `1.0` | 多房間建立彈幕連線的最小節流間隔（秒） |
 | `BLREC_REC_PROGRESSIVE_TTL` | `0` | 設為 `1` 時允許空間回收於不足時逐步折半保護期（預設關閉，維持 24 小時保護） |
+| `BLREC_MEMORY_AUTO_RESTART` | `0` | 設為 `1` 時，確認記憶體持續異常成長且全房間空閒、後處理清空後自動以退出碼 `75` 優雅退出供守護腳本重啟 |
+| `BLREC_HISTORY_ENABLED` | `1` | 歷史錄製紀錄與速率採樣開關，設為 `0` 關閉 |
+| `BLREC_HISTORY_RETENTION_DAYS` | `30` | 錄製歷史與速率曲線資料的最長保留天數 |
 
 ### 作為 ASGI 應用運行
 
