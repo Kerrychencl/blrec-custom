@@ -1,6 +1,6 @@
 export type StreamFormat = 'flv' | 'ts' | 'fmp4';
 export type RecordingMode = 'standard' | 'raw';
-export type QualityNumber = 20000 | 10000 | 401 | 400 | 250 | 150 | 80;
+export type QualityNumber = 30000 | 25000 | 20000 | 10000 | 401 | 400 | 250 | 150 | 80;
 export type CoverSaveStrategy = 'default' | 'dedup';
 export type DeleteStrategy = 'auto' | 'safe' | 'never';
 export type LogLevel = 'TRACE' | 'DEBUG' | 'INFO' | 'SUCCESS' | 'WARNING' | 'ERROR' | 'CRITICAL';
@@ -363,6 +363,110 @@ export interface Settings {
   telegramNotification: TelegramNotificationSettings;
   barkNotification: BarkNotificationSettings;
   webhooks: WebhookSettings[];
+}
+
+/* ---------- History & Rate Metrics ---------- */
+
+export type HistorySessionStatus = 'recording' | 'finished' | 'cancelled' | 'interrupted';
+
+export type HistoryPostprocessStatus =
+  | 'none'
+  | 'pending'
+  | 'processing'
+  | 'completed'
+  | 'partial_failed'
+  | 'failed'
+  | 'skipped';
+
+export interface HistorySession {
+  id: number;
+  room_id: number;
+  user_name: string;
+  title: string;
+  area_name: string;
+  started_at: number;
+  ended_at: number | null;
+  last_heartbeat_at: number;
+  duration_sec: number;
+  total_size: number;
+  status: HistorySessionStatus;
+  is_interrupted: boolean;
+  interrupted_reason: string;
+  postprocess_status: HistoryPostprocessStatus;
+  postprocess_summary: string;
+  file_count: number;
+  avg_dl_rate: number;
+  avg_rec_rate: number;
+  peak_dl_rate: number;
+  peak_rec_rate: number;
+}
+
+export interface HistorySessionSummary {
+  total_sessions: number;
+  interrupted_count: number;
+  finished_count: number;
+  cancelled_count: number;
+  recording_count: number;
+  total_bytes: number;
+}
+
+export interface HistoryRoomOption {
+  room_id: number;
+  user_name: string;
+}
+
+export interface HistorySessionsResponse {
+  items: HistorySession[];
+  total: number;
+  limit: number;
+  offset: number;
+  summary: HistorySessionSummary;
+  rooms: HistoryRoomOption[];
+}
+
+export interface HistorySessionFile {
+  id: number;
+  session_id: number;
+  room_id: number;
+  source_key: string;
+  source_path: string;
+  result_path: string;
+  file_size: number;
+  postprocess_status: HistoryPostprocessStatus;
+  postprocess_error: string;
+  updated_at: number;
+}
+
+export interface RateMetricPoint {
+  ts: number;
+  resolution: number;
+  dl_rate: number;
+  rec_rate: number;
+  max_dl_rate: number;
+  max_rec_rate: number;
+  sample_count: number;
+}
+
+export interface HistorySessionDetail extends HistorySession {
+  files: HistorySessionFile[];
+  metrics: RateMetricPoint[];
+}
+
+export interface RateMetricStats {
+  avg_dl_rate: number;
+  peak_dl_rate: number;
+  avg_rec_rate: number;
+  peak_rec_rate: number;
+  sample_count: number;
+}
+
+export interface HistoryMetricsResponse {
+  room_id: number;
+  session_id: number | null;
+  start_ts: number;
+  end_ts: number;
+  points: RateMetricPoint[];
+  stats: RateMetricStats;
 }
 
 export interface LiveEventMessage {

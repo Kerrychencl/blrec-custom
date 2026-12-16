@@ -15,6 +15,7 @@ from .disk_space import SpaceMonitor, SpaceReclaimer
 from .event.event_submitters import SpaceEventSubmitter
 from .exception import ExceptionHandler, ExistsError, ForbiddenError, NotFoundError, exception_callback
 from .flv.operators import StreamProfile
+from .history import HistoryService, HistoryStore
 from .memory_monitor import MemoryMonitor
 from .postprocess import PostprocessQueueStore, PostprocessTaskStatus
 from .notification import (
@@ -120,6 +121,7 @@ class Application:
         )
         self._cookie_monitor.start()
         self._memory_monitor.start()
+        self._history_service.start()
         self._loading_task = asyncio.create_task(self._task_manager.load_all_tasks())
         self._loading_task.add_done_callback(exception_callback)
         self._loading_task.add_done_callback(lambda _: delattr(self, '_loading_task'))
@@ -151,6 +153,13 @@ class Application:
                     await self._loading_task
             await self._task_manager.stop_all_tasks(force=force)
             await self._task_manager.destroy_all_tasks()
+            if hasattr(self, '_history_service'):
+                if hasattr(self, '_postprocess_queue_store'):
+                    self._postprocess_queue_store.remove_listener(
+                        self._history_service.on_postprocess_item_updated
+                    )
+                await self._history_service.stop()
+                del self._history_service
             self._destroy()
         finally:
             self._exiting = False
@@ -343,6 +352,96 @@ class Application:
             return os.path.join(base_dir, 'postprocess_queue.json')
         return os.path.join(os.path.abspath(self._out_dir or '.'), '.blrec_postprocess_queue.json')
 
+    def _resolve_history_db_path(self) -> str:
+        env_path = os.environ.get('BLREC_HISTORY_DB_PATH', '').strip()
+        if env_path:
+            return os.path.abspath(os.path.expanduser(env_path))
+        settings_path = getattr(self._settings_manager._settings, '_path', '')
+        if settings_path:
+            base_dir = os.path.dirname(os.path.abspath(settings_path))
+            return os.path.join(base_dir, 'history.db')
+        return os.path.join(os.path.abspath(self._out_dir or '.'), '.blrec_history.db')
+
+    def get_history_sessions(
+        self,
+        *,
+        room_id: Optional[int] = None,
+        status: Optional[str] = None,
+        days: Optional[float] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Dict[str, Any]:
+        service = getattr(self, '_history_service', None)
+        if service is None:
+            return {
+                'items': [],
+                'total': 0,
+                'limit': limit,
+                'offset': offset,
+                'summary': {
+                    'total_sessions': 0,
+                    'interrupted_count': 0,
+                    'finished_count': 0,
+                    'cancelled_count': 0,
+                    'recording_count': 0,
+                    'total_bytes': 0,
+                },
+                'rooms': [],
+            }
+        return service.list_sessions(
+            room_id=room_id,
+            status=status,
+            days=days,
+            limit=limit,
+            offset=offset,
+        )
+
+    def get_history_session_detail(
+        self, session_id: int, *, max_points: int = 240
+    ) -> Dict[str, Any]:
+        service = getattr(self, '_history_service', None)
+        if service is None:
+            raise NotFoundError(f'No history session found for id {session_id}')
+        detail = service.get_session_detail(session_id, max_points=max_points)
+        if detail is None:
+            raise NotFoundError(f'No history session found for id {session_id}')
+        return detail
+
+    def get_history_metrics(
+        self,
+        *,
+        room_id: int = 0,
+        session_id: Optional[int] = None,
+        hours: float = 24.0,
+        start_ts: Optional[float] = None,
+        end_ts: Optional[float] = None,
+        max_points: int = 240,
+    ) -> Dict[str, Any]:
+        service = getattr(self, '_history_service', None)
+        if service is None:
+            return {
+                'room_id': room_id,
+                'session_id': session_id,
+                'start_ts': start_ts,
+                'end_ts': end_ts,
+                'points': [],
+                'stats': {
+                    'avg_dl_rate': 0.0,
+                    'peak_dl_rate': 0.0,
+                    'avg_rec_rate': 0.0,
+                    'peak_rec_rate': 0.0,
+                    'sample_count': 0,
+                },
+            }
+        return service.query_metrics(
+            room_id=room_id,
+            session_id=session_id,
+            hours=hours,
+            start_ts=start_ts,
+            end_ts=end_ts,
+            max_points=max_points,
+        )
+
     def get_postprocess_queue(
         self, *, room_id: Optional[int] = None, status: Optional[str] = None
     ) -> List[Dict[str, Any]]:
@@ -429,6 +528,11 @@ class Application:
         self._postprocess_queue_store = PostprocessQueueStore(
             self._resolve_postprocess_queue_path()
         )
+        self._history_store = HistoryStore(self._resolve_history_db_path())
+        self._history_service = HistoryService(self._history_store, self._task_manager)
+        self._postprocess_queue_store.add_listener(
+            self._history_service.on_postprocess_item_updated
+        )
         self._space_monitor = SpaceMonitor(self._out_dir)
         self._settings_manager.apply_space_monitor_settings()
         self._space_monitor.enable()
@@ -469,6 +573,9 @@ class Application:
             getattr(self, attr_name).disable()
             delattr(self, attr_name)
         del self._space_event_submitter
+        if hasattr(self, '_history_store'):
+            self._history_store.close()
+            del self._history_store
         if hasattr(self, '_postprocess_queue_store'):
             del self._postprocess_queue_store
         for attr_name, _, _ in _NOTIFIER_SPECS:

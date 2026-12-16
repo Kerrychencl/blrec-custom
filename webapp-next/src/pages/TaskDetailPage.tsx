@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ExternalLink,
   FileVideo,
+  History,
   MessageSquareText,
   Play,
   RefreshCw,
@@ -279,6 +280,16 @@ export function TaskDetailPage() {
           >
             <Settings2 aria-hidden="true" className="h-3.5 w-3.5" />
             單房設定
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate(`/history?room=${roomId}`)}
+            className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ borderColor: 'var(--border-strong)' }}
+          >
+            <History aria-hidden="true" className="h-3.5 w-3.5" />
+            錄製歷史
           </button>
 
           <button
