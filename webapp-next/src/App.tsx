@@ -4,6 +4,7 @@ import { LiveMonitorProvider } from './context/LiveMonitorContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { AboutPage } from './pages/AboutPage';
+import { HistoryPage } from './pages/HistoryPage';
 import { LogsPage } from './pages/LogsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { TaskDetailPage } from './pages/TaskDetailPage';
@@ -19,6 +20,7 @@ export function App() {
               <Route element={<Layout />}>
                 <Route path="/tasks" element={<TasksPage />} />
                 <Route path="/tasks/:roomId" element={<TaskDetailPage />} />
+                <Route path="/history" element={<HistoryPage />} />
                 <Route path="/logs" element={<LogsPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="/about" element={<AboutPage />} />

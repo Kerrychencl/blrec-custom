@@ -1,0 +1,532 @@
+from __future__ import annotations
+
+import asyncio
+import math
+import os
+import threading
+import time
+from contextlib import suppress
+from dataclasses import dataclass, field
+from typing import Any, Dict, Final, List, Optional, Tuple
+
+from loguru import logger
+
+from ..event import (
+    EventCenter,
+    RecordingCancelledEvent,
+    RecordingFinishedEvent,
+    RecordingStartedEvent,
+    VideoFileCompletedEvent,
+    VideoFileCreatedEvent,
+)
+from ..event.typing import Event
+from .store import HistoryStore, normalize_source_key
+
+__all__ = ('HistoryService',)
+
+_DEFAULT_SAMPLE_INTERVAL_SEC: Final[float] = 5.0
+_FALSE_VALUES: Final = frozenset({'0', 'false', 'off', 'no'})
+_TRUE_VALUES: Final = frozenset({'1', 'true', 'yes', 'on'})
+
+
+def _parse_bool_env(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    val = raw.strip().lower()
+    if val in _TRUE_VALUES:
+        return True
+    if val in _FALSE_VALUES:
+        return False
+    logger.warning(f'Invalid boolean env {name}={raw!r}; using default {default}')
+    return default
+
+
+def _parse_float_env(
+    name: str,
+    default: float,
+    *,
+    min_value: Optional[float] = None,
+    max_value: Optional[float] = None,
+) -> float:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        val = default
+    else:
+        try:
+            val = float(raw.strip())
+            if not math.isfinite(val):
+                raise ValueError('non-finite')
+        except ValueError:
+            logger.warning(f'Invalid float env {name}={raw!r}; using default {default}')
+            val = default
+    if min_value is not None and val < min_value:
+        val = min_value
+    if max_value is not None and val > max_value:
+        val = max_value
+    return val
+
+
+@dataclass
+class _ActiveSessionState:
+    session_id: int
+    room_id: int
+    user_name: str
+    title: str
+    area_name: str
+    started_at: float
+    last_heartbeat_at: float
+    total_size: int = 0
+    dl_rate_sum: float = 0.0
+    rec_rate_sum: float = 0.0
+    rate_samples: int = 0
+    peak_dl_rate: float = 0.0
+    peak_rec_rate: float = 0.0
+    files: Dict[str, int] = field(default_factory=dict)
+
+    @property
+    def avg_dl_rate(self) -> float:
+        return (self.dl_rate_sum / self.rate_samples) if self.rate_samples > 0 else 0.0
+
+    @property
+    def avg_rec_rate(self) -> float:
+        return (self.rec_rate_sum / self.rate_samples) if self.rate_samples > 0 else 0.0
+
+
+class HistoryService:
+    """Subscribes to recording/postprocess events and samples heartbeats & rates."""
+
+    def __init__(
+        self,
+        store: HistoryStore,
+        task_manager: Any,
+        *,
+        enabled: Optional[bool] = None,
+        sample_interval_sec: Optional[float] = None,
+    ) -> None:
+        self._store = store
+        self._task_manager = task_manager
+        self._enabled = (
+            _parse_bool_env('BLREC_HISTORY_ENABLED', True)
+            if enabled is None
+            else bool(enabled)
+        )
+        self._sample_interval_sec = (
+            _parse_float_env(
+                'BLREC_HISTORY_SAMPLE_INTERVAL',
+                _DEFAULT_SAMPLE_INTERVAL_SEC,
+                min_value=1.0,
+                max_value=60.0,
+            )
+            if sample_interval_sec is None
+            else max(1.0, min(60.0, float(sample_interval_sec)))
+        )
+
+        self._state_lock = threading.RLock()
+        self._active_sessions: Dict[int, _ActiveSessionState] = {}
+        self._last_total_nonzero = False
+        self._subscription: Any = None
+        self._sampler_task: Optional[asyncio.Task[None]] = None
+        self._running = False
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
+    @property
+    def store(self) -> HistoryStore:
+        return self._store
+
+    def start(self) -> None:
+        if not self._enabled:
+            logger.info('HistoryService is disabled via BLREC_HISTORY_ENABLED=0')
+            return
+        if self._running:
+            return
+        recovered = self._store.recover_interrupted_sessions()
+        if recovered > 0:
+            logger.warning(
+                f'Recovered {recovered} unfinished recording session(s) '
+                'as interrupted from previous run'
+            )
+        self._subscription = EventCenter.get_instance().events.subscribe(self._on_event)
+        self._running = True
+        self._sampler_task = asyncio.create_task(self._sample_loop())
+        logger.info(
+            f"HistoryService started (db='{self._store.db_path}', "
+            f'sample_interval={self._sample_interval_sec:.1f}s)'
+        )
+
+    async def stop(self) -> None:
+        self._running = False
+        if self._subscription is not None:
+            with suppress(Exception):
+                self._subscription.dispose()
+            self._subscription = None
+        if self._sampler_task is not None:
+            self._sampler_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self._sampler_task
+            self._sampler_task = None
+        self._store.flush(timeout=5.0)
+        self._store.close(timeout=5.0)
+
+    # ------------------------------------------------------------------
+    # Event & postprocess callbacks
+    # ------------------------------------------------------------------
+
+    def _get_room_meta(
+        self, room_id: int, fallback_room_info: Any = None
+    ) -> Tuple[str, str, str]:
+        user_name = ''
+        title = ''
+        area_name = ''
+        if self._task_manager is not None:
+            with suppress(Exception):
+                task_data = self._task_manager.get_task_data(room_id)
+                user_name = str(getattr(task_data.user_info, 'name', '') or '')
+                title = str(getattr(task_data.room_info, 'title', '') or '')
+                area_name = str(getattr(task_data.room_info, 'area_name', '') or '')
+        if fallback_room_info is not None:
+            if not title:
+                title = str(getattr(fallback_room_info, 'title', '') or '')
+            if not area_name:
+                area_name = str(getattr(fallback_room_info, 'area_name', '') or '')
+        return user_name, title, area_name
+
+    def _start_active_session_locked(
+        self,
+        room_id: int,
+        *,
+        user_name: str = '',
+        title: str = '',
+        area_name: str = '',
+        now: Optional[float] = None,
+    ) -> _ActiveSessionState:
+        ts = float(now) if now is not None else time.time()
+        existing = self._active_sessions.pop(room_id, None)
+        if existing is not None:
+            self._store.finish_session(
+                existing.session_id,
+                status='finished',
+                ended_at=ts,
+                duration_sec=max(0.0, ts - existing.started_at),
+                total_size=existing.total_size,
+                user_name=existing.user_name,
+                title=existing.title,
+                area_name=existing.area_name,
+                avg_dl_rate=existing.avg_dl_rate,
+                avg_rec_rate=existing.avg_rec_rate,
+                peak_dl_rate=existing.peak_dl_rate,
+                peak_rec_rate=existing.peak_rec_rate,
+            )
+
+        session_id = self._store.start_session(
+            room_id=room_id,
+            user_name=user_name,
+            title=title,
+            area_name=area_name,
+            started_at=ts,
+        )
+        state = _ActiveSessionState(
+            session_id=session_id,
+            room_id=room_id,
+            user_name=user_name,
+            title=title,
+            area_name=area_name,
+            started_at=ts,
+            last_heartbeat_at=ts,
+        )
+        self._active_sessions[room_id] = state
+        return state
+
+    def _ensure_active_session_locked(
+        self,
+        room_id: int,
+        *,
+        user_name: str = '',
+        title: str = '',
+        area_name: str = '',
+        now: Optional[float] = None,
+    ) -> _ActiveSessionState:
+        state = self._active_sessions.get(room_id)
+        if state is not None:
+            return state
+        if not user_name and not title and not area_name:
+            user_name, title, area_name = self._get_room_meta(room_id)
+        return self._start_active_session_locked(
+            room_id,
+            user_name=user_name,
+            title=title,
+            area_name=area_name,
+            now=now,
+        )
+
+    def _on_event(self, event: Event) -> None:
+        if not self._enabled:
+            return
+        try:
+            if isinstance(event, RecordingStartedEvent):
+                room_info = event.data.room_info
+                room_id = int(room_info.room_id)
+                user_name, title, area_name = self._get_room_meta(room_id, room_info)
+                with self._state_lock:
+                    self._start_active_session_locked(
+                        room_id,
+                        user_name=user_name,
+                        title=title,
+                        area_name=area_name,
+                    )
+            elif isinstance(event, VideoFileCreatedEvent):
+                room_id = int(event.data.room_id)
+                path = str(event.data.path or '')
+                if not path:
+                    return
+                with self._state_lock:
+                    state = self._ensure_active_session_locked(room_id)
+                    state.files[normalize_source_key(path)] = 0
+                    session_id = state.session_id
+                self._store.record_file(session_id, room_id, path, file_size=0)
+            elif isinstance(event, VideoFileCompletedEvent):
+                room_id = int(event.data.room_id)
+                path = str(event.data.path or '')
+                if not path:
+                    return
+                file_size = 0
+                with suppress(OSError):
+                    if os.path.isfile(path):
+                        file_size = int(os.path.getsize(path))
+                with self._state_lock:
+                    state = self._active_sessions.get(room_id)
+                    session_id: Optional[int] = None
+                    if state is not None:
+                        session_id = state.session_id
+                        state.files[normalize_source_key(path)] = file_size
+                        state.total_size = max(state.total_size, sum(state.files.values()))
+                self._store.update_file_size(
+                    path,
+                    file_size,
+                    session_id=session_id,
+                    room_id=room_id,
+                )
+            elif isinstance(event, (RecordingFinishedEvent, RecordingCancelledEvent)):
+                room_info = event.data.room_info
+                room_id = int(room_info.room_id)
+                final_status = (
+                    'finished'
+                    if isinstance(event, RecordingFinishedEvent)
+                    else 'cancelled'
+                )
+                now = time.time()
+                rec_total = 0
+                user_name, title, area_name = self._get_room_meta(room_id, room_info)
+                if self._task_manager is not None:
+                    with suppress(Exception):
+                        td = self._task_manager.get_task_data(room_id)
+                        rec_total = max(0, int(getattr(td.task_status, 'rec_total', 0) or 0))
+                with self._state_lock:
+                    state = self._active_sessions.pop(room_id, None)
+                    if state is None:
+                        return
+                    total_size = max(state.total_size, rec_total, sum(state.files.values()))
+                    duration_sec = max(0.0, now - state.started_at)
+                    self._store.finish_session(
+                        state.session_id,
+                        status=final_status,
+                        ended_at=now,
+                        duration_sec=duration_sec,
+                        total_size=total_size,
+                        user_name=user_name or state.user_name,
+                        title=title or state.title,
+                        area_name=area_name or state.area_name,
+                        avg_dl_rate=state.avg_dl_rate,
+                        avg_rec_rate=state.avg_rec_rate,
+                        peak_dl_rate=state.peak_dl_rate,
+                        peak_rec_rate=state.peak_rec_rate,
+                    )
+        except Exception as exc:
+            logger.debug(f'HistoryService failed to handle event {type(event).__name__}: {repr(exc)}')
+
+    def on_postprocess_item_updated(self, item: Any) -> None:
+        if not self._enabled or item is None:
+            return
+        try:
+            source_path = str(getattr(item, 'source_path', '') or '')
+            if not source_path:
+                return
+            pp_status = str(getattr(item, 'status', 'none') or 'none')
+            result_path = str(getattr(item, 'result_path', '') or '')
+            error = str(getattr(item, 'error', '') or '')
+            updated_at = float(getattr(item, 'updated_at', 0.0) or time.time())
+            file_size = 0
+            if pp_status == 'completed' and result_path:
+                with suppress(OSError):
+                    if os.path.isfile(result_path):
+                        file_size = int(os.path.getsize(result_path))
+            self._store.update_file_postprocess(
+                source_path,
+                postprocess_status=pp_status,
+                result_path=result_path,
+                postprocess_error=error,
+                file_size=file_size,
+                updated_at=updated_at,
+            )
+        except Exception as exc:
+            logger.debug(f'HistoryService failed to sync postprocess update: {repr(exc)}')
+
+    # ------------------------------------------------------------------
+    # Heartbeat & rate sampling loop
+    # ------------------------------------------------------------------
+
+    async def _sample_loop(self) -> None:
+        while self._running:
+            try:
+                await asyncio.sleep(self._sample_interval_sec)
+                if not self._running:
+                    break
+                self._sample_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.debug(f'HistoryService sampler iteration failed: {repr(exc)}')
+
+    def _sample_once(self, now: Optional[float] = None) -> None:
+        if not self._enabled or self._task_manager is None:
+            return
+        ts = float(now) if now is not None else time.time()
+        try:
+            all_tasks = list(self._task_manager.get_all_task_data())
+        except Exception as exc:
+            logger.debug(f'HistoryService failed to read task data: {repr(exc)}')
+            return
+
+        heartbeats: List[Dict[str, Any]] = []
+        metric_rows: List[Tuple[float, int, Optional[int], int, float, float, float, float, int]] = []
+        total_dl_rate = 0.0
+        total_rec_rate = 0.0
+        recording_count = 0
+
+        with self._state_lock:
+            for task_data in all_tasks:
+                task_status = getattr(task_data, 'task_status', None)
+                if task_status is None:
+                    continue
+                running_status = getattr(task_status, 'running_status', None)
+                status_val = getattr(running_status, 'value', running_status)
+                if status_val != 'recording':
+                    continue
+
+                recording_count += 1
+                room_info = task_data.room_info
+                user_info = task_data.user_info
+                room_id = int(room_info.room_id)
+                user_name = str(getattr(user_info, 'name', '') or '')
+                title = str(getattr(room_info, 'title', '') or '')
+                area_name = str(getattr(room_info, 'area_name', '') or '')
+
+                state = self._ensure_active_session_locked(
+                    room_id,
+                    user_name=user_name,
+                    title=title,
+                    area_name=area_name,
+                    now=ts,
+                )
+
+                dl_rate = max(0.0, float(getattr(task_status, 'dl_rate', 0.0) or 0.0))
+                rec_rate = max(0.0, float(getattr(task_status, 'rec_rate', 0.0) or 0.0))
+                rec_total = max(0, int(getattr(task_status, 'rec_total', 0) or 0))
+
+                state.last_heartbeat_at = ts
+                if user_name:
+                    state.user_name = user_name
+                if title:
+                    state.title = title
+                if area_name:
+                    state.area_name = area_name
+                state.total_size = max(state.total_size, rec_total, sum(state.files.values()))
+                state.dl_rate_sum += dl_rate
+                state.rec_rate_sum += rec_rate
+                state.rate_samples += 1
+                state.peak_dl_rate = max(state.peak_dl_rate, dl_rate)
+                state.peak_rec_rate = max(state.peak_rec_rate, rec_rate)
+
+                heartbeats.append(
+                    {
+                        'session_id': state.session_id,
+                        'last_heartbeat_at': ts,
+                        'duration_sec': max(0.0, ts - state.started_at),
+                        'total_size': state.total_size,
+                        'user_name': state.user_name,
+                        'title': state.title,
+                        'area_name': state.area_name,
+                        'avg_dl_rate': state.avg_dl_rate,
+                        'avg_rec_rate': state.avg_rec_rate,
+                        'peak_dl_rate': state.peak_dl_rate,
+                        'peak_rec_rate': state.peak_rec_rate,
+                    }
+                )
+                metric_rows.append(
+                    (ts, room_id, state.session_id, 5, dl_rate, rec_rate, dl_rate, rec_rate, 1)
+                )
+                total_dl_rate += dl_rate
+                total_rec_rate += rec_rate
+
+            if recording_count > 0:
+                metric_rows.append(
+                    (ts, 0, None, 5, total_dl_rate, total_rec_rate, total_dl_rate, total_rec_rate, 1)
+                )
+                self._last_total_nonzero = True
+            elif self._last_total_nonzero:
+                # Write one clean zero boundary point when transitioning to idle
+                metric_rows.append((ts, 0, None, 5, 0.0, 0.0, 0.0, 0.0, 1))
+                self._last_total_nonzero = False
+
+        if heartbeats:
+            self._store.record_heartbeats(heartbeats)
+        if metric_rows:
+            self._store.record_metrics(metric_rows)
+
+    # ------------------------------------------------------------------
+    # Query pass-throughs
+    # ------------------------------------------------------------------
+
+    def list_sessions(
+        self,
+        *,
+        room_id: Optional[int] = None,
+        status: Optional[str] = None,
+        days: Optional[float] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Dict[str, Any]:
+        return self._store.list_sessions(
+            room_id=room_id,
+            status=status,
+            days=days,
+            limit=limit,
+            offset=offset,
+        )
+
+    def get_session_detail(
+        self, session_id: int, *, max_points: int = 240
+    ) -> Optional[Dict[str, Any]]:
+        return self._store.get_session_detail(session_id, max_points=max_points)
+
+    def query_metrics(
+        self,
+        *,
+        room_id: int = 0,
+        session_id: Optional[int] = None,
+        hours: float = 24.0,
+        start_ts: Optional[float] = None,
+        end_ts: Optional[float] = None,
+        max_points: int = 240,
+    ) -> Dict[str, Any]:
+        return self._store.query_metrics(
+            room_id=room_id,
+            session_id=session_id,
+            hours=hours,
+            start_ts=start_ts,
+            end_ts=end_ts,
+            max_points=max_points,
+        )

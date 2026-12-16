@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
+  History,
   Info,
   Moon,
   MoreVertical,
@@ -22,6 +23,7 @@ import { Modal } from './Modal';
 
 const NAV_ITEMS = [
   { to: '/tasks', label: '盯台總覽', icon: Radio },
+  { to: '/history', label: '錄製歷史', icon: History },
   { to: '/logs', label: '即時日誌', icon: ScrollText },
   { to: '/settings', label: '系統設定', icon: Settings },
   { to: '/about', label: '關於', icon: Info },
@@ -81,6 +83,8 @@ export function Layout() {
     if (p.startsWith('/tasks/')) {
       const rid = p.split('/')[2] || '';
       document.title = `房間 ${rid} | blrec`;
+    } else if (p.startsWith('/history')) {
+      document.title = '錄製歷史 | blrec';
     } else if (p.startsWith('/logs')) {
       document.title = '即時日誌 | blrec';
     } else if (p.startsWith('/settings')) {

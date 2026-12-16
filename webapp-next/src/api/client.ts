@@ -2,6 +2,9 @@ import type {
   AppInfo,
   AppStatus,
   DanmakuFileDetail,
+  HistoryMetricsResponse,
+  HistorySessionDetail,
+  HistorySessionsResponse,
   LogFilesResponse,
   LogTailResponse,
   ResponseMessage,
@@ -161,6 +164,44 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+
+  /* History & Metrics */
+  getHistorySessions: (params?: {
+    room_id?: number;
+    status?: string;
+    days?: number;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.room_id != null && params.room_id > 0) qs.set('room_id', String(params.room_id));
+    if (params?.status) qs.set('status', params.status);
+    if (params?.days != null && params.days > 0) qs.set('days', String(params.days));
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.offset != null) qs.set('offset', String(params.offset));
+    const query = qs.toString();
+    return request<HistorySessionsResponse>(`/api/v1/history/sessions${query ? `?${query}` : ''}`);
+  },
+  getHistorySessionDetail: (sessionId: number, maxPoints = 240) =>
+    request<HistorySessionDetail>(`/api/v1/history/sessions/${sessionId}?max_points=${maxPoints}`),
+  getHistoryMetrics: (params?: {
+    room_id?: number;
+    session_id?: number;
+    hours?: number;
+    start_ts?: number;
+    end_ts?: number;
+    max_points?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.room_id != null) qs.set('room_id', String(params.room_id));
+    if (params?.session_id != null) qs.set('session_id', String(params.session_id));
+    if (params?.hours != null) qs.set('hours', String(params.hours));
+    if (params?.start_ts != null) qs.set('start_ts', String(params.start_ts));
+    if (params?.end_ts != null) qs.set('end_ts', String(params.end_ts));
+    if (params?.max_points != null) qs.set('max_points', String(params.max_points));
+    const query = qs.toString();
+    return request<HistoryMetricsResponse>(`/api/v1/history/metrics${query ? `?${query}` : ''}`);
+  },
 
   /* Validation */
   validateDir: (path: string) =>
