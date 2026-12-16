@@ -15,6 +15,7 @@ from .disk_space import SpaceMonitor, SpaceReclaimer
 from .event.event_submitters import SpaceEventSubmitter
 from .exception import ExceptionHandler, ExistsError, exception_callback
 from .flv.operators import StreamProfile
+from .memory_monitor import MemoryMonitor
 from .notification import (
     BarkNotifier,
     EmailNotifier,
@@ -102,6 +103,7 @@ class Application:
         logger.info(f'Launched Application v{__version__}')
         space_gb = self._space_monitor.space_threshold / (1024**3)
         tg_space = bool(self._telegram_notifier.enabled and self._telegram_notifier.notify_space)
+        mem_cfg = self._memory_monitor.config
         logger.info(
             'Runtime config: '
             f"hevc_rooms={os.environ.get('BLREC_HEVC_ROOMS', '') or 'none'}, "
@@ -111,9 +113,12 @@ class Application:
             f"ipv4={os.environ.get('BLREC_IPV4', '0')}, "
             f'space_threshold={space_gb:.0f}GB, '
             f'tg_space_notify={tg_space}, '
-            'cookie_monitor=on'
+            'cookie_monitor=on, '
+            f"memory_monitor={'on' if mem_cfg.enabled else 'off'}, "
+            f"memory_auto_restart={'on' if mem_cfg.auto_restart else 'off'}"
         )
         self._cookie_monitor.start()
+        self._memory_monitor.start()
         self._loading_task = asyncio.create_task(self._task_manager.load_all_tasks())
         self._loading_task.add_done_callback(exception_callback)
         self._loading_task.add_done_callback(lambda _: delattr(self, '_loading_task'))
@@ -133,6 +138,9 @@ class Application:
             return
         self._exiting = True
         try:
+            if hasattr(self, '_memory_monitor'):
+                await self._memory_monitor.stop()
+                del self._memory_monitor
             if hasattr(self, '_cookie_monitor'):
                 await self._cookie_monitor.stop()
                 del self._cookie_monitor
@@ -342,6 +350,18 @@ class Application:
         self._settings_manager.apply_webhooks_settings()
         self._webhook_emitter.enable()
         self._cookie_monitor = CookieMonitor(self._settings_manager, self._telegram_notifier)
+        self._memory_monitor = MemoryMonitor(
+            self,
+            self._task_manager,
+            [
+                self._telegram_notifier,
+                self._email_notifier,
+                self._serverchan_notifier,
+                self._pushdeer_notifier,
+                self._pushplus_notifier,
+                self._bark_notifier,
+            ],
+        )
 
     def _destroy(self) -> None:
         self._task_manager.space_reclaimer = None
