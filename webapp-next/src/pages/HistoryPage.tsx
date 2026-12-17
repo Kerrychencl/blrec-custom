@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileVideo,
   RefreshCw,
+  RotateCcw,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { RateTrendChart } from '../components/RateTrendChart';
@@ -26,6 +27,7 @@ import type {
   HistorySessionDetail,
   HistorySessionStatus,
   HistorySessionsResponse,
+  PostprocessFailedItem,
 } from '../types/api';
 
 const PAGE_SIZE = 30;
@@ -56,6 +58,10 @@ function parseRoomParam(raw: string | null): number {
   if (!raw) return 0;
   const parsed = Number(raw);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function normalizePathKey(path: string): string {
+  return path.replace(/\\/g, '/').trim().toLowerCase();
 }
 
 function getSessionStatusBadge(session: HistorySession): {
@@ -160,6 +166,9 @@ export function HistoryPage() {
   const [sessionDetail, setSessionDetail] = useState<HistorySessionDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState<boolean>(false);
 
+  const [failedItems, setFailedItems] = useState<PostprocessFailedItem[]>([]);
+  const [retryingKeys, setRetryingKeys] = useState<Set<string>>(() => new Set());
+
   // Sync URL ?room= changes (e.g., navigating from TaskDetailPage)
   useEffect(() => {
     const paramRoom = parseRoomParam(searchParams.get('room'));
@@ -223,6 +232,19 @@ export function HistoryPage() {
     [notify]
   );
 
+  const loadFailedPostprocess = useCallback(async () => {
+    try {
+      const res = await api.getFailedPostprocessTasks();
+      setFailedItems(res);
+    } catch {
+      // ignore transient error
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadFailedPostprocess();
+  }, [loadFailedPostprocess]);
+
   useEffect(() => {
     void loadSessions();
   }, [loadSessions]);
@@ -273,11 +295,83 @@ export function HistoryPage() {
   };
 
   const handleRefreshAll = () => {
+    void loadFailedPostprocess();
     void loadSessions();
     if (selectedSessionId != null) {
       void loadSessionDetail(selectedSessionId);
     } else {
       void loadMetrics();
+    }
+  };
+
+  const { failedByFileKey, failedByRoom } = useMemo(() => {
+    const byFile = new Map<string, PostprocessFailedItem>();
+    const byRoom = new Map<number, PostprocessFailedItem[]>();
+    for (const item of failedItems) {
+      byFile.set(`${item.room_id}:${normalizePathKey(item.source_path)}`, item);
+      const list = byRoom.get(item.room_id);
+      if (list) list.push(item);
+      else byRoom.set(item.room_id, [item]);
+    }
+    return { failedByFileKey: byFile, failedByRoom: byRoom };
+  }, [failedItems]);
+
+  const refreshAfterRetry = useCallback(async () => {
+    await Promise.all([
+      loadFailedPostprocess(),
+      loadSessions(),
+      selectedSessionId != null ? loadSessionDetail(selectedSessionId) : Promise.resolve(),
+    ]);
+  }, [loadFailedPostprocess, loadSessions, loadSessionDetail, selectedSessionId]);
+
+  const handleRetryFile = async (matched: PostprocessFailedItem) => {
+    const key = `file:${matched.id}`;
+    setRetryingKeys((prev) => new Set(prev).add(key));
+    try {
+      await api.retryPostprocessTask(matched.id);
+      notify(`已重新加入轉檔佇列：${basename(matched.source_path)}`, 'success');
+      await refreshAfterRetry();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '重新轉檔失敗', 'error');
+    } finally {
+      setRetryingKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
+  };
+
+  const handleRetryRoom = async (roomId: number, roomFailed: PostprocessFailedItem[]) => {
+    if (roomFailed.length === 0) return;
+    const key = `room:${roomId}`;
+    setRetryingKeys((prev) => new Set(prev).add(key));
+    try {
+      if (roomFailed.length === 1) {
+        await api.retryPostprocessTask(roomFailed[0].id);
+        notify(`已重新加入轉檔佇列：${basename(roomFailed[0].source_path)}`, 'success');
+      } else {
+        const res = await api.retryAllFailedPostprocessTasks(roomId);
+        const requeuedCount = res.data?.requeued?.length ?? 0;
+        const skippedCount = res.data?.skipped?.length ?? 0;
+        if (skippedCount > 0) {
+          notify(
+            `房間 #${roomId} 已重新入列 ${requeuedCount} 筆，略過 ${skippedCount} 筆`,
+            requeuedCount > 0 ? 'warning' : 'error'
+          );
+        } else {
+          notify(`房間 #${roomId} 已重新入列 ${requeuedCount} 筆轉檔任務`, 'success');
+        }
+      }
+      await refreshAfterRetry();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '重新轉檔失敗', 'error');
+    } finally {
+      setRetryingKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
     }
   };
 
@@ -659,6 +753,12 @@ export function HistoryPage() {
                   {sessionDetail.files.map((file) => {
                     const pp = getPostprocessBadge(file.postprocess_status);
                     const displayPath = file.result_path || file.source_path;
+                    const matchedFailed =
+                      file.postprocess_status === 'failed'
+                        ? failedByFileKey.get(`${file.room_id}:${normalizePathKey(file.source_path)}`)
+                        : undefined;
+                    const isFileRetrying =
+                      matchedFailed != null && retryingKeys.has(`file:${matchedFailed.id}`);
                     return (
                       <div
                         key={file.id}
@@ -696,6 +796,24 @@ export function HistoryPage() {
                           >
                             {pp.label}
                           </span>
+                          {matchedFailed && (
+                            <button
+                              type="button"
+                              disabled={isFileRetrying}
+                              onClick={() => void handleRetryFile(matchedFailed)}
+                              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                              style={{
+                                borderColor: 'var(--border-strong)',
+                                color: 'var(--text-primary)',
+                              }}
+                            >
+                              <RotateCcw
+                                aria-hidden="true"
+                                className={`h-3 w-3 ${isFileRetrying ? 'animate-spin' : ''}`}
+                              />
+                              {isFileRetrying ? '重試中...' : '重新轉檔'}
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -991,25 +1109,59 @@ export function HistoryPage() {
                       </td>
 
                       <td data-label="轉檔結果">
-                        <div className="max-w-xs space-y-0.5 text-xs">
-                          <span
-                            className="inline-block rounded px-2 py-0.5 font-medium whitespace-nowrap"
-                            style={{ background: pp.bg, color: pp.color }}
-                          >
-                            {pp.label}
-                          </span>
-                          {item.postprocess_summary && (
-                            <div
-                              className="line-clamp-2 break-words"
-                              style={{
-                                color: pp.isError ? 'var(--danger)' : 'var(--text-secondary)',
-                              }}
-                              title={item.postprocess_summary}
-                            >
-                              {item.postprocess_summary}
+                        {(() => {
+                          const roomFailed =
+                            item.postprocess_status === 'failed' ||
+                            item.postprocess_status === 'partial_failed'
+                              ? (failedByRoom.get(item.room_id) ?? [])
+                              : [];
+                          const isRoomRetrying = retryingKeys.has(`room:${item.room_id}`);
+                          return (
+                            <div className="max-w-xs space-y-0.5 text-xs">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className="inline-block rounded px-2 py-0.5 font-medium whitespace-nowrap"
+                                  style={{ background: pp.bg, color: pp.color }}
+                                >
+                                  {pp.label}
+                                </span>
+                                {roomFailed.length > 0 && (
+                                  <button
+                                    type="button"
+                                    disabled={isRoomRetrying}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handleRetryRoom(item.room_id, roomFailed);
+                                    }}
+                                    onKeyDown={(e) => e.stopPropagation()}
+                                    className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border px-2 text-xs font-medium whitespace-nowrap transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                                    style={{
+                                      borderColor: 'var(--border-strong)',
+                                      color: 'var(--text-primary)',
+                                    }}
+                                  >
+                                    <RotateCcw
+                                      aria-hidden="true"
+                                      className={`h-3 w-3 ${isRoomRetrying ? 'animate-spin' : ''}`}
+                                    />
+                                    {isRoomRetrying ? '重試中...' : '重新轉檔'}
+                                  </button>
+                                )}
+                              </div>
+                              {item.postprocess_summary && (
+                                <div
+                                  className="line-clamp-2 break-words"
+                                  style={{
+                                    color: pp.isError ? 'var(--danger)' : 'var(--text-secondary)',
+                                  }}
+                                  title={item.postprocess_summary}
+                                >
+                                  {item.postprocess_summary}
+                                </div>
+                              )}
                             </div>
-                          )}
-                        </div>
+                          );
+                        })()}
                       </td>
                     </tr>
                   );

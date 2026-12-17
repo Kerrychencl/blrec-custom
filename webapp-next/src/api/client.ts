@@ -1,6 +1,7 @@
 import type {
   AppInfo,
   AppStatus,
+  CookieStatus,
   DanmakuFileDetail,
   HistoryMetricsResponse,
   HistorySessionDetail,
@@ -8,6 +9,8 @@ import type {
   LogAlertsResponse,
   LogFilesResponse,
   LogTailResponse,
+  PostprocessFailedItem,
+  PostprocessRetryAllData,
   ResponseMessage,
   Settings,
   StreamProfile,
@@ -141,6 +144,23 @@ export const api = {
   cutStream: (roomId: number) =>
     request<ResponseMessage>(`/api/v1/tasks/${roomId}/cut`, { method: 'POST' }),
 
+  getFailedPostprocessTasks: (roomId?: number) => {
+    const query = roomId != null && roomId > 0 ? `?room_id=${roomId}` : '';
+    return request<PostprocessFailedItem[]>(`/api/v1/tasks/postprocess/failed${query}`);
+  },
+  retryPostprocessTask: (itemId: string) =>
+    request<ResponseMessage<PostprocessFailedItem>>(
+      `/api/v1/tasks/postprocess/failed/${encodeURIComponent(itemId)}/retry`,
+      { method: 'POST' }
+    ),
+  retryAllFailedPostprocessTasks: (roomId?: number) => {
+    const query = roomId != null && roomId > 0 ? `?room_id=${roomId}` : '';
+    return request<ResponseMessage<PostprocessRetryAllData>>(
+      `/api/v1/tasks/postprocess/failed/retry${query}`,
+      { method: 'POST' }
+    );
+  },
+
   /* Logs */
   getLogFiles: (limit = 50) => request<LogFilesResponse>(`/api/v1/logs/files?limit=${limit}`),
   getLogAlerts: (limit = 15) => request<LogAlertsResponse>(`/api/v1/logs/alerts?limit=${limit}`),
@@ -216,4 +236,5 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ cookie }),
     }),
+  getCookieStatus: () => request<CookieStatus>('/api/v1/validation/cookie/status'),
 };

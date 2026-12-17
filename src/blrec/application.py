@@ -86,6 +86,19 @@ class Application:
                 cpu_percent=p.cpu_percent(), memory_percent=p.memory_percent(), num_threads=p.num_threads()
             )
 
+    def get_cookie_status(self) -> Dict[str, Any]:
+        monitor = getattr(self, '_cookie_monitor', None)
+        if monitor is not None:
+            return monitor.get_status()
+        return {
+            'has_cookie': False,
+            'expiry_ts': None,
+            'expiry_at': None,
+            'remaining_days': None,
+            'login_status': 'unknown',
+            'last_checked_at': None,
+        }
+
     def run(self) -> None:
         asyncio.run(self._run())
 

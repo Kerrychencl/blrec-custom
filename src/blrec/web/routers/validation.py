@@ -1,5 +1,6 @@
 import errno
 import os
+from typing import Any, Dict
 
 from fastapi import APIRouter, Body
 
@@ -31,3 +32,9 @@ async def validate_cookie(cookie: str = Body(..., embed=True)) -> ResponseMessag
     return ResponseMessage(
         code=json_res['code'], message=json_res['message'], data=json_res['data']
     )
+
+
+@router.get('/cookie/status')
+async def get_cookie_status() -> Dict[str, Any]:
+    """Return read-only health summary of the configured Bilibili cookie"""
+    return app.get_cookie_status()

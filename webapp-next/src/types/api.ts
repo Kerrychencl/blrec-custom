@@ -192,6 +192,43 @@ export interface LogAlertsResponse {
   entries: LogEntry[];
 }
 
+export interface PostprocessFailedItem {
+  id: string;
+  room_id: number;
+  source_path: string;
+  status: string;
+  result_path: string | null;
+  error: string;
+  attempts: number;
+  created_at: number;
+  updated_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+}
+
+export interface PostprocessRetrySkippedItem {
+  id: string;
+  room_id: number;
+  source_path: string;
+  reason: string;
+}
+
+export interface PostprocessRetryAllData {
+  requeued: PostprocessFailedItem[];
+  skipped: PostprocessRetrySkippedItem[];
+}
+
+export type CookieLoginStatus = 'unknown' | 'valid' | 'invalid' | 'error';
+
+export interface CookieStatus {
+  has_cookie: boolean;
+  expiry_ts: number | null;
+  expiry_at: string | null;
+  remaining_days: number | null;
+  login_status: CookieLoginStatus;
+  last_checked_at: string | null;
+}
+
 /* ---------- Settings (camelCase JSON per Pydantic alias_generator) ---------- */
 
 export type Nullable<T> = { [K in keyof T]?: T[K] | null };

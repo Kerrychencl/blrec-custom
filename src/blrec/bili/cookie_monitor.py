@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -105,6 +106,55 @@ class CookieMonitor:
 
         self._task: Optional[asyncio.Task[None]] = None
         self._session: Optional[aiohttp.ClientSession] = None
+        self._login_status: Literal['unknown', 'valid', 'invalid', 'error'] = 'unknown'
+        self._last_checked_ts: Optional[float] = None
+        self._last_cookie_fingerprint: Optional[str] = None
+
+    @staticmethod
+    def _fingerprint(cookie: str) -> str:
+        return hashlib.sha256(cookie.strip().encode('utf-8')).hexdigest()
+
+    def get_status(self) -> Dict[str, Any]:
+        settings = self._settings_manager.get_settings({'header'})
+        header = settings.header
+        cookie = (header.cookie if header else '') or ''
+        has_cookie = bool(cookie.strip())
+
+        expiry_ts: Optional[int] = parse_sessdata_expiry(cookie) if has_cookie else None
+        expiry_at: Optional[str] = (
+            datetime.fromtimestamp(expiry_ts).strftime('%Y-%m-%d %H:%M')
+            if expiry_ts is not None
+            else None
+        )
+        remaining_days: Optional[float] = (
+            round((expiry_ts - self._now()) / 86400.0, 1)
+            if expiry_ts is not None
+            else None
+        )
+
+        if (
+            not has_cookie
+            or self._last_cookie_fingerprint is None
+            or self._fingerprint(cookie) != self._last_cookie_fingerprint
+        ):
+            login_status: Literal['unknown', 'valid', 'invalid', 'error'] = 'unknown'
+        else:
+            login_status = self._login_status
+
+        last_checked_at: Optional[str] = (
+            datetime.fromtimestamp(self._last_checked_ts).strftime('%Y-%m-%d %H:%M')
+            if self._last_checked_ts is not None
+            else None
+        )
+
+        return {
+            'has_cookie': has_cookie,
+            'expiry_ts': expiry_ts,
+            'expiry_at': expiry_at,
+            'remaining_days': remaining_days,
+            'login_status': login_status,
+            'last_checked_at': last_checked_at,
+        }
 
     def start(self) -> None:
         if self._task is not None and not self._task.done():
@@ -129,6 +179,9 @@ class CookieMonitor:
         header = settings.header
         cookie = (header.cookie if header else '') or ''
         if not cookie.strip():
+            self._login_status = 'unknown'
+            self._last_cookie_fingerprint = None
+            self._last_checked_ts = self._now()
             return
 
         await self._check_expiry(cookie, self._now())
@@ -272,6 +325,9 @@ class CookieMonitor:
         settings = self._settings_manager.get_settings({'header', 'bili_api'})
         cookie = (settings.header.cookie if settings.header else '') or ''
         if not cookie.strip():
+            self._login_status = 'unknown'
+            self._last_cookie_fingerprint = None
+            self._last_checked_ts = self._now()
             return
         user_agent = (settings.header.user_agent if settings.header else '') or ''
         base_api_urls = (
@@ -282,8 +338,14 @@ class CookieMonitor:
 
         status = await self._check_nav(cookie, user_agent, base_api_urls)
         if status == 'error':
+            self._login_status = 'error'
+            self._last_checked_ts = self._now()
+            self._last_cookie_fingerprint = self._fingerprint(cookie)
             return
         if status == 'valid':
+            self._login_status = 'valid'
+            self._last_checked_ts = self._now()
+            self._last_cookie_fingerprint = self._fingerprint(cookie)
             await self._handle_valid_login()
             return
 
@@ -297,6 +359,9 @@ class CookieMonitor:
             recheck_settings.header.cookie if recheck_settings.header else ''
         ) or ''
         if not recheck_cookie.strip():
+            self._login_status = 'unknown'
+            self._last_cookie_fingerprint = None
+            self._last_checked_ts = self._now()
             return
         recheck_ua = (
             recheck_settings.header.user_agent if recheck_settings.header else ''
@@ -308,6 +373,10 @@ class CookieMonitor:
         )
 
         recheck_status = await self._check_nav(recheck_cookie, recheck_ua, recheck_urls)
+        now = self._now()
+        self._login_status = recheck_status
+        self._last_checked_ts = now
+        self._last_cookie_fingerprint = self._fingerprint(recheck_cookie)
         if recheck_status == 'valid':
             await self._handle_valid_login()
             return
@@ -318,7 +387,6 @@ class CookieMonitor:
             return
 
         state = self._load_state()
-        now = self._now()
         last_notified = state.get('invalid_notified_at')
         if last_notified is not None and (now - last_notified) < self._invalid_throttle:
             return
