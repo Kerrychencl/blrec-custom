@@ -57,8 +57,13 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
   const [connected, setConnected] = useState(true);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
   const mountedRef = useRef(true);
+  const tasksInFlightRef = useRef(false);
+  const resetTaskPollRef = useRef<(() => void) | null>(null);
 
   const refreshTasks = useCallback(async () => {
+    if (tasksInFlightRef.current) return;
+    tasksInFlightRef.current = true;
+    resetTaskPollRef.current?.();
     try {
       const data = await api.getAllTasks();
       if (!mountedRef.current) return;
@@ -69,7 +74,11 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
       if (!mountedRef.current) return;
       setConnected(false);
     } finally {
-      if (mountedRef.current) setLoading(false);
+      tasksInFlightRef.current = false;
+      if (mountedRef.current) {
+        setLoading(false);
+        resetTaskPollRef.current?.();
+      }
     }
   }, []);
 
@@ -85,11 +94,9 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
 
   const refreshAlerts = useCallback(async () => {
     try {
-      const res = await api.getLogTail({ level: 'WARNING', lines: 30 });
+      const res = await api.getLogAlerts(15);
       if (!mountedRef.current) return;
       const mapped: AlertItem[] = res.entries
-        .slice()
-        .reverse()
         .slice(0, 15)
         .map((entry: LogEntry, idx: number) => ({
           id: `log-${entry.ts}-${idx}`,
@@ -113,16 +120,22 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
 
     let taskTimer: number | null = null;
     const scheduleTaskPoll = () => {
-      const delay = hasPostprocessingRef.current ? 550 : 1500;
+      if (taskTimer !== null) {
+        window.clearTimeout(taskTimer);
+        taskTimer = null;
+      }
+      if (!mountedRef.current) return;
+      const delay = hasPostprocessingRef.current ? 1200 : 1500;
       taskTimer = window.setTimeout(async () => {
+        taskTimer = null;
         if (document.visibilityState === 'visible') {
           await refreshTasks();
-        }
-        if (mountedRef.current) {
+        } else if (mountedRef.current) {
           scheduleTaskPoll();
         }
       }, delay);
     };
+    resetTaskPollRef.current = scheduleTaskPoll;
     scheduleTaskPoll();
 
     const statusTimer = window.setInterval(() => {
@@ -147,6 +160,7 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
 
     return () => {
       mountedRef.current = false;
+      resetTaskPollRef.current = null;
       if (taskTimer !== null) window.clearTimeout(taskTimer);
       window.clearInterval(statusTimer);
       window.clearInterval(alertTimer);
@@ -158,6 +172,7 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
+    let debounceTimer: number | null = null;
     let closedByCleanup = false;
     let refreshQueued = false;
 
@@ -170,7 +185,8 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
       ws.onmessage = () => {
         if (refreshQueued) return;
         refreshQueued = true;
-        window.setTimeout(() => {
+        debounceTimer = window.setTimeout(() => {
+          debounceTimer = null;
           refreshQueued = false;
           void refreshTasks();
         }, 250);
@@ -188,6 +204,7 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
     connect();
     return () => {
       closedByCleanup = true;
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       ws?.close();
     };

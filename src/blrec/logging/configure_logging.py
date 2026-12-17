@@ -1,16 +1,18 @@
 import logging
 import os
 import sys
+import threading
+from collections import deque
 from datetime import datetime
 from types import FrameType
-from typing import Optional, Union
+from typing import Any, Deque, Dict, List, Optional, Union
 
 from loguru import logger
 from tqdm import tqdm
 
 from .typing import LOG_LEVEL
 
-__all__ = 'configure_logger', 'InterceptHandler', 'TqdmOutputStream'
+__all__ = 'configure_logger', 'get_recent_alerts', 'InterceptHandler', 'TqdmOutputStream'
 
 LOGURU_CONSOLE_FORMAT = (
     '<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | '
@@ -58,11 +60,37 @@ class TqdmOutputStream:
 
 _console_handler_id: Optional[int] = None
 _file_handler_id: Optional[int] = None
+_alert_handler_id: Optional[int] = None
 _stdlib_logging_configured: bool = False
+
+_alert_buffer: Deque[Dict[str, Any]] = deque(maxlen=50)
+_alert_buffer_lock = threading.Lock()
 
 _old_log_dir: Optional[str] = None
 _old_console_log_level: Optional[LOG_LEVEL] = None
 _old_backup_count: Optional[int] = None
+
+
+def _alert_sink(message: Any) -> None:
+    record = message.record
+    entry: Dict[str, Any] = {
+        'ts': record['time'].strftime('%Y-%m-%d %H:%M:%S.%f')[:-3],
+        'level': record['level'].name.upper(),
+        'source': f"{record['name']}:{record['function']}:{record['line']}",
+        'room_id': str(record['extra'].get('room_id', '') or '').strip(),
+        'text': record['message'],
+        'raw': str(message).rstrip('\r\n'),
+    }
+    with _alert_buffer_lock:
+        _alert_buffer.append(entry)
+
+
+def get_recent_alerts(limit: int = 15) -> List[Dict[str, Any]]:
+    if limit <= 0:
+        return []
+    with _alert_buffer_lock:
+        items = list(_alert_buffer)
+    return [dict(item) for item in reversed(items[-limit:])]
 
 
 def configure_logger(
@@ -71,7 +99,7 @@ def configure_logger(
     console_log_level: LOG_LEVEL = 'INFO',
     backup_count: Optional[int] = None,
 ) -> None:
-    global _console_handler_id, _file_handler_id, _stdlib_logging_configured
+    global _console_handler_id, _file_handler_id, _alert_handler_id, _stdlib_logging_configured
     global _old_log_dir, _old_console_log_level, _old_backup_count
 
     logger.configure(extra={'room_id': ''})
@@ -104,6 +132,14 @@ def configure_logger(
             )
 
         _old_console_log_level = console_log_level
+
+    if _alert_handler_id is None:
+        _alert_handler_id = logger.add(
+            _alert_sink,
+            level='WARNING',
+            format=LOGURU_FILE_FORMAT,
+            colorize=False,
+        )
 
     if log_dir != _old_log_dir or backup_count != _old_backup_count:
         log_file_path = make_log_file_path(log_dir)
