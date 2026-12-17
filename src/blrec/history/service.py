@@ -82,6 +82,10 @@ class _ActiveSessionState:
     rate_samples: int = 0
     peak_dl_rate: float = 0.0
     peak_rec_rate: float = 0.0
+    reconnect_count: int = 0
+    stall_restart_count: int = 0
+    lost_segments: int = 0
+    lost_duration_sec: float = 0.0
     files: Dict[str, int] = field(default_factory=dict)
 
     @property
@@ -175,6 +179,37 @@ class HistoryService:
     # Event & postprocess callbacks
     # ------------------------------------------------------------------
 
+    def _get_room_health(self, room_id: int) -> Dict[str, Any]:
+        default = {
+            'reconnect_count': 0,
+            'stall_restart_count': 0,
+            'lost_segments': 0,
+            'lost_duration_sec': 0.0,
+        }
+        if self._task_manager is None:
+            return default
+        tasks_map = getattr(self._task_manager, '_tasks', None)
+        if not isinstance(tasks_map, dict):
+            return default
+        task = tasks_map.get(room_id)
+        if task is None:
+            return default
+        getter = getattr(task, 'get_health_snapshot', None)
+        if not callable(getter):
+            return default
+        try:
+            snap = getter()
+            if isinstance(snap, dict):
+                return {
+                    'reconnect_count': max(0, int(snap.get('reconnect_count', 0) or 0)),
+                    'stall_restart_count': max(0, int(snap.get('stall_restart_count', 0) or 0)),
+                    'lost_segments': max(0, int(snap.get('lost_segments', 0) or 0)),
+                    'lost_duration_sec': max(0.0, float(snap.get('lost_duration_sec', 0.0) or 0.0)),
+                }
+        except Exception:
+            pass
+        return default
+
     def _get_room_meta(
         self, room_id: int, fallback_room_info: Any = None
     ) -> Tuple[str, str, str]:
@@ -219,6 +254,10 @@ class HistoryService:
                 avg_rec_rate=existing.avg_rec_rate,
                 peak_dl_rate=existing.peak_dl_rate,
                 peak_rec_rate=existing.peak_rec_rate,
+                reconnect_count=existing.reconnect_count,
+                stall_restart_count=existing.stall_restart_count,
+                lost_segments=existing.lost_segments,
+                lost_duration_sec=existing.lost_duration_sec,
             )
 
         session_id = self._store.start_session(
@@ -324,6 +363,7 @@ class HistoryService:
                     with suppress(Exception):
                         td = self._task_manager.get_task_data(room_id)
                         rec_total = max(0, int(getattr(td.task_status, 'rec_total', 0) or 0))
+                health = self._get_room_health(room_id)
                 with self._state_lock:
                     state = self._active_sessions.pop(room_id, None)
                     if state is None:
@@ -343,6 +383,10 @@ class HistoryService:
                         avg_rec_rate=state.avg_rec_rate,
                         peak_dl_rate=state.peak_dl_rate,
                         peak_rec_rate=state.peak_rec_rate,
+                        reconnect_count=max(state.reconnect_count, health['reconnect_count']),
+                        stall_restart_count=max(state.stall_restart_count, health['stall_restart_count']),
+                        lost_segments=max(state.lost_segments, health['lost_segments']),
+                        lost_duration_sec=max(state.lost_duration_sec, health['lost_duration_sec']),
                     )
         except Exception as exc:
             logger.debug(f'HistoryService failed to handle event {type(event).__name__}: {repr(exc)}')
@@ -450,6 +494,12 @@ class HistoryService:
                 state.peak_dl_rate = max(state.peak_dl_rate, dl_rate)
                 state.peak_rec_rate = max(state.peak_rec_rate, rec_rate)
 
+                health = self._get_room_health(room_id)
+                state.reconnect_count = max(state.reconnect_count, health['reconnect_count'])
+                state.stall_restart_count = max(state.stall_restart_count, health['stall_restart_count'])
+                state.lost_segments = max(state.lost_segments, health['lost_segments'])
+                state.lost_duration_sec = max(state.lost_duration_sec, health['lost_duration_sec'])
+
                 heartbeats.append(
                     {
                         'session_id': state.session_id,
@@ -463,6 +513,10 @@ class HistoryService:
                         'avg_rec_rate': state.avg_rec_rate,
                         'peak_dl_rate': state.peak_dl_rate,
                         'peak_rec_rate': state.peak_rec_rate,
+                        'reconnect_count': state.reconnect_count,
+                        'stall_restart_count': state.stall_restart_count,
+                        'lost_segments': state.lost_segments,
+                        'lost_duration_sec': state.lost_duration_sec,
                     }
                 )
                 metric_rows.append(

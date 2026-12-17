@@ -5,6 +5,7 @@ import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { AboutPage } from './pages/AboutPage';
 import { HistoryPage } from './pages/HistoryPage';
+import { InspectorPage } from './pages/InspectorPage';
 import { LogsPage } from './pages/LogsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { TaskDetailPage } from './pages/TaskDetailPage';
@@ -21,6 +22,7 @@ export function App() {
                 <Route path="/tasks" element={<TasksPage />} />
                 <Route path="/tasks/:roomId" element={<TaskDetailPage />} />
                 <Route path="/history" element={<HistoryPage />} />
+                <Route path="/inspector" element={<InspectorPage />} />
                 <Route path="/logs" element={<LogsPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="/about" element={<AboutPage />} />

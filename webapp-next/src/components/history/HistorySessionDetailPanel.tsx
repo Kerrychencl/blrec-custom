@@ -188,6 +188,30 @@ export function HistorySessionDetailPanel({
             </div>
           )}
 
+          {!isDetailInterrupted && sessionDetail.health_summary && (
+            <div
+              className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-xs"
+              style={{
+                background:
+                  sessionDetail.health_status === 'error'
+                    ? 'var(--danger-soft)'
+                    : 'var(--warn-soft)',
+                borderColor:
+                  sessionDetail.health_status === 'error'
+                    ? 'var(--danger)'
+                    : 'var(--warn)',
+                color:
+                  sessionDetail.health_status === 'error'
+                    ? 'var(--danger)'
+                    : 'var(--warn)',
+              }}
+            >
+              <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
+              <span className="font-semibold">過程體檢提醒：</span>
+              <span>{sessionDetail.health_summary}</span>
+            </div>
+          )}
+
           <div
             className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs"
             style={{ color: 'var(--text-secondary)' }}

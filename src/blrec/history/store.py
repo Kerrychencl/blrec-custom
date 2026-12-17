@@ -105,6 +105,21 @@ class HistoryStore:
     def _backup_corrupt_db(self) -> None:
         _maintenance.backup_corrupt_db(self._db_path)
 
+    @staticmethod
+    def _migrate_schema_on_conn(conn: sqlite3.Connection) -> None:
+        existing_cols = {
+            str(r['name']) for r in conn.execute('PRAGMA table_info(recording_sessions)').fetchall()
+        }
+        migrations = (
+            ('reconnect_count', 'INTEGER NOT NULL DEFAULT 0'),
+            ('stall_restart_count', 'INTEGER NOT NULL DEFAULT 0'),
+            ('lost_segments', 'INTEGER NOT NULL DEFAULT 0'),
+            ('lost_duration_sec', 'REAL NOT NULL DEFAULT 0'),
+        )
+        for col_name, col_ddl in migrations:
+            if col_name not in existing_cols:
+                conn.execute(f'ALTER TABLE recording_sessions ADD COLUMN {col_name} {col_ddl}')
+
     def _init_database(self) -> None:
         for attempt in range(2):
             conn: Optional[sqlite3.Connection] = None
@@ -114,6 +129,7 @@ class HistoryStore:
                 if check_row is not None and str(check_row[0]).lower() != 'ok':
                     raise sqlite3.DatabaseError(f'SQLite quick_check failed: {check_row[0]}')
                 conn.executescript(_SCHEMA_SQL)
+                self._migrate_schema_on_conn(conn)
                 max_id_row = conn.execute(
                     'SELECT COALESCE(MAX(id), 0) FROM recording_sessions'
                 ).fetchone()
@@ -195,6 +211,10 @@ class HistoryStore:
         avg_rec_rate: float = 0.0,
         peak_dl_rate: float = 0.0,
         peak_rec_rate: float = 0.0,
+        reconnect_count: int = 0,
+        stall_restart_count: int = 0,
+        lost_segments: int = 0,
+        lost_duration_sec: float = 0.0,
     ) -> None:
         if self._closed:
             return
@@ -216,6 +236,10 @@ class HistoryStore:
                     'avg_rec_rate': max(0.0, float(avg_rec_rate)),
                     'peak_dl_rate': max(0.0, float(peak_dl_rate)),
                     'peak_rec_rate': max(0.0, float(peak_rec_rate)),
+                    'reconnect_count': max(0, int(reconnect_count)),
+                    'stall_restart_count': max(0, int(stall_restart_count)),
+                    'lost_segments': max(0, int(lost_segments)),
+                    'lost_duration_sec': max(0.0, float(lost_duration_sec)),
                 },
             )
         )
@@ -507,7 +531,11 @@ class HistoryStore:
                     avg_dl_rate = ?,
                     avg_rec_rate = ?,
                     peak_dl_rate = MAX(peak_dl_rate, ?),
-                    peak_rec_rate = MAX(peak_rec_rate, ?)
+                    peak_rec_rate = MAX(peak_rec_rate, ?),
+                    reconnect_count = MAX(reconnect_count, ?),
+                    stall_restart_count = MAX(stall_restart_count, ?),
+                    lost_segments = MAX(lost_segments, ?),
+                    lost_duration_sec = MAX(lost_duration_sec, ?)
                 WHERE id = ? AND status = 'recording'
                 """,
                 [
@@ -525,6 +553,10 @@ class HistoryStore:
                         u['avg_rec_rate'],
                         u['peak_dl_rate'],
                         u['peak_rec_rate'],
+                        int(u.get('reconnect_count', 0)),
+                        int(u.get('stall_restart_count', 0)),
+                        int(u.get('lost_segments', 0)),
+                        float(u.get('lost_duration_sec', 0.0)),
                         u['session_id'],
                     )
                     for u in payload
@@ -548,7 +580,11 @@ class HistoryStore:
                     avg_dl_rate = ?,
                     avg_rec_rate = ?,
                     peak_dl_rate = MAX(peak_dl_rate, ?),
-                    peak_rec_rate = MAX(peak_rec_rate, ?)
+                    peak_rec_rate = MAX(peak_rec_rate, ?),
+                    reconnect_count = MAX(reconnect_count, ?),
+                    stall_restart_count = MAX(stall_restart_count, ?),
+                    lost_segments = MAX(lost_segments, ?),
+                    lost_duration_sec = MAX(lost_duration_sec, ?)
                 WHERE id = ?
                 """,
                 (
@@ -567,6 +603,10 @@ class HistoryStore:
                     payload['avg_rec_rate'],
                     payload['peak_dl_rate'],
                     payload['peak_rec_rate'],
+                    int(payload.get('reconnect_count', 0)),
+                    int(payload.get('stall_restart_count', 0)),
+                    int(payload.get('lost_segments', 0)),
+                    float(payload.get('lost_duration_sec', 0.0)),
                     payload['id'],
                 ),
             )

@@ -1,7 +1,7 @@
 import asyncio
 import os
 from contextlib import suppress
-from typing import Any, Awaitable, Callable, Dict, Iterator, List, Optional
+from typing import Any, Awaitable, Callable, Dict, Iterator, List, Optional, Set
 
 import attr
 import psutil
@@ -537,6 +537,53 @@ class Application:
                 )
         return {'requeued': requeued, 'skipped': skipped}
 
+    def _collect_protected_record_paths(self) -> List[str]:
+        paths: List[str] = []
+        seen: Set[str] = set()
+
+        def _add(p: Optional[str]) -> None:
+            if not p:
+                return
+            key = os.path.normcase(os.path.abspath(p))
+            if key not in seen:
+                seen.add(key)
+                paths.append(p)
+
+        if hasattr(self, '_postprocess_queue_store'):
+            for p in self._postprocess_queue_store.get_protected_paths():
+                _add(p)
+
+        tasks_map = getattr(self._task_manager, '_tasks', None)
+        if isinstance(tasks_map, dict):
+            for task in list(tasks_map.values()):
+                _add(getattr(task, 'recording_path', None))
+        return paths
+
+    def _estimate_remux_headroom_bytes(self) -> int:
+        total = 0
+        for p in self._collect_protected_record_paths():
+            try:
+                if os.path.isfile(p):
+                    total += os.path.getsize(p)
+            except OSError:
+                continue
+        return int(total * 1.2)
+
+    async def _notify_overflow_alert(self, message: str) -> None:
+        title = 'blrec 備用硬碟搬移警告'
+        for attr_name, _, _ in _NOTIFIER_SPECS:
+            notifier = getattr(self, attr_name, None)
+            if notifier is None or not getattr(notifier, 'enabled', False):
+                continue
+            provider = getattr(notifier, 'provider', None)
+            send_fn = getattr(provider, 'send_message', None)
+            if not callable(send_fn):
+                continue
+            try:
+                await send_fn(title, message, 'text')
+            except Exception as exc:
+                logger.warning(f'Failed to send overflow alert via {attr_name}: {repr(exc)}')
+
     def _setup(self) -> None:
         self._exception_handler = ExceptionHandler()
         self._exception_handler.enable()
@@ -548,14 +595,18 @@ class Application:
         self._postprocess_queue_store.add_listener(
             self._history_service.on_postprocess_item_updated
         )
-        self._space_monitor = SpaceMonitor(self._out_dir)
+        self._space_monitor = SpaceMonitor(
+            self._out_dir,
+            extra_reserve_provider=self._estimate_remux_headroom_bytes,
+        )
         self._settings_manager.apply_space_monitor_settings()
         self._space_monitor.enable()
         self._space_event_submitter = SpaceEventSubmitter(self._space_monitor)
         self._space_reclaimer = SpaceReclaimer(
             self._space_monitor,
             self._out_dir,
-            protected_paths_provider=self._postprocess_queue_store.get_protected_paths,
+            protected_paths_provider=self._collect_protected_record_paths,
+            on_overflow_alert=self._notify_overflow_alert,
         )
         self._settings_manager.apply_space_reclaimer_settings()
         self._space_reclaimer.enable()

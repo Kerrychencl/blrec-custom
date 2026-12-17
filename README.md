@@ -1,6 +1,6 @@
 # Bilibili Live Streaming Recorder (blrec-custom)
 
-基於 [acgnhiki/blrec](https://github.com/acgnhiki/blrec)（`v2.0.0-beta.5`）深度翻新與強化穩定性的 B 站直播自動錄製工具（目前版本 **`v3.3.0`**，主分支 `custom-slim`）。
+基於 [acgnhiki/blrec](https://github.com/acgnhiki/blrec)（`v2.0.0-beta.5`）深度翻新與強化穩定性的 B 站直播自動錄製工具（目前版本 **`v3.4.0`**，主分支 `custom-slim`）。
 
 支援自動開播錄製、同步彈幕、無縫拼接、自動轉檔、硬碟空間回收與事件通知，並內建全新繁體中文網頁控制台與即時日誌檢視，即使背景常駐（無黑窗）掛機，也能只靠瀏覽器掌握多個直播間狀態。
 
@@ -22,7 +22,8 @@
 - **全新繁體中文網頁控制台**：支援深／淺色主題、卡片／清單雙視圖與頂部全域狀態列，並內建即時日誌頁（`/logs`）取代黑窗。
 - **多線路與斷流容錯**：Multi-CDN 智慧選路與對沖下載、畫質自動回退（含 `25000`／`30000` 高畫質代碼）、錄製假死自動重啟與下播保底後處理。
 - **斷電續轉與失敗重試**：後處理佇列持久化保存，重啟自動清理殘檔並接續轉檔；網頁端支援一鍵重試失敗項目。
-- **錄製歷史與長駐監控**：內建錄製歷史與下載／寫入雙速率趨勢曲線、記憶體異常成長預警（可選全空閒自動重啟）與 B 站憑證到期健康狀態提示。
+- **錄製歷史、過程體檢與影片比對**：內建錄製歷史與雙速率趨勢曲線、過程異常自動標記（全正常不打擾），並於歷史頁提供「影片體檢／雙檔比對」工具快速掃描封包時間軸缺口與對比兩份錄播，淘汰檔可安全移至資源回收桶。
+- **提早空間預警與備用硬碟搬移**：錄製期間自動預留 1.2 倍轉檔緩衝空間，主硬碟低於水位時可自動建立備用資料夾並安全搬移舊錄播至另一顆硬碟（複製驗大小後才刪原檔，備用碟滿時告警不偷偷刪檔）。
 - **掛機細節加固**：彈幕風控背景冷卻與 XML 瀏覽器表格檢視、硬碟空間回收排除保護名單（避免誤刪錄製或轉檔中檔案）。
 - **封面自動補齊 16:9**：因應部分直播封面非 16:9 的狀況（[相關說明](https://www.bilibili.com/video/BV1R9hd6aEwG/)），自動透過 FFmpeg 將非 16:9 封面補齊為 16:9（逾時則降級保留原圖）。
 
@@ -42,7 +43,7 @@
 支援 Windows 10+ 或 Windows Server 2016+，壓縮包已內建獨立 Python 執行環境與 `ffmpeg`。
 
 - **首次安裝**：
-  1. 前往 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載 `blrec-custom-v3.3.0-win64.zip`。
+  1. 前往 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載 `blrec-custom-v3.4.0-win64.zip`。
   2. 解壓縮後執行 `run.bat`（或直接執行 `run.ps1`）。
   3. 瀏覽器會自動開啟 `http://localhost:2233`。
 - **從舊版升級**：
@@ -73,7 +74,7 @@
 
 ```bash
 # 從 Releases 下載對應版本的 .whl 後安裝或升級
-pip install blrec-3.3.0-py3-none-any.whl --upgrade
+pip install blrec-3.4.0-py3-none-any.whl --upgrade
 
 # 移除
 pip uninstall blrec

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
-from typing import Iterator, Optional
+from typing import Any, Dict, Iterator, Optional
 
 import humanize
 from loguru import logger
@@ -144,6 +144,9 @@ class Recorder(
 
     def cut_stream(self) -> bool:
         return self._stream_recorder.cut_stream()
+
+    def get_health_snapshot(self) -> Dict[str, Any]:
+        return self._stream_recorder.get_health_snapshot()
 
     async def on_live_began(self, live: Live) -> None:
         self._logger.info('The live has began')

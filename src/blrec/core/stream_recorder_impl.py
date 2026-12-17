@@ -9,7 +9,7 @@ from datetime import datetime
 from concurrent.futures import Future
 from contextlib import suppress
 from threading import Event, Thread
-from typing import Any, Iterator, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
 import requests
 import urllib3
@@ -114,6 +114,9 @@ class StreamRecorderImpl(
         self._last_progress_count: int = 0
         self._last_progress_time: float = 0.0
         self._last_stall_restart_time: float = 0.0
+        self._reconnect_count: int = 0
+        self._stall_restart_count: int = 0
+        self._lost_duration_sec: float = 0.0
         self._threads: List[Thread] = []
         self._files: List[str] = []
         self._stream_profile: StreamProfile = {}
@@ -231,11 +234,30 @@ class StreamRecorderImpl(
     def update_progress_bar_info(self) -> None:
         self._progress_bar.update_bar_info()
 
+    def get_health_snapshot(self) -> Dict[str, Any]:
+        lost_segments = 0
+        playlist_dumper = getattr(self, '_playlist_dumper', None)
+        if playlist_dumper is not None:
+            try:
+                lost_segments = max(0, int(getattr(playlist_dumper, 'num_of_segments_lost', 0) or 0))
+            except Exception:
+                lost_segments = 0
+        return {
+            'reconnect_count': max(0, int(self._reconnect_count)),
+            'stall_restart_count': max(0, int(self._stall_restart_count)),
+            'lost_segments': lost_segments,
+            'lost_duration_sec': round(max(0.0, float(self._lost_duration_sec)), 3),
+        }
+
     def _reset(self) -> None:
         self._files.clear()
         self._stream_profile = {}
         self._record_start_time = None
         self._completed = False
+        if not self._restarting:
+            self._reconnect_count = 0
+            self._stall_restart_count = 0
+            self._lost_duration_sec = 0.0
 
     def _get_stall_timeout(self) -> float:
         raw = os.environ.get('BLREC_STALL_TIMEOUT_SEC')
@@ -302,6 +324,7 @@ class StreamRecorderImpl(
                 ):
                     continue
                 self._last_stall_restart_time = now
+                self._stall_restart_count += 1
                 self._logger.warning(
                     f'Stream recording stalled for {stalled_for:.1f}s with no new bytes '
                     f'(rec_total={count}), restarting stream recorder...'
@@ -449,6 +472,7 @@ class StreamRecorderImpl(
 
     def _on_recording_interrupted(self, args: Tuple[float, float]) -> None:
         timestamp, duration = args
+        self._reconnect_count += 1
         dt = datetime.fromtimestamp(timestamp).isoformat()
         dur = format_timestamp(int(duration * 1000))
         self._logger.warning(f'Recording interrupted, datetime: {dt}, duration: {dur}')
@@ -460,6 +484,10 @@ class StreamRecorderImpl(
         self._emit_event('stream_recording_recovered', timestamp)
 
     def _on_duration_lost(self, duration: float) -> None:
+        try:
+            self._lost_duration_sec = max(self._lost_duration_sec, float(duration))
+        except Exception:
+            pass
         self._logger.warning(f'Total duration lost: ≈ {duration} s')
         self._emit_event('duration_lost', duration)
 
