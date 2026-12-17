@@ -187,6 +187,11 @@ export interface LogTailResponse {
   entries: LogEntry[];
 }
 
+export interface LogAlertsResponse {
+  total_returned: number;
+  entries: LogEntry[];
+}
+
 /* ---------- Settings (camelCase JSON per Pydantic alias_generator) ---------- */
 
 export type Nullable<T> = { [K in keyof T]?: T[K] | null };

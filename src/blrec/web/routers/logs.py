@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException, Query, status
 
 from ...application import Application
+from ...logging import get_recent_alerts
 
 app: Application = None  # type: ignore  # bypass flake8 F821
 
@@ -133,11 +135,24 @@ def _parse_entries(text: str) -> List[Dict[str, Any]]:
     return entries
 
 
+def _read_and_parse_tail(path: str) -> Tuple[os.stat_result, List[Dict[str, Any]]]:
+    st = os.stat(path)
+    text = _read_tail_text(path)
+    entries = _parse_entries(text)
+    return st, entries
+
+
 @router.get('/files')
 async def get_log_files(limit: int = Query(30, ge=1, le=200)) -> Dict[str, Any]:
     log_dir = _resolve_log_dir()
     files = _list_log_files(log_dir)[:limit]
     return {'log_dir': log_dir, 'files': files}
+
+
+@router.get('/alerts')
+async def get_log_alerts(limit: int = Query(15, ge=1, le=50)) -> Dict[str, Any]:
+    entries = get_recent_alerts(limit)
+    return {'total_returned': len(entries), 'entries': entries}
 
 
 @router.get('/tail')
@@ -154,10 +169,7 @@ async def get_log_tail(
 
     target_name = file.strip() if file else files[0]['name']
     path = _safe_log_path(log_dir, target_name)
-    st = os.stat(path)
-
-    text = _read_tail_text(path)
-    entries = _parse_entries(text)
+    st, entries = await asyncio.to_thread(_read_and_parse_tail, path)
 
     lvl_upper = (level or 'ALL').strip().upper()
     if lvl_upper != 'ALL' and lvl_upper in _LEVEL_RANK:

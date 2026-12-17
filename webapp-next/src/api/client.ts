@@ -5,6 +5,7 @@ import type {
   HistoryMetricsResponse,
   HistorySessionDetail,
   HistorySessionsResponse,
+  LogAlertsResponse,
   LogFilesResponse,
   LogTailResponse,
   ResponseMessage,
@@ -142,6 +143,7 @@ export const api = {
 
   /* Logs */
   getLogFiles: (limit = 50) => request<LogFilesResponse>(`/api/v1/logs/files?limit=${limit}`),
+  getLogAlerts: (limit = 15) => request<LogAlertsResponse>(`/api/v1/logs/alerts?limit=${limit}`),
   getLogTail: (params: { file?: string; lines?: number; level?: string; q?: string }) => {
     const qs = new URLSearchParams();
     if (params.file) qs.set('file', params.file);

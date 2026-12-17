@@ -66,10 +66,12 @@ class Application:
         self._settings_manager = SettingsManager(self, settings)
         self._task_manager = RecordTaskManager(self._settings_manager)
         self._exiting: bool = False
+        self._process = psutil.Process(os.getpid())
+        self._process.cpu_percent()
 
     @property
     def info(self) -> AppInfo:
-        p = psutil.Process(os.getpid())
+        p = self._process
         with p.oneshot():
             return AppInfo(
                 name=__prog__, version=__version__, pid=p.pid, ppid=p.ppid(),
@@ -78,7 +80,7 @@ class Application:
 
     @property
     def status(self) -> AppStatus:
-        p = psutil.Process(os.getpid())
+        p = self._process
         with p.oneshot():
             return AppStatus(
                 cpu_percent=p.cpu_percent(), memory_percent=p.memory_percent(), num_threads=p.num_threads()
