@@ -1,6 +1,6 @@
 # Bilibili Live Streaming Recorder (blrec-custom)
 
-基於 [acgnhiki/blrec](https://github.com/acgnhiki/blrec)（`v2.0.0-beta.5`）深度翻新與強化穩定性的 B 站直播自動錄製工具（目前版本 **`v3.2.0`**，主分支 `custom-slim`）。
+基於 [acgnhiki/blrec](https://github.com/acgnhiki/blrec)（`v2.0.0-beta.5`）深度翻新與強化穩定性的 B 站直播自動錄製工具（目前版本 **`v3.3.0`**，主分支 `custom-slim`）。
 
 支援自動開播錄製、同步彈幕、無縫拼接、自動轉檔、硬碟空間回收與事件通知；本版特別重做全站繁體中文網頁控制台並內建即時日誌檢視，即使在背景常駐（無黑窗）掛機，也能只靠瀏覽器一眼掌握多個直播間的即時狀態。
 
@@ -18,7 +18,13 @@
 
 ---
 
-## 本版（`blrec-custom v3.2.0`）核心強化
+## 本版（`blrec-custom v3.3.0`）核心強化
+
+### `v3.3.0` 監控輕量化、轉檔重試與憑證健康狀態介面
+- **網頁一鍵重試轉檔失敗與 B 站憑證健康狀態**：盯台總覽頂部於有失敗項目時顯示精簡警告橫幅，支援展開明細與「全部重試／單筆重試」，錄製歷史頁與單場檔案明細同步提供「重新轉檔」按鈕；新增唯讀憑證健康狀態介面（絕不回傳原始 Cookie／`SESSDATA`），於系統設定「網路請求 / Cookie」頂部以四色徽章呈現憑證有效期限與狀態。
+- **修正 CPU 顯示 `0%` 並大幅降低網頁監控負擔**：啟動時重複使用同一個處理程序監控物件修正 CPU 長期為 `0%`；警告列改讀記憶體最近 50 筆警告緩衝不再每 6 秒讀硬碟日誌，大日誌查詢移至背景執行緒；放寬轉檔期間任務輪詢間隔至 `1200ms` 並避免與即時事件重複刷新。
+- **清理舊版前端與啟動腳本看門狗**：移除上游舊版 `webapp/` 目錄；`run.ps1` 補上繁體中文說明、常用環境變數範例與結束碼 `75` 自動重啟看門狗。
+- **核心模組離線測試與程式碼結構整理**：新增 27 項完全離線的單元測試覆蓋五大核心自訂模組，並純結構拆分 `history/store.py` 與四支過長前端元件以提升長期可維護性。
 
 ### `v3.2.0` 新增長駐可靠度、斷電續轉與錄製歷史曲線
 - **SQLite 錄製歷史、心跳異常偵測與新版網頁曲線**：背景批次記錄每場錄製摘要、存活心跳與網路下載／硬碟寫入速率，不阻塞錄製主流程；重啟時自動將上次未正常結束的心跳場次標記為「異常中斷」並記下最後存活時間；速率資料自動多階降頻壓縮（5 秒→1 分鐘→5 分鐘）並預設保留 30 天，新版網頁新增「錄製歷史」頁與純向量雙速率趨勢曲線，並同步補齊 `25000`（原畫真彩）與 `30000`（杜比）畫質選單。
@@ -80,7 +86,7 @@
 支援 Windows 10+ 或 Windows Server 2016+，壓縮包已內建獨立 Python 執行環境與 `ffmpeg`，免額外安裝環境。
 
 - **首次安裝**：
-  1. 前往 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載 `blrec-custom-v3.2.0-win64.zip`。
+  1. 前往 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載 `blrec-custom-v3.3.0-win64.zip`。
   2. 解壓縮後執行 `run.bat`（或直接執行 `run.ps1`）。
   3. 瀏覽器會自動開啟 `http://localhost:2233`。
 - **從舊版升級**：
@@ -99,7 +105,7 @@
 
 - **安裝／升級**：從 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載對應版本的 `.whl` 檔案後執行：
   ```bash
-  pip install blrec-3.2.0-py3-none-any.whl --upgrade
+  pip install blrec-3.3.0-py3-none-any.whl --upgrade
   ```
 - **移除**：
   ```bash
