@@ -205,7 +205,7 @@ pnpm dev      # 本機開發預覽
 pnpm build    # 建置並輸出至 ../src/blrec/data/webapp
 ```
 
-> 目錄中的 `webapp/` 為上游舊版前端，僅作唯讀參考；實際程式啟動與打包皆使用 `src/blrec/data/webapp/`。
+> 舊版前端（`webapp/`）已移除；新版前端原始碼位於 `webapp-next/`，建置後的靜態產物輸出至 `src/blrec/data/webapp/` 供程式啟動與打包使用。
 
 ---
 
