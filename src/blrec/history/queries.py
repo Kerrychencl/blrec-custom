@@ -1,0 +1,250 @@
+from __future__ import annotations
+
+import sqlite3
+import time
+from typing import Any, Dict, List, Optional
+
+from .schema import (
+    _downsample_metric_rows,
+    _file_row_to_dict,
+    _session_row_to_dict,
+)
+
+__all__ = (
+    'get_session_detail',
+    'list_sessions',
+    'query_metrics',
+)
+
+
+def list_sessions(
+    conn: sqlite3.Connection,
+    *,
+    room_id: Optional[int] = None,
+    status: Optional[str] = None,
+    days: Optional[float] = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> Dict[str, Any]:
+    safe_limit = max(1, min(500, int(limit)))
+    safe_offset = max(0, int(offset))
+
+    base_clauses: List[str] = []
+    base_params: List[Any] = []
+    if room_id is not None:
+        base_clauses.append('room_id = ?')
+        base_params.append(int(room_id))
+    if days is not None and days > 0:
+        cutoff = time.time() - float(days) * 86400.0
+        base_clauses.append('started_at >= ?')
+        base_params.append(cutoff)
+
+    item_clauses = list(base_clauses)
+    item_params = list(base_params)
+    if status and status != 'all':
+        item_clauses.append('status = ?')
+        item_params.append(str(status))
+
+    base_where = f"WHERE {' AND '.join(base_clauses)}" if base_clauses else ''
+    item_where = f"WHERE {' AND '.join(item_clauses)}" if item_clauses else ''
+
+    total_row = conn.execute(
+        f'SELECT COUNT(*) AS cnt FROM recording_sessions {item_where}',
+        item_params,
+    ).fetchone()
+    total = int(total_row['cnt']) if total_row else 0
+
+    rows = conn.execute(
+        f"""
+        SELECT * FROM recording_sessions
+        {item_where}
+        ORDER BY started_at DESC, id DESC
+        LIMIT ? OFFSET ?
+        """,
+        [*item_params, safe_limit, safe_offset],
+    ).fetchall()
+    items = [_session_row_to_dict(r) for r in rows]
+
+    summary_row = conn.execute(
+        f"""
+        SELECT
+            COUNT(*) AS total_sessions,
+            SUM(CASE WHEN status = 'interrupted' OR is_interrupted = 1 THEN 1 ELSE 0 END) AS interrupted_count,
+            SUM(CASE WHEN status = 'finished' THEN 1 ELSE 0 END) AS finished_count,
+            SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled_count,
+            SUM(CASE WHEN status = 'recording' THEN 1 ELSE 0 END) AS recording_count,
+            COALESCE(SUM(total_size), 0) AS total_bytes
+        FROM recording_sessions
+        {base_where}
+        """,
+        base_params,
+    ).fetchone()
+
+    summary = {
+        'total_sessions': int(summary_row['total_sessions'] or 0) if summary_row else 0,
+        'interrupted_count': int(summary_row['interrupted_count'] or 0) if summary_row else 0,
+        'finished_count': int(summary_row['finished_count'] or 0) if summary_row else 0,
+        'cancelled_count': int(summary_row['cancelled_count'] or 0) if summary_row else 0,
+        'recording_count': int(summary_row['recording_count'] or 0) if summary_row else 0,
+        'total_bytes': int(summary_row['total_bytes'] or 0) if summary_row else 0,
+    }
+
+    room_rows = conn.execute(
+        """
+        SELECT
+            s1.room_id,
+            COALESCE(
+                (
+                    SELECT s2.user_name
+                    FROM recording_sessions s2
+                    WHERE s2.room_id = s1.room_id AND s2.user_name != ''
+                    ORDER BY s2.started_at DESC, s2.id DESC
+                    LIMIT 1
+                ),
+                ''
+            ) AS user_name
+        FROM recording_sessions s1
+        GROUP BY s1.room_id
+        ORDER BY MAX(s1.started_at) DESC
+        """
+    ).fetchall()
+    rooms = [
+        {'room_id': int(r['room_id']), 'user_name': str(r['user_name'] or '')}
+        for r in room_rows
+    ]
+
+    return {
+        'items': items,
+        'total': total,
+        'limit': safe_limit,
+        'offset': safe_offset,
+        'summary': summary,
+        'rooms': rooms,
+    }
+
+
+def get_session_detail(
+    conn: sqlite3.Connection, session_id: int, *, max_points: int = 240
+) -> Optional[Dict[str, Any]]:
+    safe_max_points = max(10, min(2000, int(max_points)))
+    row = conn.execute(
+        'SELECT * FROM recording_sessions WHERE id = ?',
+        (int(session_id),),
+    ).fetchone()
+    if row is None:
+        return None
+
+    session = _session_row_to_dict(row)
+    file_rows = conn.execute(
+        """
+        SELECT * FROM recording_session_files
+        WHERE session_id = ?
+        ORDER BY id ASC
+        """,
+        (int(session_id),),
+    ).fetchall()
+    files = [_file_row_to_dict(r) for r in file_rows]
+
+    metric_rows = conn.execute(
+        """
+        SELECT ts, resolution, dl_rate, rec_rate, max_dl_rate, max_rec_rate, sample_count
+        FROM rate_metrics
+        WHERE session_id = ?
+        ORDER BY ts ASC
+        """,
+        (int(session_id),),
+    ).fetchall()
+    points = _downsample_metric_rows(metric_rows, safe_max_points)
+
+    session['files'] = files
+    session['metrics'] = points
+    return session
+
+
+def query_metrics(
+    conn: sqlite3.Connection,
+    *,
+    room_id: int = 0,
+    session_id: Optional[int] = None,
+    hours: float = 24.0,
+    start_ts: Optional[float] = None,
+    end_ts: Optional[float] = None,
+    max_points: int = 240,
+) -> Dict[str, Any]:
+    safe_max_points = max(10, min(2000, int(max_points)))
+    now = time.time()
+
+    clauses: List[str] = []
+    params: List[Any] = []
+    effective_start: Optional[float] = start_ts
+    effective_end: Optional[float] = end_ts
+
+    if session_id is not None:
+        clauses.append('session_id = ?')
+        params.append(int(session_id))
+        if effective_start is not None:
+            clauses.append('ts >= ?')
+            params.append(float(effective_start))
+        if effective_end is not None:
+            clauses.append('ts <= ?')
+            params.append(float(effective_end))
+    else:
+        effective_end = float(end_ts) if end_ts is not None else now
+        effective_start = (
+            float(start_ts)
+            if start_ts is not None
+            else effective_end - max(0.05, float(hours)) * 3600.0
+        )
+        clauses.append('room_id = ?')
+        params.append(int(room_id))
+        clauses.append('ts >= ?')
+        params.append(effective_start)
+        clauses.append('ts <= ?')
+        params.append(effective_end)
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ''
+
+    rows = conn.execute(
+        f"""
+        SELECT ts, resolution, dl_rate, rec_rate, max_dl_rate, max_rec_rate, sample_count
+        FROM rate_metrics
+        {where_sql}
+        ORDER BY ts ASC
+        """,
+        params,
+    ).fetchall()
+
+    total_samples = 0
+    dl_weighted = 0.0
+    rec_weighted = 0.0
+    peak_dl = 0.0
+    peak_rec = 0.0
+    for r in rows:
+        w = max(1, int(r['sample_count']))
+        total_samples += w
+        dl_weighted += float(r['dl_rate'] or 0.0) * w
+        rec_weighted += float(r['rec_rate'] or 0.0) * w
+        peak_dl = max(peak_dl, float(r['max_dl_rate'] or 0.0))
+        peak_rec = max(peak_rec, float(r['max_rec_rate'] or 0.0))
+
+    points = _downsample_metric_rows(rows, safe_max_points)
+
+    if effective_start is None and points:
+        effective_start = points[0]['ts']
+    if effective_end is None and points:
+        effective_end = points[-1]['ts']
+
+    return {
+        'room_id': int(room_id),
+        'session_id': int(session_id) if session_id is not None else None,
+        'start_ts': effective_start,
+        'end_ts': effective_end,
+        'points': points,
+        'stats': {
+            'avg_dl_rate': (dl_weighted / total_samples) if total_samples > 0 else 0.0,
+            'peak_dl_rate': peak_dl,
+            'avg_rec_rate': (rec_weighted / total_samples) if total_samples > 0 else 0.0,
+            'peak_rec_rate': peak_rec,
+            'sample_count': total_samples,
+        },
+    }

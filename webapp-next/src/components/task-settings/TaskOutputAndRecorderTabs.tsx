@@ -1,0 +1,495 @@
+import { Pencil, RotateCcw } from 'lucide-react';
+import {
+  BUFFER_OPTIONS,
+  COVER_SAVE_STRATEGY_OPTIONS,
+  DISCONNECTION_TIMEOUT_OPTIONS,
+  PATH_TEMPLATE_VARIABLES,
+  QUALITY_OPTIONS,
+  RECORDING_MODE_OPTIONS,
+  STREAM_FORMAT_OPTIONS,
+  TIMEOUT_OPTIONS,
+} from '../../lib/constants';
+import type { Settings, TaskOptions } from '../../types/api';
+
+export type SectionKey = keyof TaskOptions;
+
+export function getOverrideInputStyle(inherited: boolean) {
+  return {
+    background: 'var(--bg-subtle)',
+    borderColor: inherited ? 'var(--border-subtle)' : 'var(--border-strong)',
+    color: inherited ? 'var(--text-muted)' : 'var(--text-primary)',
+    opacity: inherited ? 0.72 : 1,
+  };
+}
+
+interface OverrideControlProps {
+  inherited: boolean;
+  onEnableCustom: () => void;
+  onResetGlobal: () => void;
+}
+
+export function OverrideControl({
+  inherited,
+  onEnableCustom,
+  onResetGlobal,
+}: OverrideControlProps) {
+  if (inherited) {
+    return (
+      <div className="inline-flex items-center gap-1.5">
+        <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+          繼承全域
+        </span>
+        <button
+          type="button"
+          onClick={onEnableCustom}
+          className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+          style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+          title="解鎖此項目以進行單房自訂"
+        >
+          <Pencil aria-hidden="true" className="h-3 w-3" />
+          自訂
+        </button>
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={onResetGlobal}
+      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+      style={{ color: 'var(--accent-strong)' }}
+      title="清除單房覆寫，恢復使用全域設定"
+    >
+      <RotateCcw aria-hidden="true" className="h-3 w-3" />
+      恢復全域
+    </button>
+  );
+}
+
+interface SwitchRowProps {
+  label: string;
+  checked: boolean;
+  inherited: boolean;
+  onEnableCustom: () => void;
+  onResetGlobal: () => void;
+  onToggle: (next: boolean) => void;
+}
+
+export function SwitchRow({
+  label,
+  checked,
+  inherited,
+  onEnableCustom,
+  onResetGlobal,
+  onToggle,
+}: SwitchRowProps) {
+  return (
+    <div
+      className="flex items-center justify-between gap-2 rounded-md border px-3 py-2"
+      style={{ borderColor: 'var(--border-subtle)' }}
+    >
+      <span
+        className="text-xs font-medium"
+        style={{ color: inherited ? 'var(--text-muted)' : 'var(--text-primary)' }}
+      >
+        {label}
+      </span>
+      <div className="flex shrink-0 items-center gap-2.5">
+        <OverrideControl
+          inherited={inherited}
+          onEnableCustom={onEnableCustom}
+          onResetGlobal={onResetGlobal}
+        />
+        <button
+          type="button"
+          role="switch"
+          aria-checked={checked}
+          aria-label={label}
+          disabled={inherited}
+          onClick={() => onToggle(!checked)}
+          className="app-switch disabled:opacity-45"
+        >
+          <span className="app-switch-thumb" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export interface TaskTabHelpers {
+  draft: TaskOptions;
+  globalSettings: Settings;
+  setField: <S extends SectionKey, K extends keyof TaskOptions[S]>(
+    section: S,
+    key: K,
+    value: TaskOptions[S][K]
+  ) => void;
+  enableCustom: <S extends SectionKey, K extends keyof TaskOptions[S]>(
+    section: S,
+    key: K
+  ) => void;
+  isInherited: <S extends SectionKey, K extends keyof TaskOptions[S]>(
+    section: S,
+    key: K
+  ) => boolean;
+}
+
+interface TaskOutputTabProps extends TaskTabHelpers {
+  pathError: string;
+  onClearPathError: () => void;
+}
+
+export function TaskOutputTab({
+  draft,
+  globalSettings,
+  setField,
+  enableCustom,
+  isInherited,
+  pathError,
+  onClearPathError,
+}: TaskOutputTabProps) {
+  return (
+    <fieldset className="space-y-3 rounded-lg border p-4" style={{ borderColor: 'var(--border-subtle)' }}>
+      <legend className="px-1.5 text-sm font-semibold">檔案輸出覆寫</legend>
+
+      <div>
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <label htmlFor="task-path-template" className="text-xs font-medium">
+            檔案路徑範本
+          </label>
+          <OverrideControl
+            inherited={isInherited('output', 'pathTemplate')}
+            onEnableCustom={() => enableCustom('output', 'pathTemplate')}
+            onResetGlobal={() => setField('output', 'pathTemplate', null)}
+          />
+        </div>
+        <input
+          id="task-path-template"
+          type="text"
+          disabled={isInherited('output', 'pathTemplate')}
+          value={draft.output.pathTemplate ?? globalSettings.output.pathTemplate}
+          onChange={(e) => {
+            setField('output', 'pathTemplate', e.target.value);
+            if (pathError) onClearPathError();
+          }}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          className="font-mono-num w-full rounded-md border px-3 py-1.5 text-xs"
+          style={getOverrideInputStyle(isInherited('output', 'pathTemplate'))}
+        />
+        {pathError && (
+          <p role="alert" className="mt-1 text-xs" style={{ color: 'var(--danger)' }}>
+            {pathError}
+          </p>
+        )}
+        <p className="mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+          可用變數：{PATH_TEMPLATE_VARIABLES.map((v) => `{${v.name}}`).join(' ')}
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-3">
+        <div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label htmlFor="task-filesize-limit" className="text-xs font-medium">
+              單檔大小上限（位元組，0 為不限）
+            </label>
+            <OverrideControl
+              inherited={isInherited('output', 'filesizeLimit')}
+              onEnableCustom={() => enableCustom('output', 'filesizeLimit')}
+              onResetGlobal={() => setField('output', 'filesizeLimit', null)}
+            />
+          </div>
+          <input
+            id="task-filesize-limit"
+            type="number"
+            min={0}
+            max={1073731086581}
+            disabled={isInherited('output', 'filesizeLimit')}
+            value={draft.output.filesizeLimit ?? globalSettings.output.filesizeLimit}
+            onChange={(e) =>
+              setField('output', 'filesizeLimit', Math.max(0, Number(e.target.value) || 0))
+            }
+            className="font-mono-num w-full rounded-md border px-3 py-1.5 text-sm"
+            style={getOverrideInputStyle(isInherited('output', 'filesizeLimit'))}
+          />
+        </div>
+
+        <div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label htmlFor="task-duration-limit" className="text-xs font-medium">
+              單檔時長上限（秒，0 為不限）
+            </label>
+            <OverrideControl
+              inherited={isInherited('output', 'durationLimit')}
+              onEnableCustom={() => enableCustom('output', 'durationLimit')}
+              onResetGlobal={() => setField('output', 'durationLimit', null)}
+            />
+          </div>
+          <input
+            id="task-duration-limit"
+            type="number"
+            min={0}
+            max={359999}
+            disabled={isInherited('output', 'durationLimit')}
+            value={draft.output.durationLimit ?? globalSettings.output.durationLimit}
+            onChange={(e) =>
+              setField('output', 'durationLimit', Math.max(0, Number(e.target.value) || 0))
+            }
+            className="font-mono-num w-full rounded-md border px-3 py-1.5 text-sm"
+            style={getOverrideInputStyle(isInherited('output', 'durationLimit'))}
+          />
+        </div>
+      </div>
+    </fieldset>
+  );
+}
+
+export function TaskRecorderTab({
+  draft,
+  globalSettings,
+  setField,
+  enableCustom,
+  isInherited,
+}: TaskTabHelpers) {
+  return (
+    <fieldset className="space-y-3 rounded-lg border p-4" style={{ borderColor: 'var(--border-subtle)' }}>
+      <legend className="px-1.5 text-sm font-semibold">錄製參數覆寫</legend>
+
+      <div className="flex flex-col gap-3">
+        <div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label htmlFor="task-stream-format" className="text-xs font-medium">
+              串流格式
+            </label>
+            <OverrideControl
+              inherited={isInherited('recorder', 'streamFormat')}
+              onEnableCustom={() => enableCustom('recorder', 'streamFormat')}
+              onResetGlobal={() => setField('recorder', 'streamFormat', null)}
+            />
+          </div>
+          <select
+            id="task-stream-format"
+            disabled={isInherited('recorder', 'streamFormat')}
+            value={draft.recorder.streamFormat ?? globalSettings.recorder.streamFormat}
+            onChange={(e) =>
+              setField('recorder', 'streamFormat', e.target.value as Settings['recorder']['streamFormat'])
+            }
+            className="w-full rounded-md border px-2.5 py-1.5 text-sm"
+            style={getOverrideInputStyle(isInherited('recorder', 'streamFormat'))}
+          >
+            {STREAM_FORMAT_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label htmlFor="task-recording-mode" className="text-xs font-medium">
+              錄製模式
+            </label>
+            <OverrideControl
+              inherited={isInherited('recorder', 'recordingMode')}
+              onEnableCustom={() => enableCustom('recorder', 'recordingMode')}
+              onResetGlobal={() => setField('recorder', 'recordingMode', null)}
+            />
+          </div>
+          <select
+            id="task-recording-mode"
+            disabled={isInherited('recorder', 'recordingMode')}
+            value={draft.recorder.recordingMode ?? globalSettings.recorder.recordingMode}
+            onChange={(e) =>
+              setField('recorder', 'recordingMode', e.target.value as Settings['recorder']['recordingMode'])
+            }
+            className="w-full rounded-md border px-2.5 py-1.5 text-sm"
+            style={getOverrideInputStyle(isInherited('recorder', 'recordingMode'))}
+          >
+            {RECORDING_MODE_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label htmlFor="task-quality" className="text-xs font-medium">
+              目標畫質
+            </label>
+            <OverrideControl
+              inherited={isInherited('recorder', 'qualityNumber')}
+              onEnableCustom={() => enableCustom('recorder', 'qualityNumber')}
+              onResetGlobal={() => setField('recorder', 'qualityNumber', null)}
+            />
+          </div>
+          <select
+            id="task-quality"
+            disabled={isInherited('recorder', 'qualityNumber')}
+            value={draft.recorder.qualityNumber ?? globalSettings.recorder.qualityNumber}
+            onChange={(e) =>
+              setField('recorder', 'qualityNumber', Number(e.target.value) as Settings['recorder']['qualityNumber'])
+            }
+            className="w-full rounded-md border px-2.5 py-1.5 text-sm"
+            style={getOverrideInputStyle(isInherited('recorder', 'qualityNumber'))}
+          >
+            {QUALITY_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label htmlFor="task-fmp4-timeout" className="text-xs font-medium">
+              fMP4 串流逾時
+            </label>
+            <OverrideControl
+              inherited={isInherited('recorder', 'fmp4StreamTimeout')}
+              onEnableCustom={() => enableCustom('recorder', 'fmp4StreamTimeout')}
+              onResetGlobal={() => setField('recorder', 'fmp4StreamTimeout', null)}
+            />
+          </div>
+          <select
+            id="task-fmp4-timeout"
+            disabled={isInherited('recorder', 'fmp4StreamTimeout')}
+            value={draft.recorder.fmp4StreamTimeout ?? globalSettings.recorder.fmp4StreamTimeout}
+            onChange={(e) => setField('recorder', 'fmp4StreamTimeout', Number(e.target.value))}
+            className="w-full rounded-md border px-2.5 py-1.5 text-sm"
+            style={getOverrideInputStyle(isInherited('recorder', 'fmp4StreamTimeout'))}
+          >
+            {TIMEOUT_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label htmlFor="task-read-timeout" className="text-xs font-medium">
+              讀取逾時
+            </label>
+            <OverrideControl
+              inherited={isInherited('recorder', 'readTimeout')}
+              onEnableCustom={() => enableCustom('recorder', 'readTimeout')}
+              onResetGlobal={() => setField('recorder', 'readTimeout', null)}
+            />
+          </div>
+          <select
+            id="task-read-timeout"
+            disabled={isInherited('recorder', 'readTimeout')}
+            value={draft.recorder.readTimeout ?? globalSettings.recorder.readTimeout}
+            onChange={(e) => setField('recorder', 'readTimeout', Number(e.target.value))}
+            className="w-full rounded-md border px-2.5 py-1.5 text-sm"
+            style={getOverrideInputStyle(isInherited('recorder', 'readTimeout'))}
+          >
+            {TIMEOUT_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label htmlFor="task-disconn-timeout" className="text-xs font-medium">
+              斷線重連逾時
+            </label>
+            <OverrideControl
+              inherited={isInherited('recorder', 'disconnectionTimeout')}
+              onEnableCustom={() => enableCustom('recorder', 'disconnectionTimeout')}
+              onResetGlobal={() => setField('recorder', 'disconnectionTimeout', null)}
+            />
+          </div>
+          <select
+            id="task-disconn-timeout"
+            disabled={isInherited('recorder', 'disconnectionTimeout')}
+            value={draft.recorder.disconnectionTimeout ?? globalSettings.recorder.disconnectionTimeout}
+            onChange={(e) => setField('recorder', 'disconnectionTimeout', Number(e.target.value))}
+            className="w-full rounded-md border px-2.5 py-1.5 text-sm"
+            style={getOverrideInputStyle(isInherited('recorder', 'disconnectionTimeout'))}
+          >
+            {DISCONNECTION_TIMEOUT_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label htmlFor="task-buffer-size" className="text-xs font-medium">
+              寫入緩衝大小
+            </label>
+            <OverrideControl
+              inherited={isInherited('recorder', 'bufferSize')}
+              onEnableCustom={() => enableCustom('recorder', 'bufferSize')}
+              onResetGlobal={() => setField('recorder', 'bufferSize', null)}
+            />
+          </div>
+          <select
+            id="task-buffer-size"
+            disabled={isInherited('recorder', 'bufferSize')}
+            value={draft.recorder.bufferSize ?? globalSettings.recorder.bufferSize}
+            onChange={(e) => setField('recorder', 'bufferSize', Number(e.target.value))}
+            className="w-full rounded-md border px-2.5 py-1.5 text-sm"
+            style={getOverrideInputStyle(isInherited('recorder', 'bufferSize'))}
+          >
+            {BUFFER_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label htmlFor="task-cover-strategy" className="text-xs font-medium">
+              封面儲存策略
+            </label>
+            <OverrideControl
+              inherited={isInherited('recorder', 'coverSaveStrategy')}
+              onEnableCustom={() => enableCustom('recorder', 'coverSaveStrategy')}
+              onResetGlobal={() => setField('recorder', 'coverSaveStrategy', null)}
+            />
+          </div>
+          <select
+            id="task-cover-strategy"
+            disabled={isInherited('recorder', 'coverSaveStrategy')}
+            value={draft.recorder.coverSaveStrategy ?? globalSettings.recorder.coverSaveStrategy}
+            onChange={(e) =>
+              setField('recorder', 'coverSaveStrategy', e.target.value as Settings['recorder']['coverSaveStrategy'])
+            }
+            className="w-full rounded-md border px-2.5 py-1.5 text-sm"
+            style={getOverrideInputStyle(isInherited('recorder', 'coverSaveStrategy'))}
+          >
+            {COVER_SAVE_STRATEGY_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <SwitchRow
+          label="儲存直播封面"
+          checked={draft.recorder.saveCover ?? globalSettings.recorder.saveCover}
+          inherited={isInherited('recorder', 'saveCover')}
+          onEnableCustom={() => enableCustom('recorder', 'saveCover')}
+          onResetGlobal={() => setField('recorder', 'saveCover', null)}
+          onToggle={(next) => setField('recorder', 'saveCover', next)}
+        />
+      </div>
+    </fieldset>
+  );
+}

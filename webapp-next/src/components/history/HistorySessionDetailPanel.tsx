@@ -1,0 +1,333 @@
+import { AlertTriangle, ArrowLeft, FileVideo, RotateCcw } from 'lucide-react';
+import { RateTrendChart } from '../RateTrendChart';
+import { basename, formatBytes, formatDuration, formatTimestamp } from '../../lib/format';
+import type {
+  HistoryMetricsResponse,
+  HistorySessionDetail,
+  PostprocessFailedItem,
+} from '../../types/api';
+import { getPostprocessBadge, normalizePathKey, RANGE_OPTIONS } from './historyHelpers';
+
+interface HistorySessionDetailPanelProps {
+  isSingleSessionMode: boolean;
+  currentRoomLabel: string;
+  rangeHours: number;
+  onRangeHoursChange: (hours: number) => void;
+  onBackToOverview: () => void;
+  sessionDetail: HistorySessionDetail | null;
+  detailLoading: boolean;
+  metricsData: HistoryMetricsResponse | null;
+  metricsLoading: boolean;
+  isDetailInterrupted: boolean;
+  failedByFileKey: Map<string, PostprocessFailedItem>;
+  retryingKeys: Set<string>;
+  onRetryFile: (matched: PostprocessFailedItem) => void;
+}
+
+export function HistorySessionDetailPanel({
+  isSingleSessionMode,
+  currentRoomLabel,
+  rangeHours,
+  onRangeHoursChange,
+  onBackToOverview,
+  sessionDetail,
+  detailLoading,
+  metricsData,
+  metricsLoading,
+  isDetailInterrupted,
+  failedByFileKey,
+  retryingKeys,
+  onRetryFile,
+}: HistorySessionDetailPanelProps) {
+  return (
+    <section
+      aria-label="速率趨勢曲線"
+      className="rounded-lg border p-4"
+      style={{
+        background: 'var(--bg-surface)',
+        borderColor: 'var(--border-subtle)',
+        boxShadow: 'var(--shadow-card)',
+      }}
+    >
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          {isSingleSessionMode ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+                單場速率趨勢
+              </h2>
+              {sessionDetail && (
+                <>
+                  <span
+                    className="font-mono-num rounded px-2 py-0.5 text-xs font-medium"
+                    style={{
+                      background: 'var(--bg-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    #{sessionDetail.room_id}
+                  </span>
+                  <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {sessionDetail.user_name || '未知主播'}
+                  </span>
+                  <span
+                    className="truncate text-sm"
+                    style={{ color: 'var(--text-secondary)' }}
+                    title={sessionDetail.title}
+                  >
+                    {sessionDetail.title || '（無標題）'}
+                  </span>
+                </>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+                速率趨勢曲線
+              </h2>
+              <span
+                className="rounded px-2 py-0.5 text-xs"
+                style={{
+                  background: 'var(--bg-subtle)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                {currentRoomLabel}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {isSingleSessionMode ? (
+            <button
+              type="button"
+              onClick={onBackToOverview}
+              className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
+              返回區間總覽
+            </button>
+          ) : (
+            <div
+              role="group"
+              aria-label="時間區間"
+              className="flex flex-wrap items-center gap-1 rounded-md border p-0.5"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                background: 'var(--bg-canvas)',
+              }}
+            >
+              {RANGE_OPTIONS.map((opt) => {
+                const active = rangeHours === opt.hours;
+                return (
+                  <button
+                    key={opt.hours}
+                    type="button"
+                    onClick={() => onRangeHoursChange(opt.hours)}
+                    className="h-7 cursor-pointer rounded px-2.5 text-xs font-medium transition-colors"
+                    style={{
+                      background: active ? 'var(--bg-hover)' : 'transparent',
+                      color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <RateTrendChart
+        points={isSingleSessionMode ? (sessionDetail?.metrics ?? []) : (metricsData?.points ?? [])}
+        loading={isSingleSessionMode ? detailLoading : metricsLoading}
+        startTs={isSingleSessionMode ? sessionDetail?.started_at : metricsData?.start_ts}
+        endTs={
+          isSingleSessionMode
+            ? (sessionDetail?.ended_at ?? sessionDetail?.last_heartbeat_at)
+            : metricsData?.end_ts
+        }
+        interruptedAt={isDetailInterrupted ? sessionDetail?.last_heartbeat_at : null}
+        emptyText={
+          isSingleSessionMode
+            ? '此場次無速率取樣資料。'
+            : '此時間區間尚無速率取樣資料。'
+        }
+      />
+
+      {/* Single-Session Detail Panel */}
+      {isSingleSessionMode && sessionDetail && (
+        <div
+          className="mt-4 space-y-3 border-t pt-4"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          {isDetailInterrupted && (
+            <div
+              className="flex flex-wrap items-start gap-2.5 rounded-md border px-3 py-2.5 text-xs"
+              style={{
+                background: 'var(--danger-soft)',
+                borderColor: 'var(--danger)',
+                color: 'var(--danger)',
+              }}
+            >
+              <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="font-semibold">
+                  異常中斷原因：{sessionDetail.interrupted_reason || '未記錄明確中斷原因'}
+                </div>
+                <div className="font-mono-num">
+                  最後存活時間：{formatTimestamp(sessionDetail.last_heartbeat_at)}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div
+            className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <span>
+              開始時間：
+              <strong className="font-mono-num" style={{ color: 'var(--text-primary)' }}>
+                {formatTimestamp(sessionDetail.started_at)}
+              </strong>
+            </span>
+            <span>
+              {isDetailInterrupted ? '最後存活：' : '結束時間：'}
+              <strong className="font-mono-num" style={{ color: 'var(--text-primary)' }}>
+                {formatTimestamp(sessionDetail.ended_at ?? sessionDetail.last_heartbeat_at)}
+              </strong>
+            </span>
+            <span>
+              錄製時長：
+              <strong className="font-mono-num" style={{ color: 'var(--text-primary)' }}>
+                {formatDuration(sessionDetail.duration_sec)}
+              </strong>
+            </span>
+            <span>
+              總大小：
+              <strong className="font-mono-num" style={{ color: 'var(--text-primary)' }}>
+                {formatBytes(sessionDetail.total_size)}
+              </strong>
+            </span>
+            {sessionDetail.area_name && (
+              <span>
+                分區：
+                <strong style={{ color: 'var(--text-primary)' }}>
+                  {sessionDetail.area_name}
+                </strong>
+              </span>
+            )}
+          </div>
+
+          {/* Session Files List */}
+          <div>
+            <div
+              className="mb-2 flex items-center gap-1.5 text-xs font-semibold"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <FileVideo aria-hidden="true" className="h-3.5 w-3.5" />
+              <span>錄製檔案明細（{sessionDetail.files.length}）</span>
+            </div>
+
+            {sessionDetail.files.length === 0 ? (
+              <div
+                className="rounded-md border px-3 py-3 text-xs"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  background: 'var(--bg-canvas)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                此場次尚未記錄任何錄製檔案。
+              </div>
+            ) : (
+              <div
+                className="divide-y rounded-md border"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  background: 'var(--bg-canvas)',
+                }}
+              >
+                {sessionDetail.files.map((file) => {
+                  const pp = getPostprocessBadge(file.postprocess_status);
+                  const displayPath = file.result_path || file.source_path;
+                  const matchedFailed =
+                    file.postprocess_status === 'failed'
+                      ? failedByFileKey.get(`${file.room_id}:${normalizePathKey(file.source_path)}`)
+                      : undefined;
+                  const isFileRetrying =
+                    matchedFailed != null && retryingKeys.has(`file:${matchedFailed.id}`);
+                  return (
+                    <div
+                      key={file.id}
+                      className="flex flex-col gap-1 px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div
+                          className="font-mono-num truncate font-medium"
+                          style={{ color: 'var(--text-primary)' }}
+                          title={displayPath}
+                        >
+                          {basename(displayPath)}
+                        </div>
+                        {file.postprocess_error && (
+                          <div
+                            className="mt-0.5 break-words text-xs"
+                            style={{ color: 'var(--danger)' }}
+                          >
+                            錯誤：{file.postprocess_error}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-3">
+                        <span
+                          className="font-mono-num"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          {formatBytes(file.file_size)}
+                        </span>
+                        <span
+                          className="rounded px-2 py-0.5 text-xs font-medium"
+                          style={{ background: pp.bg, color: pp.color }}
+                        >
+                          {pp.label}
+                        </span>
+                        {matchedFailed && (
+                          <button
+                            type="button"
+                            disabled={isFileRetrying}
+                            onClick={() => void onRetryFile(matchedFailed)}
+                            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                            style={{
+                              borderColor: 'var(--border-strong)',
+                              color: 'var(--text-primary)',
+                            }}
+                          >
+                            <RotateCcw
+                              aria-hidden="true"
+                              className={`h-3 w-3 ${isFileRetrying ? 'animate-spin' : ''}`}
+                            />
+                            {isFileRetrying ? '重試中...' : '重新轉檔'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

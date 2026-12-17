@@ -1,0 +1,460 @@
+import { Link } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  RefreshCw,
+  RotateCcw,
+} from 'lucide-react';
+import { formatBytes, formatDuration, formatRate, formatTimestamp } from '../../lib/format';
+import type {
+  HistoryRoomOption,
+  HistorySession,
+  HistorySessionStatus,
+  PostprocessFailedItem,
+} from '../../types/api';
+import {
+  DAYS_OPTIONS,
+  getPostprocessBadge,
+  getSessionStatusBadge,
+  STATUS_OPTIONS,
+} from './historyHelpers';
+
+interface HistorySessionsTableProps {
+  statusFilter: '' | HistorySessionStatus;
+  onStatusChange: (status: '' | HistorySessionStatus) => void;
+  roomFilter: number;
+  onRoomChange: (roomId: number) => void;
+  rooms: HistoryRoomOption[];
+  daysFilter: number;
+  onDaysChange: (days: number) => void;
+  isAnyLoading: boolean;
+  onRefreshAll: () => void;
+  sessionsLoading: boolean;
+  items: HistorySession[];
+  selectedSessionId: number | null;
+  onSelectSession: (sessionId: number) => void;
+  failedByRoom: Map<number, PostprocessFailedItem[]>;
+  retryingKeys: Set<string>;
+  onRetryRoom: (roomId: number, roomFailed: PostprocessFailedItem[]) => void;
+  total: number;
+  page: number;
+  totalPages: number;
+  rangeStart: number;
+  rangeEnd: number;
+  onPageChange: (nextPage: number) => void;
+}
+
+export function HistorySessionsTable({
+  statusFilter,
+  onStatusChange,
+  roomFilter,
+  onRoomChange,
+  rooms,
+  daysFilter,
+  onDaysChange,
+  isAnyLoading,
+  onRefreshAll,
+  sessionsLoading,
+  items,
+  selectedSessionId,
+  onSelectSession,
+  failedByRoom,
+  retryingKeys,
+  onRetryRoom,
+  total,
+  page,
+  totalPages,
+  rangeStart,
+  rangeEnd,
+  onPageChange,
+}: HistorySessionsTableProps) {
+  return (
+    <section aria-label="歷史錄製紀錄" className="space-y-3">
+      {/* Filter Toolbar */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"
+        style={{
+          background: 'var(--bg-surface)',
+          borderColor: 'var(--border-subtle)',
+          boxShadow: 'var(--shadow-card)',
+        }}
+      >
+        {/* Status Filter Buttons */}
+        <div
+          role="group"
+          aria-label="狀態篩選"
+          className="flex flex-wrap items-center gap-1 rounded-md border p-0.5"
+          style={{
+            borderColor: 'var(--border-subtle)',
+            background: 'var(--bg-canvas)',
+          }}
+        >
+          {STATUS_OPTIONS.map((opt) => {
+            const active = statusFilter === opt.value;
+            const isInterruptedBtn = opt.value === 'interrupted';
+            return (
+              <button
+                key={opt.value || 'all'}
+                type="button"
+                onClick={() => onStatusChange(opt.value)}
+                className="h-7 cursor-pointer rounded px-2.5 text-xs font-medium transition-colors"
+                style={{
+                  background: active
+                    ? isInterruptedBtn
+                      ? 'var(--danger-soft)'
+                      : 'var(--bg-hover)'
+                    : 'transparent',
+                  color: active
+                    ? isInterruptedBtn
+                      ? 'var(--danger)'
+                      : 'var(--text-primary)'
+                    : 'var(--text-secondary)',
+                }}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Room Select + Days Range + Refresh */}
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="篩選房間"
+            value={roomFilter}
+            onChange={(e) => onRoomChange(Number(e.target.value))}
+            className="h-8 cursor-pointer rounded-md border px-2.5 text-xs"
+            style={{
+              background: 'var(--bg-elevated)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <option value={0}>全部房間</option>
+            {rooms.map((r) => (
+              <option key={r.room_id} value={r.room_id}>
+                {r.user_name ? `${r.user_name} (#${r.room_id})` : `房間 #${r.room_id}`}
+              </option>
+            ))}
+          </select>
+
+          <div
+            role="group"
+            aria-label="清單時間範圍"
+            className="flex items-center gap-0.5 rounded-md border p-0.5"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              background: 'var(--bg-canvas)',
+            }}
+          >
+            {DAYS_OPTIONS.map((opt) => {
+              const active = daysFilter === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => onDaysChange(opt.value)}
+                  className="h-7 cursor-pointer rounded px-2.5 text-xs font-medium transition-colors"
+                  style={{
+                    background: active ? 'var(--bg-hover)' : 'transparent',
+                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            disabled={isAnyLoading}
+            onClick={onRefreshAll}
+            className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+            style={{
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <RefreshCw
+              aria-hidden="true"
+              className={`h-3.5 w-3.5 ${isAnyLoading ? 'animate-spin' : ''}`}
+            />
+            刷新
+          </button>
+        </div>
+      </div>
+
+      {/* Sessions Table */}
+      <div className="table-wrapper scroller" style={{ boxShadow: 'var(--shadow-card)' }}>
+        {sessionsLoading && items.length === 0 ? (
+          <div
+            className="py-12 text-center text-sm"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            正在載入錄製歷史紀錄...
+          </div>
+        ) : items.length === 0 ? (
+          <div
+            className="py-12 text-center text-sm"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            符合篩選條件的錄製紀錄為空。
+          </div>
+        ) : (
+          <table className="data-table responsive-stack">
+            <thead>
+              <tr>
+                <th>狀態</th>
+                <th>房間／主播</th>
+                <th>直播標題</th>
+                <th>時間與時長</th>
+                <th>總大小</th>
+                <th>速率（下載／寫入）</th>
+                <th>轉檔結果</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((item) => {
+                const st = getSessionStatusBadge(item);
+                const pp = getPostprocessBadge(item.postprocess_status);
+                const isSelected = selectedSessionId === item.id;
+                return (
+                  <tr
+                    key={item.id}
+                    tabIndex={0}
+                    onClick={() => onSelectSession(item.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectSession(item.id);
+                      }
+                    }}
+                    className="cursor-pointer transition-colors"
+                    style={{
+                      background: isSelected ? 'var(--bg-hover)' : undefined,
+                    }}
+                  >
+                    <td
+                      data-label="狀態"
+                      style={
+                        st.interrupted
+                          ? { boxShadow: 'inset 3px 0 0 var(--danger)' }
+                          : undefined
+                      }
+                    >
+                      <span
+                        className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-semibold whitespace-nowrap"
+                        style={{ background: st.bg, color: st.color }}
+                      >
+                        {st.interrupted && (
+                          <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
+                        )}
+                        {st.label}
+                      </span>
+                    </td>
+
+                    <td data-label="房間／主播">
+                      <div className="flex flex-col gap-0.5">
+                        <span
+                          className="text-sm font-medium"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {item.user_name || '未知主播'}
+                        </span>
+                        <div className="flex items-center gap-1.5 text-xs">
+                          <span
+                            className="font-mono-num"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            #{item.room_id}
+                          </span>
+                          <Link
+                            to={`/tasks/${item.room_id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex cursor-pointer items-center gap-0.5 no-underline hover:underline"
+                            style={{ color: 'var(--text-secondary)' }}
+                            title="前往房間詳情"
+                          >
+                            詳情
+                            <ExternalLink aria-hidden="true" className="h-3 w-3" />
+                          </Link>
+                        </div>
+                      </div>
+                    </td>
+
+                    <td data-label="直播標題">
+                      <div className="max-w-xs">
+                        <div
+                          className="truncate text-sm"
+                          style={{ color: 'var(--text-primary)' }}
+                          title={item.title}
+                        >
+                          {item.title || '（無標題）'}
+                        </div>
+                        {item.area_name && (
+                          <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                            {item.area_name}
+                          </div>
+                        )}
+                      </div>
+                    </td>
+
+                    <td data-label="時間與時長">
+                      <div className="font-mono-num space-y-0.5 text-xs">
+                        <div style={{ color: 'var(--text-primary)' }}>
+                          {formatTimestamp(item.started_at)}
+                        </div>
+                        <div style={{ color: 'var(--text-secondary)' }}>
+                          時長 {formatDuration(item.duration_sec)}
+                        </div>
+                        {st.interrupted && (
+                          <div style={{ color: 'var(--danger)' }}>
+                            最後存活 {formatTimestamp(item.last_heartbeat_at)}
+                          </div>
+                        )}
+                      </div>
+                    </td>
+
+                    <td data-label="總大小">
+                      <div className="font-mono-num space-y-0.5 text-xs whitespace-nowrap">
+                        <div
+                          className="text-sm font-medium"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {formatBytes(item.total_size)}
+                        </div>
+                        {item.file_count > 0 && (
+                          <div style={{ color: 'var(--text-muted)' }}>
+                            {item.file_count} 個檔案
+                          </div>
+                        )}
+                      </div>
+                    </td>
+
+                    <td data-label="速率（下載／寫入）">
+                      <div className="font-mono-num space-y-0.5 text-xs whitespace-nowrap">
+                        <div style={{ color: 'var(--text-primary)' }}>
+                          下 {formatRate(item.avg_dl_rate)}
+                          <span style={{ color: 'var(--text-muted)' }}>
+                            {' '}
+                            / 峰 {formatRate(item.peak_dl_rate)}
+                          </span>
+                        </div>
+                        <div style={{ color: 'var(--text-secondary)' }}>
+                          寫 {formatRate(item.avg_rec_rate)}
+                          <span style={{ color: 'var(--text-muted)' }}>
+                            {' '}
+                            / 峰 {formatRate(item.peak_rec_rate)}
+                          </span>
+                        </div>
+                      </div>
+                    </td>
+
+                    <td data-label="轉檔結果">
+                      {(() => {
+                        const roomFailed =
+                          item.postprocess_status === 'failed' ||
+                          item.postprocess_status === 'partial_failed'
+                            ? (failedByRoom.get(item.room_id) ?? [])
+                            : [];
+                        const isRoomRetrying = retryingKeys.has(`room:${item.room_id}`);
+                        return (
+                          <div className="max-w-xs space-y-0.5 text-xs">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className="inline-block rounded px-2 py-0.5 font-medium whitespace-nowrap"
+                                style={{ background: pp.bg, color: pp.color }}
+                              >
+                                {pp.label}
+                              </span>
+                              {roomFailed.length > 0 && (
+                                <button
+                                  type="button"
+                                  disabled={isRoomRetrying}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void onRetryRoom(item.room_id, roomFailed);
+                                  }}
+                                  onKeyDown={(e) => e.stopPropagation()}
+                                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border px-2 text-xs font-medium whitespace-nowrap transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                                  style={{
+                                    borderColor: 'var(--border-strong)',
+                                    color: 'var(--text-primary)',
+                                  }}
+                                >
+                                  <RotateCcw
+                                    aria-hidden="true"
+                                    className={`h-3 w-3 ${isRoomRetrying ? 'animate-spin' : ''}`}
+                                  />
+                                  {isRoomRetrying ? '重試中...' : '重新轉檔'}
+                                </button>
+                              )}
+                            </div>
+                            {item.postprocess_summary && (
+                              <div
+                                className="line-clamp-2 break-words"
+                                style={{
+                                  color: pp.isError ? 'var(--danger)' : 'var(--text-secondary)',
+                                }}
+                                title={item.postprocess_summary}
+                              >
+                                {item.postprocess_summary}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {/* Pagination */}
+      {total > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-mono-num" style={{ color: 'var(--text-muted)' }}>
+            顯示第 {rangeStart}–{rangeEnd} 筆，共 {total} 筆紀錄
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page === 0 || sessionsLoading}
+              onClick={() => onPageChange(Math.max(0, page - 1))}
+              className="flex h-8 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+              style={{
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <ChevronLeft aria-hidden="true" className="h-3.5 w-3.5" />
+              上一頁
+            </button>
+            <span className="font-mono-num" style={{ color: 'var(--text-secondary)' }}>
+              {page + 1} / {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={page + 1 >= totalPages || sessionsLoading}
+              onClick={() => onPageChange(Math.min(totalPages - 1, page + 1))}
+              className="flex h-8 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+              style={{
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              下一頁
+              <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
