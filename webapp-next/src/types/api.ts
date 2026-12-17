@@ -298,6 +298,10 @@ export interface SpaceSettings {
   checkInterval: number;
   spaceThreshold: number;
   recycleRecords: boolean;
+  overflowDir: string;
+  overflowReserve: number;
+  overflowFallbackDelete: boolean;
+  earlyRemuxHeadroom: boolean;
 }
 
 export interface MessageTemplateFields {
@@ -441,6 +445,12 @@ export interface HistorySession {
   avg_rec_rate: number;
   peak_dl_rate: number;
   peak_rec_rate: number;
+  reconnect_count?: number;
+  stall_restart_count?: number;
+  lost_segments?: number;
+  lost_duration_sec?: number;
+  health_status?: 'healthy' | 'warning' | 'error';
+  health_summary?: string;
 }
 
 export interface HistorySessionSummary {
@@ -492,6 +502,97 @@ export interface RateMetricPoint {
 export interface HistorySessionDetail extends HistorySession {
   files: HistorySessionFile[];
   metrics: RateMetricPoint[];
+}
+
+/* ---------- Inspector (Dual-file comparison & packet timeline check) ---------- */
+
+export type InspectorHealth = 'clean' | 'minor' | 'damaged';
+
+export interface InspectorAnomalyEvent {
+  at_sec: number;
+  at_hms: string;
+  track: string;
+  kind: string;
+  duration_sec: number;
+  detail: string;
+}
+
+export interface InspectorFileReport {
+  path: string;
+  filename: string;
+  file_size: number;
+  readable: boolean;
+  error: string;
+  duration_sec: number;
+  video_duration_sec: number | null;
+  audio_duration_sec: number | null;
+  av_diff_sec: number;
+  width: number;
+  height: number;
+  fps: number;
+  video_codec: string;
+  audio_codec: string;
+  gap_count: number;
+  total_gap_sec: number;
+  backward_jump_count: number;
+  dropout_sec_count: number;
+  decode_error_count: number;
+  anomalies: InspectorAnomalyEvent[];
+  health: InspectorHealth;
+}
+
+export interface InspectorSideSummary {
+  label: string;
+  paths: string[];
+  files: InspectorFileReport[];
+  segment_count: number;
+  all_readable: boolean;
+  total_size: number;
+  total_duration_sec: number;
+  gap_count: number;
+  total_gap_sec: number;
+  backward_jump_count: number;
+  dropout_sec_count: number;
+  max_av_diff_sec: number;
+  decode_error_count: number;
+  health: InspectorHealth;
+  anomalies: InspectorAnomalyEvent[];
+}
+
+export interface InspectorCompareResult {
+  winner: 'left' | 'right' | 'tie';
+  winner_label: string;
+  reason: string;
+  duration_diff_sec: number;
+  left: InspectorSideSummary;
+  right: InspectorSideSummary;
+}
+
+export interface InspectorPairedSession {
+  pair_id: string;
+  room_id: number | null;
+  streamer_hint: string;
+  start_ts: number;
+  start_diff_sec: number;
+  left_paths: string[];
+  right_paths: string[];
+  left_size: number;
+  right_size: number;
+}
+
+export interface InspectorScanPairsResponse {
+  left_dir: string;
+  right_dir: string;
+  pairs: InspectorPairedSession[];
+  total_pairs: number;
+  unpaired_left: number;
+  unpaired_right: number;
+}
+
+export interface InspectorRecycleResponse {
+  recycled: string[];
+  skipped: Array<{ path: string; reason: string }>;
+  message: string;
 }
 
 export interface RateMetricStats {

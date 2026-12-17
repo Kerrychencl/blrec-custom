@@ -6,6 +6,9 @@ import type {
   HistoryMetricsResponse,
   HistorySessionDetail,
   HistorySessionsResponse,
+  InspectorCompareResult,
+  InspectorRecycleResponse,
+  InspectorScanPairsResponse,
   LogAlertsResponse,
   LogFilesResponse,
   LogTailResponse,
@@ -237,4 +240,33 @@ export const api = {
       body: JSON.stringify({ cookie }),
     }),
   getCookieStatus: () => request<CookieStatus>('/api/v1/validation/cookie/status'),
+
+  /* Inspector (Dual-file comparison) */
+  getInspectorDefaults: () => request<{ blrec_dir: string }>('/api/v1/inspector/defaults'),
+  scanInspectorPairs: (params: {
+    left_dir: string;
+    right_dir?: string;
+    max_start_diff_sec?: number;
+    limit?: number;
+  }) =>
+    request<InspectorScanPairsResponse>('/api/v1/inspector/scan-pairs', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    }),
+  compareRecordings: (params: {
+    left_paths: string[];
+    right_paths: string[];
+    left_label?: string;
+    right_label?: string;
+    deep_verify?: boolean;
+  }) =>
+    request<InspectorCompareResult>('/api/v1/inspector/compare', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    }),
+  recycleRecordings: (params: { paths: string[]; include_sidecars?: boolean }) =>
+    request<InspectorRecycleResponse>('/api/v1/inspector/recycle', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    }),
 };

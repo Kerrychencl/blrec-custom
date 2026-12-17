@@ -54,7 +54,11 @@ CREATE TABLE IF NOT EXISTS recording_sessions (
     avg_dl_rate REAL NOT NULL DEFAULT 0,
     avg_rec_rate REAL NOT NULL DEFAULT 0,
     peak_dl_rate REAL NOT NULL DEFAULT 0,
-    peak_rec_rate REAL NOT NULL DEFAULT 0
+    peak_rec_rate REAL NOT NULL DEFAULT 0,
+    reconnect_count INTEGER NOT NULL DEFAULT 0,
+    stall_restart_count INTEGER NOT NULL DEFAULT 0,
+    lost_segments INTEGER NOT NULL DEFAULT 0,
+    lost_duration_sec REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_recording_sessions_started_at
     ON recording_sessions (started_at DESC);
@@ -233,7 +237,78 @@ def _downsample_metric_rows(
     return points
 
 
+def _summarize_session_health(
+    *,
+    status: str,
+    is_interrupted: bool,
+    file_count: int,
+    reconnect_count: int,
+    stall_restart_count: int,
+    lost_segments: int,
+    lost_duration_sec: float,
+    postprocess_status: str,
+) -> Tuple[str, str]:
+    anomalies: List[str] = []
+    severity = 'healthy'
+
+    if is_interrupted or status == 'interrupted':
+        anomalies.append('異常中斷')
+        severity = 'error'
+    if postprocess_status in ('failed', 'partial_failed'):
+        anomalies.append('轉檔失敗')
+        severity = 'error'
+    if stall_restart_count > 0:
+        anomalies.append(f'假死重啟 {stall_restart_count} 次')
+        if severity != 'error':
+            severity = 'warning'
+    if reconnect_count > 0:
+        anomalies.append(f'斷線重連 {reconnect_count} 次')
+        if severity != 'error':
+            severity = 'warning'
+    if lost_segments > 0 or lost_duration_sec >= 0.1:
+        if lost_segments > 0 and lost_duration_sec >= 0.1:
+            anomalies.append(f'漏片 {lost_segments} 個（約 {lost_duration_sec:.1f} 秒）')
+        elif lost_segments > 0:
+            anomalies.append(f'漏片 {lost_segments} 個')
+        else:
+            anomalies.append(f'遺失約 {lost_duration_sec:.1f} 秒')
+        if severity != 'error':
+            severity = 'warning'
+    if file_count > 1:
+        anomalies.append(f'分段 {file_count} 支')
+        if severity != 'error':
+            severity = 'warning'
+
+    return severity, '｜'.join(anomalies)
+
+
+def _row_col(row: sqlite3.Row, name: str, default: Any = 0) -> Any:
+    try:
+        val = row[name]
+        return default if val is None else val
+    except (IndexError, KeyError):
+        return default
+
+
 def _session_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
+    status = str(row['status'] or 'recording')
+    is_interrupted = bool(row['is_interrupted'])
+    postprocess_status = str(row['postprocess_status'] or 'none')
+    file_count = int(row['file_count'] or 0)
+    reconnect_count = max(0, int(_row_col(row, 'reconnect_count', 0)))
+    stall_restart_count = max(0, int(_row_col(row, 'stall_restart_count', 0)))
+    lost_segments = max(0, int(_row_col(row, 'lost_segments', 0)))
+    lost_duration_sec = round(max(0.0, float(_row_col(row, 'lost_duration_sec', 0.0))), 3)
+    health_status, health_summary = _summarize_session_health(
+        status=status,
+        is_interrupted=is_interrupted,
+        file_count=file_count,
+        reconnect_count=reconnect_count,
+        stall_restart_count=stall_restart_count,
+        lost_segments=lost_segments,
+        lost_duration_sec=lost_duration_sec,
+        postprocess_status=postprocess_status,
+    )
     return {
         'id': int(row['id']),
         'room_id': int(row['room_id']),
@@ -245,16 +320,22 @@ def _session_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         'last_heartbeat_at': float(row['last_heartbeat_at']),
         'duration_sec': float(row['duration_sec'] or 0.0),
         'total_size': int(row['total_size'] or 0),
-        'status': str(row['status'] or 'recording'),
-        'is_interrupted': bool(row['is_interrupted']),
+        'status': status,
+        'is_interrupted': is_interrupted,
         'interrupted_reason': str(row['interrupted_reason'] or ''),
-        'postprocess_status': str(row['postprocess_status'] or 'none'),
+        'postprocess_status': postprocess_status,
         'postprocess_summary': str(row['postprocess_summary'] or ''),
-        'file_count': int(row['file_count'] or 0),
+        'file_count': file_count,
         'avg_dl_rate': float(row['avg_dl_rate'] or 0.0),
         'avg_rec_rate': float(row['avg_rec_rate'] or 0.0),
         'peak_dl_rate': float(row['peak_dl_rate'] or 0.0),
         'peak_rec_rate': float(row['peak_rec_rate'] or 0.0),
+        'reconnect_count': reconnect_count,
+        'stall_restart_count': stall_restart_count,
+        'lost_segments': lost_segments,
+        'lost_duration_sec': lost_duration_sec,
+        'health_status': health_status,
+        'health_summary': health_summary,
     }
 
 

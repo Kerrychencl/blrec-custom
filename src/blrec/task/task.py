@@ -4,7 +4,7 @@ import asyncio
 import os
 from contextlib import suppress
 from pathlib import PurePath
-from typing import TYPE_CHECKING, Iterator, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Tuple
 
 from loguru import logger
 
@@ -196,6 +196,16 @@ class RecordTask:
 
     def cut_stream(self) -> bool:
         return self._recorder.cut_stream()
+
+    def get_health_snapshot(self) -> Dict[str, Any]:
+        if hasattr(self, '_recorder'):
+            return self._recorder.get_health_snapshot()
+        return {
+            'reconnect_count': 0,
+            'stall_restart_count': 0,
+            'lost_segments': 0,
+            'lost_duration_sec': 0.0,
+        }
 
     async def setup(self) -> None:
         await self._live.init()

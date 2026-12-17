@@ -85,6 +85,8 @@ export function Layout() {
       document.title = `房間 ${rid} | blrec`;
     } else if (p.startsWith('/history')) {
       document.title = '錄製歷史 | blrec';
+    } else if (p.startsWith('/inspector')) {
+      document.title = '影片體檢與比對 | blrec';
     } else if (p.startsWith('/logs')) {
       document.title = '即時日誌 | blrec';
     } else if (p.startsWith('/settings')) {

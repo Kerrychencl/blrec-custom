@@ -287,6 +287,10 @@ class SpaceSettings(BaseModel):
     check_interval: int = 60
     space_threshold: int = 1024**3
     recycle_records: bool = False
+    overflow_dir: str = ''
+    overflow_reserve: int = 20 * 1024**3
+    overflow_fallback_delete: bool = False
+    early_remux_headroom: bool = True
 
     @validator('check_interval')
     def _validate_interval(cls, value: int) -> int:
@@ -295,7 +299,26 @@ class SpaceSettings(BaseModel):
 
     @validator('space_threshold')
     def _validate_threshold(cls, value: int) -> int:
-        cls._validate_with_collection(value, frozenset(1024**3 * i for i in (1, 3, 5, 10, 20)))
+        cls._validate_with_collection(
+            value, frozenset(1024**3 * i for i in (1, 3, 5, 10, 20, 30, 50, 100))
+        )
+        return value
+
+    @validator('overflow_dir')
+    def _validate_overflow_dir(cls, value: str) -> str:
+        cleaned = (value or '').strip()
+        if not cleaned:
+            return ''
+        expanded = os.path.normpath(os.path.expanduser(cleaned))
+        if os.path.isfile(expanded):
+            raise ValueError(f"'{cleaned}' points to an existing file, not a directory")
+        return expanded
+
+    @validator('overflow_reserve')
+    def _validate_overflow_reserve(cls, value: int) -> int:
+        cls._validate_with_collection(
+            value, frozenset(1024**3 * i for i in (5, 10, 20, 30, 50, 100))
+        )
         return value
 
 

@@ -360,7 +360,8 @@ class Postprocessor(
             except OSError:
                 src_size = 0
             if src_size > 0:
-                required_bytes = int(src_size * 1.2)
+                base_threshold = getattr(self._space_reclaimer, 'base_threshold', 0)
+                required_bytes = int(src_size * 1.2) + max(0, int(base_threshold))
                 protected_paths: List[str] = [orig_in, src_path, *self._queued_paths.keys()]
                 rec_path = getattr(self._recorder, 'recording_path', None)
                 if rec_path:

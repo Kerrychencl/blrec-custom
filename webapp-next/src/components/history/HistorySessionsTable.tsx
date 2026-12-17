@@ -245,15 +245,35 @@ export function HistorySessionsTable({
                           : undefined
                       }
                     >
-                      <span
-                        className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-semibold whitespace-nowrap"
-                        style={{ background: st.bg, color: st.color }}
-                      >
-                        {st.interrupted && (
-                          <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
+                      <div className="flex flex-col items-start gap-1">
+                        <span
+                          className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-semibold whitespace-nowrap"
+                          style={{ background: st.bg, color: st.color }}
+                        >
+                          {st.interrupted && (
+                            <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
+                          )}
+                          {st.label}
+                        </span>
+                        {item.health_summary && !st.interrupted && (
+                          <span
+                            className="max-w-[11rem] truncate rounded px-1.5 py-0.5 text-[11px] font-medium"
+                            style={{
+                              background:
+                                item.health_status === 'error'
+                                  ? 'var(--danger-soft)'
+                                  : 'var(--warn-soft)',
+                              color:
+                                item.health_status === 'error'
+                                  ? 'var(--danger)'
+                                  : 'var(--warn)',
+                            }}
+                            title={item.health_summary}
+                          >
+                            {item.health_summary}
+                          </span>
                         )}
-                        {st.label}
-                      </span>
+                      </div>
                     </td>
 
                     <td data-label="房間／主播">

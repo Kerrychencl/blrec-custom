@@ -2,16 +2,23 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import time
 from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Awaitable, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from loguru import logger
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_none
 
 from ..utils.mixins import SwitchableMixin
-from .helpers import delete_file, is_space_enough
+from .helpers import (
+    delete_file,
+    ensure_overflow_dir,
+    is_same_volume,
+    is_space_enough,
+    move_file_to_overflow,
+)
 from .space_monitor import DiskUsage, SpaceEventListener, SpaceMonitor
 
 __all__ = ('SpaceReclaimer',)
@@ -135,6 +142,8 @@ def _cleanup_empty_subdirs(root_path: str) -> int:
 
 class SpaceReclaimer(SpaceEventListener, SwitchableMixin):
     _MIN_REC_TTL: int = 3600
+    _MIN_OVERFLOW_AGE_SEC: int = 300
+    _ALERT_COOLDOWN_SEC: float = 900.0
     _SUFFIX_SET = frozenset(
         ('.flv', '.mp4', '.ts', '.m4s', '.m3u8', '.xml', '.json', '.meta', '.jsonl', '.jpg', '.png')
     )
@@ -148,6 +157,10 @@ class SpaceReclaimer(SpaceEventListener, SwitchableMixin):
         recycle_records: bool = False,
         progressive_ttl: Optional[bool] = None,
         protected_paths_provider: Optional[Callable[[], Iterable[str]]] = None,
+        overflow_dir: str = '',
+        overflow_reserve: int = 20 * 1024**3,
+        overflow_fallback_delete: bool = False,
+        on_overflow_alert: Optional[Callable[[str], Awaitable[None]]] = None,
     ) -> None:
         super().__init__()
         self._space_monitor = space_monitor
@@ -164,7 +177,19 @@ class SpaceReclaimer(SpaceEventListener, SwitchableMixin):
             progressive_ttl = raw_prog in ('1', 'true', 'yes', 'on')
         self.progressive_ttl = bool(progressive_ttl)
         self.protected_paths_provider = protected_paths_provider
+        self.overflow_dir = (overflow_dir or '').strip()
+        self.overflow_reserve = max(0, int(overflow_reserve))
+        self.overflow_fallback_delete = bool(overflow_fallback_delete)
+        self.on_overflow_alert = on_overflow_alert
+        self._last_alert_monotonic: float = 0.0
         self._reclaim_lock = asyncio.Lock()
+
+    @property
+    def base_threshold(self) -> int:
+        return max(0, int(getattr(self._space_monitor, 'space_threshold', 0)))
+
+    def can_reclaim(self) -> bool:
+        return bool((self.overflow_dir or '').strip()) or bool(self.recycle_records)
 
     async def on_space_no_enough(self, path: str, threshold: int, disk_usage: DiskUsage) -> None:
         await self._free_space(threshold)
@@ -176,7 +201,7 @@ class SpaceReclaimer(SpaceEventListener, SwitchableMixin):
             return True
         if is_space_enough(self.path, required_bytes):
             return True
-        if not self.recycle_records:
+        if not self.can_reclaim():
             return False
         return await self._free_space(required_bytes, exclude_paths=exclude_paths)
 
@@ -196,15 +221,172 @@ class SpaceReclaimer(SpaceEventListener, SwitchableMixin):
         async with self._reclaim_lock:
             if is_space_enough(self.path, size):
                 return True
-            return bool(
-                self.recycle_records
-                and await self._free_space_from_records(size, exclude_paths=exclude_paths)
+            if not self.can_reclaim():
+                return False
+            return await self._free_space_from_records(size, exclude_paths=exclude_paths)
+
+    async def _emit_overflow_alert(self, message: str) -> None:
+        logger.error(f'[SpaceOverflow] {message}')
+        if self.on_overflow_alert is None:
+            return
+        now = time.monotonic()
+        if self._last_alert_monotonic > 0 and (now - self._last_alert_monotonic) < self._ALERT_COOLDOWN_SEC:
+            return
+        self._last_alert_monotonic = now
+        try:
+            await self.on_overflow_alert(message)
+        except Exception as exc:
+            logger.warning(f'Failed to dispatch overflow alert: {repr(exc)}')
+
+    def _resolve_overflow_dst(self, src_path: str, overflow_root: str) -> str:
+        try:
+            rel = os.path.relpath(os.path.abspath(src_path), os.path.abspath(self.path))
+        except ValueError:
+            rel = os.path.basename(src_path)
+        if not rel or rel.startswith('..') or os.path.isabs(rel):
+            rel = os.path.basename(src_path)
+        return os.path.join(overflow_root, rel)
+
+    def _collect_eligible_batches(
+        self,
+        groups: Dict[Tuple[str, str], _RecordGroup],
+        excluded_abs: Set[str],
+        excluded_groups: Set[Tuple[str, str]],
+        reclaimed_paths: Set[str],
+        cutoff: float,
+    ) -> Tuple[List[Tuple[float, float, List[str]]], List[_FileEntry]]:
+        primary_batches: List[Tuple[float, float, List[str]]] = []
+        orphan_files: List[_FileEntry] = []
+
+        for (dirpath, stem), group in groups.items():
+            if excluded_groups and (
+                os.path.normcase(os.path.abspath(dirpath)),
+                os.path.normcase(stem),
+            ) in excluded_groups:
+                continue
+            live_videos = [
+                v
+                for v in group.videos
+                if v.path not in reclaimed_paths
+                and (
+                    not excluded_abs
+                    or os.path.normcase(os.path.abspath(v.path)) not in excluded_abs
+                )
+            ]
+            live_aux = [
+                a
+                for a in group.auxiliaries
+                if a.path not in reclaimed_paths
+                and (
+                    not excluded_abs
+                    or os.path.normcase(os.path.abspath(a.path)) not in excluded_abs
+                )
+            ]
+
+            if live_videos:
+                if all(v.mtime < cutoff and v.atime < cutoff for v in live_videos):
+                    min_mtime = min(v.mtime for v in live_videos)
+                    min_atime = min(v.atime for v in live_videos)
+                    batch_paths = [v.path for v in live_videos] + [a.path for a in live_aux]
+                    primary_batches.append((min_mtime, min_atime, batch_paths))
+            elif live_aux:
+                for aux in live_aux:
+                    if aux.mtime < cutoff and aux.atime < cutoff:
+                        orphan_files.append(aux)
+
+        primary_batches.sort(key=lambda item: (item[0], item[1]))
+        orphan_files.sort(key=lambda item: (item.mtime, item.atime))
+        return primary_batches, orphan_files
+
+    async def _try_overflow_move(
+        self,
+        size: int,
+        groups: Dict[Tuple[str, str], _RecordGroup],
+        excluded_abs: Set[str],
+        excluded_groups: Set[Tuple[str, str]],
+        reclaimed_paths: Set[str],
+        now: float,
+    ) -> Tuple[bool, bool]:
+        """Move oldest completed recording groups to overflow_dir.
+
+        Returns (space_enough, halted_by_error).
+        """
+        overflow_root = os.path.abspath(os.path.expanduser(self.overflow_dir.strip()))
+        ok, reason = ensure_overflow_dir(overflow_root)
+        if not ok:
+            await self._emit_overflow_alert(f'備用搬移中止：{reason}')
+            return is_space_enough(self.path, size), True
+
+        if is_same_volume(self.path, overflow_root):
+            await self._emit_overflow_alert(
+                f'備用搬移中止：備用目錄 {overflow_root} 與主錄播目錄位於同一磁碟分區，無法騰出空間'
             )
+            return is_space_enough(self.path, size), True
+
+        logger.info(f'Moving oldest completed records to overflow dir {overflow_root!r} ...')
+        ttl_passes = [self.rec_ttl]
+        if self.rec_ttl > self._MIN_OVERFLOW_AGE_SEC:
+            ttl_passes.append(self._MIN_OVERFLOW_AGE_SEC)
+
+        for ttl in ttl_passes:
+            cutoff = now - ttl
+            primary_batches, orphan_files = self._collect_eligible_batches(
+                groups, excluded_abs, excluded_groups, reclaimed_paths, cutoff
+            )
+
+            for _mtime, _atime, batch_paths in primary_batches:
+                batch_size = 0
+                for p in batch_paths:
+                    with suppress(OSError):
+                        batch_size += os.path.getsize(p)
+                try:
+                    target_free = shutil.disk_usage(overflow_root).free
+                except OSError as exc:
+                    await self._emit_overflow_alert(f'無法讀取備用磁碟空間：{exc}')
+                    return is_space_enough(self.path, size), True
+
+                min_needed = batch_size + max(0, self.overflow_reserve)
+                if target_free < min_needed:
+                    await self._emit_overflow_alert(
+                        f'備用磁碟空間不足（剩餘 {target_free / (1024**3):.2f} GB，'
+                        f'本組檔案加保留空間需 {min_needed / (1024**3):.2f} GB），已停止搬移並保留原檔'
+                    )
+                    return is_space_enough(self.path, size), True
+
+                for file_path in batch_paths:
+                    dst_path = self._resolve_overflow_dst(file_path, overflow_root)
+                    moved_ok, move_reason, _final_dst = await move_file_to_overflow(
+                        file_path,
+                        dst_path,
+                        min_target_free=self.overflow_reserve,
+                    )
+                    if not moved_ok:
+                        await self._emit_overflow_alert(f'搬移檔案失敗並已停止：{move_reason}')
+                        return is_space_enough(self.path, size), True
+                    reclaimed_paths.add(file_path)
+
+                if is_space_enough(self.path, size):
+                    return True, False
+
+            for aux in orphan_files:
+                dst_path = self._resolve_overflow_dst(aux.path, overflow_root)
+                moved_ok, move_reason, _final_dst = await move_file_to_overflow(
+                    aux.path,
+                    dst_path,
+                    min_target_free=self.overflow_reserve,
+                )
+                if not moved_ok:
+                    await self._emit_overflow_alert(f'搬移附屬檔失敗並已停止：{move_reason}')
+                    return is_space_enough(self.path, size), True
+                reclaimed_paths.add(aux.path)
+                if is_space_enough(self.path, size):
+                    return True, False
+
+        return is_space_enough(self.path, size), False
 
     async def _free_space_from_records(
         self, size: int, *, exclude_paths: Optional[Iterable[str]] = None
     ) -> bool:
-        logger.info('Free space from records ...')
         groups = await self._scan_groups()
         merged_excludes: List[str] = list(exclude_paths) if exclude_paths else []
         if self.protected_paths_provider is not None:
@@ -213,65 +395,47 @@ class SpaceReclaimer(SpaceEventListener, SwitchableMixin):
             except Exception as exc:
                 logger.warning(f'Failed to collect protected paths for space reclaimer: {repr(exc)}')
         excluded_abs, excluded_groups = _build_excluded_keys(merged_excludes)
-        deleted_paths: Set[str] = set()
+        reclaimed_paths: Set[str] = set()
         now = time.time()
-        ttl = self.rec_ttl
 
         try:
+            has_overflow = bool((self.overflow_dir or '').strip())
+            if has_overflow:
+                enough, _halted = await self._try_overflow_move(
+                    size, groups, excluded_abs, excluded_groups, reclaimed_paths, now
+                )
+                if enough:
+                    return True
+                if not (self.overflow_fallback_delete and self.recycle_records):
+                    logger.warning(
+                        'Overflow move did not free enough space and fallback deletion is disabled; keeping remaining records'
+                    )
+                    return False
+                logger.warning(
+                    'Overflow move could not free enough space; falling back to record deletion as explicitly enabled'
+                )
+
+            if not self.recycle_records:
+                return is_space_enough(self.path, size)
+
+            logger.info('Free space from records (delete)...')
+            ttl = self.rec_ttl
             while True:
                 cutoff = now - ttl
-                primary_batches: List[Tuple[float, float, List[str]]] = []
-                orphan_files: List[_FileEntry] = []
-
-                for (dirpath, stem), group in groups.items():
-                    if excluded_groups and (
-                        os.path.normcase(os.path.abspath(dirpath)),
-                        os.path.normcase(stem),
-                    ) in excluded_groups:
-                        continue
-                    live_videos = [
-                        v
-                        for v in group.videos
-                        if v.path not in deleted_paths
-                        and (
-                            not excluded_abs
-                            or os.path.normcase(os.path.abspath(v.path)) not in excluded_abs
-                        )
-                    ]
-                    live_aux = [
-                        a
-                        for a in group.auxiliaries
-                        if a.path not in deleted_paths
-                        and (
-                            not excluded_abs
-                            or os.path.normcase(os.path.abspath(a.path)) not in excluded_abs
-                        )
-                    ]
-
-                    if live_videos:
-                        if all(v.mtime < cutoff and v.atime < cutoff for v in live_videos):
-                            min_mtime = min(v.mtime for v in live_videos)
-                            min_atime = min(v.atime for v in live_videos)
-                            batch_paths = [v.path for v in live_videos] + [a.path for a in live_aux]
-                            primary_batches.append((min_mtime, min_atime, batch_paths))
-                    elif live_aux:
-                        for aux in live_aux:
-                            if aux.mtime < cutoff and aux.atime < cutoff:
-                                orphan_files.append(aux)
-
-                primary_batches.sort(key=lambda item: (item[0], item[1]))
-                orphan_files.sort(key=lambda item: (item.mtime, item.atime))
+                primary_batches, orphan_files = self._collect_eligible_batches(
+                    groups, excluded_abs, excluded_groups, reclaimed_paths, cutoff
+                )
 
                 for _mtime, _atime, batch_paths in primary_batches:
                     for file_path in batch_paths:
                         await delete_file(file_path)
-                        deleted_paths.add(file_path)
+                        reclaimed_paths.add(file_path)
                     if is_space_enough(self.path, size):
                         return True
 
                 for aux in orphan_files:
                     await delete_file(aux.path)
-                    deleted_paths.add(aux.path)
+                    reclaimed_paths.add(aux.path)
                     if is_space_enough(self.path, size):
                         return True
 
@@ -288,7 +452,7 @@ class SpaceReclaimer(SpaceEventListener, SwitchableMixin):
 
             return is_space_enough(self.path, size)
         finally:
-            if deleted_paths:
+            if reclaimed_paths:
                 removed_dirs = await asyncio.get_running_loop().run_in_executor(
                     None, _cleanup_empty_subdirs, self.path
                 )

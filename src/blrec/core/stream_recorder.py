@@ -1,6 +1,6 @@
 import asyncio
 import time
-from typing import Iterator, Optional, Type
+from typing import Any, Dict, Iterator, Optional, Type
 
 from loguru import logger
 
@@ -103,6 +103,9 @@ class StreamRecorder(
 
     def cut_stream(self) -> bool:
         return self._impl.cut_stream()
+
+    def get_health_snapshot(self) -> Dict[str, Any]:
+        return self._impl.get_health_snapshot()
 
     def update_progress_bar_info(self) -> None:
         self._impl.update_progress_bar_info()

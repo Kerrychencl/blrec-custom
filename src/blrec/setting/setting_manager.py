@@ -228,9 +228,14 @@ class SettingsManager:
         s = self._settings.space
         self._app._space_monitor.check_interval = s.check_interval
         self._app._space_monitor.space_threshold = s.space_threshold
+        self._app._space_monitor.early_remux_headroom = s.early_remux_headroom
 
     def apply_space_reclaimer_settings(self) -> None:
-        self._app._space_reclaimer.recycle_records = self._settings.space.recycle_records
+        s = self._settings.space
+        self._app._space_reclaimer.recycle_records = s.recycle_records
+        self._app._space_reclaimer.overflow_dir = s.overflow_dir
+        self._app._space_reclaimer.overflow_reserve = s.overflow_reserve
+        self._app._space_reclaimer.overflow_fallback_delete = s.overflow_fallback_delete
 
     def _apply_notifier(self, notifier: Notifier, settings: Any, provider_fields: Iterable[str]) -> None:
         _copy_attrs(notifier.provider, settings, provider_fields)  # type: ignore[attr-defined]
