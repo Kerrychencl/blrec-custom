@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
+  AlertTriangle,
   Bell,
   CheckCircle2,
   FolderCheck,
@@ -8,6 +9,7 @@ import {
   HardDrive,
   KeyRound,
   MessageSquare,
+  RefreshCw,
   RotateCcw,
   Save,
   ScrollText,
@@ -37,7 +39,7 @@ import {
   TIMEOUT_OPTIONS,
 } from '../lib/constants';
 import { formatBytes, formatDuration } from '../lib/format';
-import type { Settings, WebhookSettings } from '../types/api';
+import type { CookieStatus, Settings, WebhookSettings } from '../types/api';
 
 type CategoryKey =
   | 'output'
@@ -83,6 +85,8 @@ export function SettingsPage() {
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [validatingDir, setValidatingDir] = useState<'outDir' | 'logDir' | null>(null);
   const [validatingCookie, setValidatingCookie] = useState(false);
+  const [cookieStatus, setCookieStatus] = useState<CookieStatus | null>(null);
+  const [cookieStatusLoading, setCookieStatusLoading] = useState(false);
   const [pathError, setPathError] = useState('');
   const [apiUrlsText, setApiUrlsText] = useState({
     baseApiUrls: '',
@@ -108,9 +112,27 @@ export function SettingsPage() {
     }
   }, [notify]);
 
+  const loadCookieStatus = useCallback(async () => {
+    setCookieStatusLoading(true);
+    try {
+      const status = await api.getCookieStatus();
+      setCookieStatus(status);
+    } catch {
+      // keep existing status on transient error
+    } finally {
+      setCookieStatusLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadSettings();
   }, [loadSettings]);
+
+  useEffect(() => {
+    if (activeCat === 'header') {
+      void loadCookieStatus();
+    }
+  }, [activeCat, loadCookieStatus]);
 
   const saveSection = async (sectionKey: string, value: unknown, successMsg?: string) => {
     setSavingKey(sectionKey);
@@ -118,6 +140,9 @@ export function SettingsPage() {
       const updated = await api.patchSettings({ [sectionKey]: value });
       setSettings((prev) => (prev ? { ...prev, ...updated } : prev));
       notify(successMsg ?? '設定已儲存並套用', 'success');
+      if (sectionKey === 'header') {
+        void loadCookieStatus();
+      }
     } catch (err) {
       notify(err instanceof Error ? err.message : '儲存設定失敗', 'error');
     } finally {
@@ -1063,6 +1088,117 @@ export function SettingsPage() {
               }}
               className="space-y-4"
             >
+              {(() => {
+                const st = cookieStatus;
+                let badgeBg = 'var(--bg-subtle)';
+                let badgeBorder = 'var(--border-subtle)';
+                let badgeColor = 'var(--text-secondary)';
+                let badgeTitle = '正在讀取憑證狀態...';
+                let isDanger = false;
+
+                if (st) {
+                  const isExpired = st.remaining_days !== null && st.remaining_days <= 0;
+                  if (isExpired || st.login_status === 'invalid') {
+                    badgeBg = 'var(--danger-soft)';
+                    badgeBorder = 'var(--danger)';
+                    badgeColor = 'var(--danger)';
+                    isDanger = true;
+                    badgeTitle =
+                      isExpired && st.login_status === 'invalid'
+                        ? '憑證已過期且登入失效'
+                        : st.login_status === 'invalid'
+                          ? '登入憑證已失效'
+                          : '登入憑證已過期';
+                  } else if (!st.has_cookie || st.remaining_days === null) {
+                    badgeBg = 'var(--bg-subtle)';
+                    badgeBorder = 'var(--border-subtle)';
+                    badgeColor = 'var(--text-secondary)';
+                    badgeTitle = !st.has_cookie
+                      ? '尚未設定 Cookie'
+                      : '已設定 Cookie（尚無法解析到期時間）';
+                  } else if (st.remaining_days > 0 && st.remaining_days <= 7) {
+                    badgeBg = 'var(--warn-soft)';
+                    badgeBorder = 'var(--warn)';
+                    badgeColor = 'var(--warn)';
+                    badgeTitle = '憑證即將過期，建議盡早更新';
+                  } else {
+                    badgeBg = 'var(--ok-soft)';
+                    badgeBorder = 'var(--ok)';
+                    badgeColor = 'var(--ok)';
+                    if (st.login_status === 'valid') {
+                      badgeTitle = '憑證正常（登入狀態正常）';
+                    } else if (st.login_status === 'error') {
+                      badgeTitle = '憑證有效（上次連線檢查異常）';
+                    } else {
+                      badgeTitle = '憑證有效（待背景驗證）';
+                    }
+                  }
+                }
+
+                return (
+                  <div
+                    className="rounded-lg border px-3.5 py-3 text-xs"
+                    style={{
+                      borderColor: badgeBorder,
+                      background: badgeBg,
+                    }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 font-semibold" style={{ color: badgeColor }}>
+                        {isDanger ? (
+                          <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
+                        ) : (
+                          <ShieldCheck aria-hidden="true" className="h-4 w-4 shrink-0" />
+                        )}
+                        <span>B 站憑證健康狀態：{badgeTitle}</span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={cookieStatusLoading}
+                        onClick={() => void loadCookieStatus()}
+                        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                        style={{
+                          borderColor: 'var(--border-strong)',
+                          background: 'var(--bg-surface)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        <RefreshCw
+                          aria-hidden="true"
+                          className={`h-3 w-3 ${cookieStatusLoading ? 'animate-spin' : ''}`}
+                        />
+                        重新檢查狀態
+                      </button>
+                    </div>
+                    {st && (
+                      <div
+                        className="font-mono-num mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        <span>
+                          到期時間：
+                          <strong style={{ color: 'var(--text-primary)' }}>
+                            {st.expiry_at ?? '無法解析'}
+                          </strong>
+                        </span>
+                        <span>
+                          剩餘天數：
+                          <strong style={{ color: badgeColor }}>
+                            {st.remaining_days !== null ? `${st.remaining_days} 天` : '—'}
+                          </strong>
+                        </span>
+                        <span>
+                          上次檢查：
+                          <strong style={{ color: 'var(--text-primary)' }}>
+                            {st.last_checked_at ?? '尚未檢查'}
+                          </strong>
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               <div
                 className="rounded-lg border px-3.5 py-2.5 text-xs"
                 style={{

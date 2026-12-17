@@ -1,12 +1,16 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowUpDown,
+  ChevronDown,
+  ChevronUp,
   LayoutGrid,
   List,
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Square,
 } from 'lucide-react';
@@ -18,7 +22,8 @@ import { TaskSettingsModal } from '../components/TaskSettingsModal';
 import { TaskTable } from '../components/TaskTable';
 import { useLiveMonitor } from '../context/LiveMonitorContext';
 import { useToast } from '../context/ToastContext';
-import type { TaskData } from '../types/api';
+import { basename } from '../lib/format';
+import type { PostprocessFailedItem, TaskData } from '../types/api';
 
 type FilterTab = 'all' | 'living' | 'recording' | 'preparing' | 'stopped';
 type ViewMode = 'cards' | 'list';
@@ -40,7 +45,7 @@ function isActiveStatus(t: TaskData): boolean {
 }
 
 export function TasksPage() {
-  const { tasks, loading, connected, refreshTasks } = useLiveMonitor();
+  const { tasks, loading, connected, postprocessingCount, refreshTasks } = useLiveMonitor();
   const { notify } = useToast();
   const navigate = useNavigate();
 
@@ -51,6 +56,68 @@ export function TasksPage() {
   const [busyRoomIds, setBusyRoomIds] = useState<Set<number>>(() => new Set());
   const [addOpen, setAddOpen] = useState(false);
   const [settingsTarget, setSettingsTarget] = useState<{ roomId: number; label: string } | null>(null);
+  const [failedItems, setFailedItems] = useState<PostprocessFailedItem[]>([]);
+  const [failedExpanded, setFailedExpanded] = useState(false);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [retryingAll, setRetryingAll] = useState(false);
+
+  const loadFailedPostprocess = useCallback(async () => {
+    try {
+      const items = await api.getFailedPostprocessTasks();
+      setFailedItems(items);
+    } catch {
+      // ignore transient error
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadFailedPostprocess();
+  }, [loadFailedPostprocess, postprocessingCount]);
+
+  const roomNameMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const t of tasks) {
+      map.set(t.room_info.room_id, t.user_info.name);
+    }
+    return map;
+  }, [tasks]);
+
+  const handleRetrySingleFailed = async (item: PostprocessFailedItem) => {
+    setRetryingId(item.id);
+    try {
+      await api.retryPostprocessTask(item.id);
+      notify(`已重新加入轉檔佇列：${basename(item.source_path)}`, 'success');
+      await Promise.all([loadFailedPostprocess(), refreshTasks()]);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '重新轉檔失敗', 'error');
+    } finally {
+      setRetryingId(null);
+    }
+  };
+
+  const handleRetryAllFailed = async () => {
+    setRetryingAll(true);
+    try {
+      const res = await api.retryAllFailedPostprocessTasks();
+      const requeuedCount = res.data?.requeued?.length ?? 0;
+      const skippedCount = res.data?.skipped?.length ?? 0;
+      if (skippedCount > 0) {
+        notify(
+          `已重新入列 ${requeuedCount} 筆轉檔任務，略過 ${skippedCount} 筆（請確認房間錄製器已啟用）`,
+          requeuedCount > 0 ? 'warning' : 'error'
+        );
+      } else if (requeuedCount > 0) {
+        notify(`已重新入列全部 ${requeuedCount} 筆轉檔失敗任務`, 'success');
+      } else {
+        notify('目前沒有可重新入列的轉檔失敗任務', 'info');
+      }
+      await Promise.all([loadFailedPostprocess(), refreshTasks()]);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '全部重試失敗', 'error');
+    } finally {
+      setRetryingAll(false);
+    }
+  };
 
   const closeSettingsModal = useCallback(() => setSettingsTarget(null), []);
   const handleSettingsSaved = useCallback(() => {
@@ -238,6 +305,125 @@ export function TasksPage() {
   return (
     <div>
       <h1 className="visually-hidden">盯台總覽</h1>
+
+      {/* Postprocess Failed Banner */}
+      {failedItems.length > 0 && (
+        <div
+          role="alert"
+          className="mb-4 rounded-lg border"
+          style={{
+            borderColor: 'var(--danger)',
+            background: 'var(--danger-soft)',
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+            <div className="flex items-center gap-2 font-semibold" style={{ color: 'var(--danger)' }}>
+              <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
+              <span>有 {failedItems.length} 筆轉檔失敗項目</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setFailedExpanded((v) => !v)}
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  borderColor: 'var(--border-strong)',
+                  background: 'var(--bg-surface)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {failedExpanded ? (
+                  <>
+                    <ChevronUp aria-hidden="true" className="h-3.5 w-3.5" />
+                    收合明細
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
+                    展開明細
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={retryingAll || retryingId !== null}
+                onClick={() => void handleRetryAllFailed()}
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                style={{ background: 'var(--danger)' }}
+              >
+                <RotateCcw
+                  aria-hidden="true"
+                  className={`h-3.5 w-3.5 ${retryingAll ? 'animate-spin' : ''}`}
+                />
+                {retryingAll ? '重試中...' : '全部重試'}
+              </button>
+            </div>
+          </div>
+
+          {failedExpanded && (
+            <div
+              className="divide-y border-t"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                background: 'var(--bg-surface)',
+              }}
+            >
+              {failedItems.map((item) => {
+                const roomName = roomNameMap.get(item.room_id);
+                const isRetrying = retryingId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className="flex flex-col gap-2 px-3.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className="font-mono-num rounded px-1.5 py-0.5 text-xs font-medium"
+                          style={{
+                            background: 'var(--bg-subtle)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          {roomName ? `${roomName} (#${item.room_id})` : `#${item.room_id}`}
+                        </span>
+                        <span
+                          className="font-mono-num truncate font-medium"
+                          style={{ color: 'var(--text-primary)' }}
+                          title={item.source_path}
+                        >
+                          {basename(item.source_path)}
+                        </span>
+                      </div>
+                      <div className="break-words" style={{ color: 'var(--danger)' }}>
+                        {item.error || '未記錄錯誤訊息'}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={retryingAll || isRetrying}
+                      onClick={() => void handleRetrySingleFailed(item)}
+                      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 self-start rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 sm:self-center"
+                      style={{
+                        borderColor: 'var(--border-strong)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <RotateCcw
+                        aria-hidden="true"
+                        className={`h-3 w-3 ${isRetrying ? 'animate-spin' : ''}`}
+                      />
+                      {isRetrying ? '重試中...' : '重試'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Flat, clean toolbar */}
       <search
