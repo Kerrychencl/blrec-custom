@@ -23,7 +23,14 @@
 - **多線路與斷流容錯**：Multi-CDN 智慧選路與對沖下載、畫質自動回退（含 `25000`／`30000` 高畫質代碼）、錄製假死自動重啟與下播保底後處理。
 - **斷電續轉與失敗重試**：後處理佇列持久化保存，重啟自動清理殘檔並接續轉檔；網頁端支援一鍵重試失敗項目。
 - **錄製歷史與長駐監控**：內建錄製歷史與下載／寫入雙速率趨勢曲線、記憶體異常成長預警（可選全空閒自動重啟）與 B 站憑證到期健康狀態提示。
-- **掛機細節加固**：自動補齊非 16:9 封面、彈幕風控背景冷卻與 XML 瀏覽器表格檢視、硬碟空間回收排除保護名單（避免誤刪錄製或轉檔中檔案）。
+- **掛機細節加固**：彈幕風控背景冷卻與 XML 瀏覽器表格檢視、硬碟空間回收排除保護名單（避免誤刪錄製或轉檔中檔案）。
+- **封面自動補齊 16:9**：因應部分直播封面非 16:9 的狀況（[相關說明](https://www.bilibili.com/video/BV1R9hd6aEwG/)），自動透過 FFmpeg 將非 16:9 封面補齊為 16:9（逾時則降級保留原圖）。
+
+  | 原始封面（非 16:9） | 自動補齊 16:9 |
+  | :---: | :---: |
+  | <img height="200" alt="【七海Nana7mi】封面-7" src="https://github.com/user-attachments/assets/9173a69a-4b73-4dab-9782-8b2a143bd3a1" /> | <img height="200" alt="【七海Nana7mi】封面-7_改" src="https://github.com/user-attachments/assets/c7246d6c-4e4f-4e6c-b87c-49f4f700733c" /> |
+
+  <sub>示例封面主播：[七海Nana7mi](https://space.bilibili.com/434334701)</sub>
 - **完整基礎錄播能力**：時間軸修復、自動分段、FLV 關鍵幀中繼資料寫入、FFmpeg 自動轉 MP4、多管道事件通知（Email / ServerChan / PushDeer / pushplus / Telegram / Bark）與 Webhook／REST API。
 
 > 各版本完整更新紀錄請見 **[CHANGELOG.md](CHANGELOG.md)** 與 [Releases](https://github.com/Kerrychencl/blrec-custom/releases)。
