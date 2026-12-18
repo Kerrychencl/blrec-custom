@@ -1,6 +1,6 @@
 # Bilibili Live Streaming Recorder (blrec-custom)
 
-基於 [acgnhiki/blrec](https://github.com/acgnhiki/blrec)（`v2.0.0-beta.5`）深度翻新與強化穩定性的 B 站直播自動錄製工具（目前版本 **`v3.4.0`**，主分支 `custom-slim`）。
+基於 [acgnhiki/blrec](https://github.com/acgnhiki/blrec)（`v2.0.0-beta.5`）深度翻新與強化穩定性的 B 站直播自動錄製工具（目前版本 **`v3.5.0`**，主分支 `custom-slim`）。
 
 支援自動開播錄製、同步彈幕、無縫拼接、自動轉檔、硬碟空間回收與事件通知，並內建全新繁體中文網頁控制台與即時日誌檢視，即使背景常駐（無黑窗）掛機，也能只靠瀏覽器掌握多個直播間狀態。
 
@@ -43,7 +43,7 @@
 支援 Windows 10+ 或 Windows Server 2016+，壓縮包已內建獨立 Python 執行環境與 `ffmpeg`。
 
 - **首次安裝**：
-  1. 前往 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載 `blrec-custom-v3.4.0-win64.zip`。
+  1. 前往 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載 `blrec-custom-v3.5.0-win64.zip`。
   2. 解壓縮後執行 `run.bat`（或直接執行 `run.ps1`）。
   3. 瀏覽器會自動開啟 `http://localhost:2233`。
 - **從舊版升級**：
@@ -74,7 +74,7 @@
 
 ```bash
 # 從 Releases 下載對應版本的 .whl 後安裝或升級
-pip install blrec-3.4.0-py3-none-any.whl --upgrade
+pip install blrec-3.5.0-py3-none-any.whl --upgrade
 
 # 移除
 pip uninstall blrec

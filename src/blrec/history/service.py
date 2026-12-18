@@ -7,7 +7,7 @@ import threading
 import time
 from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Any, Dict, Final, List, Optional, Tuple
+from typing import Any, Dict, Final, List, Mapping, Optional, Tuple
 
 from loguru import logger
 
@@ -16,11 +16,13 @@ from ..event import (
     RecordingCancelledEvent,
     RecordingFinishedEvent,
     RecordingStartedEvent,
+    RoomChangeEvent,
     VideoFileCompletedEvent,
     VideoFileCreatedEvent,
 )
 from ..event.typing import Event
 from ..utils.url import is_transcoded_stream_url
+from .danmaku_index import discover_session_danmaku_xmls, summarize_danmaku_xml
 from .store import HistoryStore, normalize_source_key
 
 __all__ = ('HistoryService',)
@@ -89,6 +91,7 @@ class _ActiveSessionState:
     lost_segments: int = 0
     lost_duration_sec: float = 0.0
     files: Dict[str, int] = field(default_factory=dict)
+    title_history: List[Dict[str, Any]] = field(default_factory=list)
     quality_number: int = 0
     is_transcoded: bool = False
     stream_format: str = ''
@@ -259,6 +262,17 @@ class HistoryService:
                     stream_format = str(getattr(raw_fmt, 'value', raw_fmt) or '')
         return quality_number, is_transcoded, stream_format
 
+    @staticmethod
+    def _record_title_entry(state: _ActiveSessionState, title: str, ts: float) -> bool:
+        cleaned = str(title or '').strip()
+        if not cleaned:
+            return False
+        if state.title_history and state.title_history[-1].get('title') == cleaned:
+            return False
+        if len(state.title_history) < 50:
+            state.title_history.append({'ts': float(ts), 'title': cleaned})
+        return True
+
     def _start_active_session_locked(
         self,
         room_id: int,
@@ -291,11 +305,13 @@ class HistoryService:
                 stall_restart_count=existing.stall_restart_count,
                 lost_segments=existing.lost_segments,
                 lost_duration_sec=existing.lost_duration_sec,
+                title_history=existing.title_history,
                 quality_number=existing.quality_number,
                 is_transcoded=existing.is_transcoded,
                 stream_format=existing.stream_format,
             )
 
+        init_history = [{'ts': ts, 'title': title.strip()}] if str(title or '').strip() else []
         qn = max(0, int(quality_number or 0))
         transcoded = bool(is_transcoded)
         fmt = str(stream_format or '')
@@ -305,6 +321,7 @@ class HistoryService:
             title=title,
             area_name=area_name,
             started_at=ts,
+            title_history=init_history,
             quality_number=qn,
             is_transcoded=transcoded,
             stream_format=fmt,
@@ -317,6 +334,7 @@ class HistoryService:
             area_name=area_name,
             started_at=ts,
             last_heartbeat_at=ts,
+            title_history=init_history,
             quality_number=qn,
             is_transcoded=transcoded,
             stream_format=fmt,
@@ -353,6 +371,42 @@ class HistoryService:
             is_transcoded=is_transcoded,
             stream_format=stream_format,
         )
+
+    def _persist_session_danmaku_stats(
+        self, session_id: int, file_paths: List[str], fallback_danmu_total: int = 0
+    ) -> None:
+        try:
+            file_rows = [{'source_path': p, 'result_path': ''} for p in file_paths if p]
+            xml_paths = discover_session_danmaku_xmls(file_rows)
+            user_keys = set()
+            danmu_count = 0
+            sc_count = 0
+            guard_count = 0
+            gift_count = 0
+            readable = 0
+            for xml_path in xml_paths:
+                summary = summarize_danmaku_xml(xml_path)
+                if summary is None:
+                    continue
+                readable += 1
+                danmu_count += summary.danmu_count
+                sc_count += summary.sc_count
+                guard_count += summary.guard_count
+                gift_count += summary.gift_count
+                user_keys.update(summary.unique_user_keys)
+            interacting = len(user_keys) if readable > 0 else None
+            eff_danmu = max(danmu_count, max(0, int(fallback_danmu_total or 0)))
+            if interacting is not None or eff_danmu > 0 or sc_count > 0 or guard_count > 0 or gift_count > 0:
+                self._store.update_session_danmaku_stats(
+                    session_id,
+                    interacting_users=interacting,
+                    danmu_count=eff_danmu,
+                    sc_count=sc_count,
+                    guard_count=guard_count,
+                    gift_count=gift_count,
+                )
+        except Exception as exc:
+            logger.debug(f'Failed to persist danmaku stats for session {session_id}: {repr(exc)}')
 
     def _on_event(self, event: Event) -> None:
         if not self._enabled:
@@ -405,6 +459,25 @@ class HistoryService:
                     session_id=session_id,
                     room_id=room_id,
                 )
+            elif isinstance(event, RoomChangeEvent):
+                room_info = event.data.room_info
+                room_id = int(room_info.room_id)
+                new_title = str(getattr(room_info, 'title', '') or '').strip()
+                if not new_title:
+                    return
+                now = time.time()
+                with self._state_lock:
+                    state = self._active_sessions.get(room_id)
+                    if state is None:
+                        return
+                    changed = self._record_title_entry(state, new_title, now)
+                    state.title = new_title
+                    if changed:
+                        self._store.record_title_history(
+                            state.session_id,
+                            title=state.title,
+                            title_history=list(state.title_history),
+                        )
             elif isinstance(event, (RecordingFinishedEvent, RecordingCancelledEvent)):
                 room_info = event.data.room_info
                 room_id = int(room_info.room_id)
@@ -415,19 +488,24 @@ class HistoryService:
                 )
                 now = time.time()
                 rec_total = 0
+                danmu_total = 0
                 user_name, title, area_name = self._get_room_meta(room_id, room_info)
                 if self._task_manager is not None:
                     with suppress(Exception):
                         td = self._task_manager.get_task_data(room_id)
                         rec_total = max(0, int(getattr(td.task_status, 'rec_total', 0) or 0))
+                        danmu_total = max(0, int(getattr(td.task_status, 'danmu_total', 0) or 0))
                 health = self._get_room_health(room_id)
                 qn, transcoded, fmt = self._get_room_stream_meta(room_id)
                 with self._state_lock:
                     state = self._active_sessions.pop(room_id, None)
                     if state is None:
                         return
+                    if title:
+                        self._record_title_entry(state, title, now)
                     total_size = max(state.total_size, rec_total, sum(state.files.values()))
                     duration_sec = max(0.0, now - state.started_at)
+                    recorded_paths = list(state.files.keys())
                     self._store.finish_session(
                         state.session_id,
                         status=final_status,
@@ -445,10 +523,17 @@ class HistoryService:
                         stall_restart_count=max(state.stall_restart_count, health['stall_restart_count']),
                         lost_segments=max(state.lost_segments, health['lost_segments']),
                         lost_duration_sec=max(state.lost_duration_sec, health['lost_duration_sec']),
+                        title_history=list(state.title_history),
                         quality_number=qn or state.quality_number,
                         is_transcoded=state.is_transcoded or transcoded,
                         stream_format=fmt or state.stream_format,
                     )
+                threading.Thread(
+                    target=self._persist_session_danmaku_stats,
+                    args=(state.session_id, recorded_paths, danmu_total),
+                    daemon=True,
+                    name=f'HistoryDanmakuStats-{state.session_id}',
+                ).start()
         except Exception as exc:
             logger.debug(f'HistoryService failed to handle event {type(event).__name__}: {repr(exc)}')
 
@@ -577,6 +662,7 @@ class HistoryService:
                 if user_name:
                     state.user_name = user_name
                 if title:
+                    self._record_title_entry(state, title, ts)
                     state.title = title
                 if area_name:
                     state.area_name = area_name
@@ -616,6 +702,7 @@ class HistoryService:
                         'stall_restart_count': state.stall_restart_count,
                         'lost_segments': state.lost_segments,
                         'lost_duration_sec': state.lost_duration_sec,
+                        'title_history': list(state.title_history),
                         'quality_number': state.quality_number,
                         'is_transcoded': state.is_transcoded,
                         'stream_format': state.stream_format,
@@ -685,4 +772,38 @@ class HistoryService:
             start_ts=start_ts,
             end_ts=end_ts,
             max_points=max_points,
+        )
+
+    def get_streamer_history(
+        self,
+        room_id: int,
+        *,
+        days: Optional[int] = None,
+        limit: int = 100,
+        offset: int = 0,
+        include_danmaku_stats: bool = True,
+        live_meta: Optional[Mapping[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        return self._store.get_streamer_history(
+            room_id,
+            days=days,
+            limit=limit,
+            offset=offset,
+            include_danmaku_stats=include_danmaku_stats,
+            live_meta=live_meta,
+        )
+
+    def search_streamer_audience(
+        self,
+        room_id: int,
+        *,
+        query: str,
+        limit_per_session: int = 20,
+        max_sessions: int = 100,
+    ) -> Dict[str, Any]:
+        return self._store.search_streamer_audience(
+            room_id,
+            query=query,
+            limit_per_session=limit_per_session,
+            max_sessions=max_sessions,
         )

@@ -1,6 +1,13 @@
 import { AlertTriangle, ArrowLeft, FileVideo, RotateCcw } from 'lucide-react';
 import { RateTrendChart } from '../RateTrendChart';
-import { basename, formatBytes, formatDuration, formatTimestamp } from '../../lib/format';
+import {
+  basename,
+  formatBytes,
+  formatDuration,
+  formatQualityLabel,
+  formatStreamFormat,
+  formatTimestamp,
+} from '../../lib/format';
 import type {
   HistoryMetricsResponse,
   HistorySessionDetail,
@@ -248,7 +255,62 @@ export function HistorySessionDetailPanel({
                 </strong>
               </span>
             )}
+            {(sessionDetail.quality_number || sessionDetail.stream_format) && (
+              <span className="inline-flex items-center gap-1">
+                畫質：
+                {sessionDetail.quality_number && (
+                  <strong
+                    className={
+                      sessionDetail.is_transcoded ? 'rounded px-1.5 py-0.5' : undefined
+                    }
+                    style={
+                      sessionDetail.is_transcoded
+                        ? { background: 'var(--warn-soft)', color: 'var(--warn)' }
+                        : { color: 'var(--text-primary)' }
+                    }
+                    title={sessionDetail.is_transcoded ? 'Bilibili 二壓轉碼串流' : undefined}
+                  >
+                    {formatQualityLabel(sessionDetail.quality_number, sessionDetail.is_transcoded)}
+                  </strong>
+                )}
+                {sessionDetail.stream_format && (
+                  <span className="font-mono-num" style={{ color: 'var(--text-muted)' }}>
+                    ({formatStreamFormat(sessionDetail.stream_format)})
+                  </span>
+                )}
+              </span>
+            )}
           </div>
+
+          {(sessionDetail.title_history?.length ?? 0) > 1 && (
+            <div
+              className="rounded-md border px-3 py-2.5 text-xs"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                background: 'var(--bg-canvas)',
+              }}
+            >
+              <div className="mb-1.5 font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                中途改標題紀錄（共 {sessionDetail.title_history!.length - 1} 次變更）
+              </div>
+              <ul className="space-y-1">
+                {sessionDetail.title_history!.map((entry, idx) => {
+                  const offsetSec = Math.max(0, entry.ts - sessionDetail.started_at);
+                  return (
+                    <li key={`${entry.ts}-${idx}`} className="flex flex-wrap items-baseline gap-2">
+                      <span className="font-mono-num shrink-0" style={{ color: 'var(--accent)' }}>
+                        {idx === 0 ? '開播原標題' : `+${formatDuration(offsetSec)}`}
+                      </span>
+                      <span className="font-mono-num shrink-0" style={{ color: 'var(--text-muted)' }}>
+                        ({formatTimestamp(entry.ts)})
+                      </span>
+                      <span style={{ color: 'var(--text-primary)' }}>{entry.title}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
 
           {/* Session Files List */}
           <div>

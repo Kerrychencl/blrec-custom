@@ -30,9 +30,8 @@ import {
 interface HistorySessionsTableProps {
   statusFilter: '' | HistorySessionStatus;
   onStatusChange: (status: '' | HistorySessionStatus) => void;
-  roomFilter: number;
-  onRoomChange: (roomId: number) => void;
   rooms: HistoryRoomOption[];
+  onNavigateStreamer: (roomId: number) => void;
   daysFilter: number;
   onDaysChange: (days: number) => void;
   isAnyLoading: boolean;
@@ -55,9 +54,8 @@ interface HistorySessionsTableProps {
 export function HistorySessionsTable({
   statusFilter,
   onStatusChange,
-  roomFilter,
-  onRoomChange,
   rooms,
+  onNavigateStreamer,
   daysFilter,
   onDaysChange,
   isAnyLoading,
@@ -125,26 +123,31 @@ export function HistorySessionsTable({
           })}
         </div>
 
-        {/* Room Select + Days Range + Refresh */}
+        {/* Streamer Jump + Days Range + Refresh */}
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="篩選房間"
-            value={roomFilter}
-            onChange={(e) => onRoomChange(Number(e.target.value))}
-            className="h-8 cursor-pointer rounded-md border px-2.5 text-xs"
-            style={{
-              background: 'var(--bg-elevated)',
-              borderColor: 'var(--border-strong)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            <option value={0}>全部房間</option>
-            {rooms.map((r) => (
-              <option key={r.room_id} value={r.room_id}>
-                {r.user_name ? `${r.user_name} (#${r.room_id})` : `房間 #${r.room_id}`}
-              </option>
-            ))}
-          </select>
+          {rooms.length > 0 && (
+            <select
+              aria-label="切換至主播專屬頁"
+              value=""
+              onChange={(e) => {
+                const rid = Number(e.target.value);
+                if (rid > 0) onNavigateStreamer(rid);
+              }}
+              className="h-8 cursor-pointer rounded-md border px-2.5 text-xs"
+              style={{
+                background: 'var(--bg-elevated)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <option value="">切換至主播專屬頁...</option>
+              {rooms.map((r) => (
+                <option key={r.room_id} value={r.room_id}>
+                  {r.user_name ? `${r.user_name} (#${r.room_id})` : `房間 #${r.room_id}`}
+                </option>
+              ))}
+            </select>
+          )}
 
           <div
             role="group"
@@ -284,12 +287,15 @@ export function HistorySessionsTable({
 
                     <td data-label="房間／主播">
                       <div className="flex flex-col gap-0.5">
-                        <span
-                          className="text-sm font-medium"
+                        <Link
+                          to={`/history/streamer/${item.room_id}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="w-fit text-sm font-medium no-underline hover:underline"
                           style={{ color: 'var(--text-primary)' }}
+                          title="查看該主播專屬歷史頁"
                         >
                           {item.user_name || '未知主播'}
-                        </span>
+                        </Link>
                         <div className="flex items-center gap-1.5 text-xs">
                           <span
                             className="font-mono-num"
@@ -333,6 +339,15 @@ export function HistorySessionsTable({
                               title={item.is_transcoded ? 'Bilibili 二壓轉碼串流' : undefined}
                             >
                               {formatQualityLabel(item.quality_number, item.is_transcoded)}
+                            </span>
+                          )}
+                          {(item.title_history?.length ?? 0) > 1 && (
+                            <span
+                              className="rounded px-1.5 py-0.5 text-[11px] font-medium"
+                              style={{ background: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+                              title={item.title_history!.map((t) => t.title).join(' → ')}
+                            >
+                              改過 {item.title_history!.length - 1} 次標題
                             </span>
                           )}
                         </div>

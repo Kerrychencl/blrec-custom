@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { ExternalLink, Scissors, ScrollText } from 'lucide-react';
+import { ExternalLink, History, Scissors, ScrollText } from 'lucide-react';
 import { BiliImage } from './BiliImage';
 import { isTaskPostprocessing, PostprocessProgress } from './PostprocessProgress';
 import { TaskCardMenu } from './TaskCardMenu';
@@ -146,6 +146,15 @@ export function TaskCard({
             >
               <ScrollText aria-hidden="true" className="h-4 w-4" />
             </button>
+            <Link
+              to={`/history/streamer/${room.room_id}`}
+              title="查看該主播歷史紀錄"
+              aria-label={`查看 ${user.name} 歷史紀錄`}
+              className="flex h-7 w-7 items-center justify-center rounded no-underline transition-colors hover:bg-[var(--bg-hover)]"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <History aria-hidden="true" className="h-4 w-4" />
+            </Link>
             <TaskCardMenu
               task={task}
               busy={busy}
@@ -351,6 +360,16 @@ export function TaskCard({
             <ScrollText aria-hidden="true" className="h-3.5 w-3.5" />
             日誌
           </button>
+          <Link
+            to={`/history/streamer/${room.room_id}`}
+            title={`查看 ${user.name} 專屬歷史紀錄`}
+            aria-label={`查看 ${user.name} 歷史紀錄`}
+            className="flex h-7 items-center gap-1 rounded px-2 text-xs font-medium no-underline transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <History aria-hidden="true" className="h-3.5 w-3.5" />
+            歷史
+          </Link>
           <Link
             to={`/tasks/${room.room_id}`}
             className="flex h-7 items-center rounded px-2 text-xs font-medium no-underline transition-colors hover:bg-[var(--bg-hover)]"

@@ -8,6 +8,7 @@ import { HistoryPage } from './pages/HistoryPage';
 import { InspectorPage } from './pages/InspectorPage';
 import { LogsPage } from './pages/LogsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { StreamerHistoryPage } from './pages/StreamerHistoryPage';
 import { TaskDetailPage } from './pages/TaskDetailPage';
 import { TasksPage } from './pages/TasksPage';
 
@@ -22,6 +23,7 @@ export function App() {
                 <Route path="/tasks" element={<TasksPage />} />
                 <Route path="/tasks/:roomId" element={<TaskDetailPage />} />
                 <Route path="/history" element={<HistoryPage />} />
+                <Route path="/history/streamer/:roomId" element={<StreamerHistoryPage />} />
                 <Route path="/inspector" element={<InspectorPage />} />
                 <Route path="/logs" element={<LogsPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
