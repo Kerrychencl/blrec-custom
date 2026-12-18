@@ -4,12 +4,13 @@ import aiohttp
 from jsonpath import jsonpath
 
 from ..exception import NotFoundError
+from ..utils.url import is_transcoded_stream_url
 from .api import WebApi
 from .exceptions import ApiRequestError
 from .net import connector, timeout
 from .typing import QualityNumber, ResponseData, StreamCodec, StreamFormat
 
-__all__ = 'room_init', 'ensure_room_id'
+__all__ = 'room_init', 'ensure_room_id', 'is_transcoded_stream_url'
 
 
 async def room_init(room_id: int) -> ResponseData:

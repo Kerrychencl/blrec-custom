@@ -4,10 +4,11 @@ import os
 import sqlite3
 import time
 from contextlib import suppress
-from typing import Dict
+from typing import Dict, List, Tuple
 
 __all__ = (
     'backup_corrupt_db',
+    'cleanup_empty_ghost_files_on_conn',
     'compact_and_prune_on_conn',
     'recover_on_conn',
 )
@@ -41,6 +42,40 @@ def recover_on_conn(conn: sqlite3.Connection, reason: str) -> int:
         (reason,),
     )
     return int(cur.rowcount or 0)
+
+
+def cleanup_empty_ghost_files_on_conn(
+    conn: sqlite3.Connection, *, max_ghost_size: int = 8192
+) -> Tuple[int, Dict[int, int]]:
+    rows = conn.execute(
+        """
+        SELECT id, session_id, source_path, result_path, file_size
+        FROM recording_session_files
+        WHERE LOWER(source_path) LIKE '%.m4s' AND file_size <= ?
+        """,
+        (int(max_ghost_size),),
+    ).fetchall()
+
+    delete_ids: List[Tuple[int]] = []
+    affected_sessions: Dict[int, int] = {}
+    for row in rows:
+        src = str(row['source_path'] or '').strip()
+        res = str(row['result_path'] or '').strip()
+        src_exists = bool(src) and os.path.exists(src)
+        res_exists = bool(res) and os.path.exists(res)
+        if not src_exists and not res_exists:
+            delete_ids.append((int(row['id']),))
+            sid = int(row['session_id'])
+            affected_sessions[sid] = affected_sessions.get(sid, 0) + max(
+                0, int(row['file_size'] or 0)
+            )
+
+    if delete_ids:
+        conn.executemany(
+            'DELETE FROM recording_session_files WHERE id = ?',
+            delete_ids,
+        )
+    return len(delete_ids), affected_sessions
 
 
 def compact_and_prune_on_conn(

@@ -1,10 +1,35 @@
 import re
 from typing import Literal, Optional
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import parse_qs, urlparse, urlsplit, urlunparse
 
 import requests
 
 _URL_QUERY_RE = re.compile(r'(https?://[^\s\'"\)]+?)\?[^\s\'"\)]+')
+_TRANSCODED_PATH_RE = re.compile(
+    r'_(?:bluray|minihevc|prohevc|hevc)(?=/|\.|$)', re.IGNORECASE
+)
+_TRANSCODED_SUFFIX_TOKENS = ('bluray', 'minihevc', 'prohevc', 'hevc')
+
+
+def is_transcoded_stream_url(url: str) -> bool:
+    if not url or not isinstance(url, str):
+        return False
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return False
+    if _TRANSCODED_PATH_RE.search(parts.path or ''):
+        return True
+    if parts.query:
+        qs = parse_qs(parts.query, keep_blank_values=False)
+        for key, values in qs.items():
+            if key.lower() != 'suffix':
+                continue
+            for val in values:
+                val_lower = val.lower()
+                if any(tok in val_lower for tok in _TRANSCODED_SUFFIX_TOKENS):
+                    return True
+    return False
 
 
 def ensure_scheme(url: str, scheme: Literal['http', 'https']) -> str:

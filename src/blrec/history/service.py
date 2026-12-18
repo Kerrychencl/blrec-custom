@@ -20,11 +20,13 @@ from ..event import (
     VideoFileCreatedEvent,
 )
 from ..event.typing import Event
+from ..utils.url import is_transcoded_stream_url
 from .store import HistoryStore, normalize_source_key
 
 __all__ = ('HistoryService',)
 
 _DEFAULT_SAMPLE_INTERVAL_SEC: Final[float] = 5.0
+_EMPTY_M4S_DISCARDED_MARKER: Final[str] = 'empty 0-second m4s'
 _FALSE_VALUES: Final = frozenset({'0', 'false', 'off', 'no'})
 _TRUE_VALUES: Final = frozenset({'1', 'true', 'yes', 'on'})
 
@@ -87,6 +89,9 @@ class _ActiveSessionState:
     lost_segments: int = 0
     lost_duration_sec: float = 0.0
     files: Dict[str, int] = field(default_factory=dict)
+    quality_number: int = 0
+    is_transcoded: bool = False
+    stream_format: str = ''
 
     @property
     def avg_dl_rate(self) -> float:
@@ -152,6 +157,11 @@ class HistoryService:
             logger.warning(
                 f'Recovered {recovered} unfinished recording session(s) '
                 'as interrupted from previous run'
+            )
+        cleaned_ghosts = self._store.cleanup_empty_ghost_files()
+        if cleaned_ghosts > 0:
+            logger.info(
+                f'Cleaned up {cleaned_ghosts} empty .m4s ghost file record(s) from history'
             )
         self._subscription = EventCenter.get_instance().events.subscribe(self._on_event)
         self._running = True
@@ -229,6 +239,26 @@ class HistoryService:
                 area_name = str(getattr(fallback_room_info, 'area_name', '') or '')
         return user_name, title, area_name
 
+    def _get_room_stream_meta(self, room_id: int) -> Tuple[int, bool, str]:
+        quality_number = 0
+        is_transcoded = False
+        stream_format = ''
+        if self._task_manager is not None:
+            with suppress(Exception):
+                task_data = self._task_manager.get_task_data(room_id)
+                task_status = getattr(task_data, 'task_status', None)
+                if task_status is not None:
+                    quality_number = max(
+                        0, int(getattr(task_status, 'real_quality_number', 0) or 0)
+                    )
+                    stream_url = str(getattr(task_status, 'stream_url', '') or '')
+                    is_transcoded = bool(
+                        getattr(task_status, 'is_transcoded', False)
+                    ) or is_transcoded_stream_url(stream_url)
+                    raw_fmt = getattr(task_status, 'real_stream_format', '')
+                    stream_format = str(getattr(raw_fmt, 'value', raw_fmt) or '')
+        return quality_number, is_transcoded, stream_format
+
     def _start_active_session_locked(
         self,
         room_id: int,
@@ -237,6 +267,9 @@ class HistoryService:
         title: str = '',
         area_name: str = '',
         now: Optional[float] = None,
+        quality_number: int = 0,
+        is_transcoded: bool = False,
+        stream_format: str = '',
     ) -> _ActiveSessionState:
         ts = float(now) if now is not None else time.time()
         existing = self._active_sessions.pop(room_id, None)
@@ -258,14 +291,23 @@ class HistoryService:
                 stall_restart_count=existing.stall_restart_count,
                 lost_segments=existing.lost_segments,
                 lost_duration_sec=existing.lost_duration_sec,
+                quality_number=existing.quality_number,
+                is_transcoded=existing.is_transcoded,
+                stream_format=existing.stream_format,
             )
 
+        qn = max(0, int(quality_number or 0))
+        transcoded = bool(is_transcoded)
+        fmt = str(stream_format or '')
         session_id = self._store.start_session(
             room_id=room_id,
             user_name=user_name,
             title=title,
             area_name=area_name,
             started_at=ts,
+            quality_number=qn,
+            is_transcoded=transcoded,
+            stream_format=fmt,
         )
         state = _ActiveSessionState(
             session_id=session_id,
@@ -275,6 +317,9 @@ class HistoryService:
             area_name=area_name,
             started_at=ts,
             last_heartbeat_at=ts,
+            quality_number=qn,
+            is_transcoded=transcoded,
+            stream_format=fmt,
         )
         self._active_sessions[room_id] = state
         return state
@@ -287,18 +332,26 @@ class HistoryService:
         title: str = '',
         area_name: str = '',
         now: Optional[float] = None,
+        quality_number: int = 0,
+        is_transcoded: bool = False,
+        stream_format: str = '',
     ) -> _ActiveSessionState:
         state = self._active_sessions.get(room_id)
         if state is not None:
             return state
         if not user_name and not title and not area_name:
             user_name, title, area_name = self._get_room_meta(room_id)
+        if not quality_number and not is_transcoded and not stream_format:
+            quality_number, is_transcoded, stream_format = self._get_room_stream_meta(room_id)
         return self._start_active_session_locked(
             room_id,
             user_name=user_name,
             title=title,
             area_name=area_name,
             now=now,
+            quality_number=quality_number,
+            is_transcoded=is_transcoded,
+            stream_format=stream_format,
         )
 
     def _on_event(self, event: Event) -> None:
@@ -309,12 +362,16 @@ class HistoryService:
                 room_info = event.data.room_info
                 room_id = int(room_info.room_id)
                 user_name, title, area_name = self._get_room_meta(room_id, room_info)
+                qn, transcoded, fmt = self._get_room_stream_meta(room_id)
                 with self._state_lock:
                     self._start_active_session_locked(
                         room_id,
                         user_name=user_name,
                         title=title,
                         area_name=area_name,
+                        quality_number=qn,
+                        is_transcoded=transcoded,
+                        stream_format=fmt,
                     )
             elif isinstance(event, VideoFileCreatedEvent):
                 room_id = int(event.data.room_id)
@@ -364,6 +421,7 @@ class HistoryService:
                         td = self._task_manager.get_task_data(room_id)
                         rec_total = max(0, int(getattr(td.task_status, 'rec_total', 0) or 0))
                 health = self._get_room_health(room_id)
+                qn, transcoded, fmt = self._get_room_stream_meta(room_id)
                 with self._state_lock:
                     state = self._active_sessions.pop(room_id, None)
                     if state is None:
@@ -387,9 +445,29 @@ class HistoryService:
                         stall_restart_count=max(state.stall_restart_count, health['stall_restart_count']),
                         lost_segments=max(state.lost_segments, health['lost_segments']),
                         lost_duration_sec=max(state.lost_duration_sec, health['lost_duration_sec']),
+                        quality_number=qn or state.quality_number,
+                        is_transcoded=state.is_transcoded or transcoded,
+                        stream_format=fmt or state.stream_format,
                     )
         except Exception as exc:
             logger.debug(f'HistoryService failed to handle event {type(event).__name__}: {repr(exc)}')
+
+    def remove_session_file(self, room_id: int, source_path: str) -> None:
+        if not self._enabled or not source_path:
+            return
+        source_key = normalize_source_key(source_path)
+        with self._state_lock:
+            state = self._active_sessions.get(int(room_id))
+            if state is not None and source_key in state.files:
+                removed_size = max(0, int(state.files.pop(source_key, 0) or 0))
+                if state.files:
+                    state.total_size = max(
+                        sum(state.files.values()),
+                        max(0, state.total_size - removed_size),
+                    )
+                else:
+                    state.total_size = max(0, state.total_size - removed_size)
+        self._store.remove_session_file(room_id, source_path)
 
     def on_postprocess_item_updated(self, item: Any) -> None:
         if not self._enabled or item is None:
@@ -401,6 +479,10 @@ class HistoryService:
             pp_status = str(getattr(item, 'status', 'none') or 'none')
             result_path = str(getattr(item, 'result_path', '') or '')
             error = str(getattr(item, 'error', '') or '')
+            if pp_status == 'skipped' and _EMPTY_M4S_DISCARDED_MARKER in error.lower():
+                room_id = int(getattr(item, 'room_id', 0) or 0)
+                self.remove_session_file(room_id, source_path)
+                return
             updated_at = float(getattr(item, 'updated_at', 0.0) or time.time())
             file_size = 0
             if pp_status == 'completed' and result_path:
@@ -468,12 +550,23 @@ class HistoryService:
                 title = str(getattr(room_info, 'title', '') or '')
                 area_name = str(getattr(room_info, 'area_name', '') or '')
 
+                qn = max(0, int(getattr(task_status, 'real_quality_number', 0) or 0))
+                stream_url = str(getattr(task_status, 'stream_url', '') or '')
+                transcoded = bool(
+                    getattr(task_status, 'is_transcoded', False)
+                ) or is_transcoded_stream_url(stream_url)
+                raw_fmt = getattr(task_status, 'real_stream_format', '')
+                stream_format = str(getattr(raw_fmt, 'value', raw_fmt) or '')
+
                 state = self._ensure_active_session_locked(
                     room_id,
                     user_name=user_name,
                     title=title,
                     area_name=area_name,
                     now=ts,
+                    quality_number=qn,
+                    is_transcoded=transcoded,
+                    stream_format=stream_format,
                 )
 
                 dl_rate = max(0.0, float(getattr(task_status, 'dl_rate', 0.0) or 0.0))
@@ -487,6 +580,12 @@ class HistoryService:
                     state.title = title
                 if area_name:
                     state.area_name = area_name
+                if qn > 0:
+                    state.quality_number = qn
+                if transcoded:
+                    state.is_transcoded = True
+                if stream_format:
+                    state.stream_format = stream_format
                 state.total_size = max(state.total_size, rec_total, sum(state.files.values()))
                 state.dl_rate_sum += dl_rate
                 state.rec_rate_sum += rec_rate
@@ -517,6 +616,9 @@ class HistoryService:
                         'stall_restart_count': state.stall_restart_count,
                         'lost_segments': state.lost_segments,
                         'lost_duration_sec': state.lost_duration_sec,
+                        'quality_number': state.quality_number,
+                        'is_transcoded': state.is_transcoded,
+                        'stream_format': state.stream_format,
                     }
                 )
                 metric_rows.append(

@@ -58,7 +58,10 @@ CREATE TABLE IF NOT EXISTS recording_sessions (
     reconnect_count INTEGER NOT NULL DEFAULT 0,
     stall_restart_count INTEGER NOT NULL DEFAULT 0,
     lost_segments INTEGER NOT NULL DEFAULT 0,
-    lost_duration_sec REAL NOT NULL DEFAULT 0
+    lost_duration_sec REAL NOT NULL DEFAULT 0,
+    quality_number INTEGER NOT NULL DEFAULT 0,
+    is_transcoded INTEGER NOT NULL DEFAULT 0,
+    stream_format TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_recording_sessions_started_at
     ON recording_sessions (started_at DESC);
@@ -299,6 +302,9 @@ def _session_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     stall_restart_count = max(0, int(_row_col(row, 'stall_restart_count', 0)))
     lost_segments = max(0, int(_row_col(row, 'lost_segments', 0)))
     lost_duration_sec = round(max(0.0, float(_row_col(row, 'lost_duration_sec', 0.0))), 3)
+    quality_number_raw = max(0, int(_row_col(row, 'quality_number', 0) or 0))
+    is_transcoded = bool(_row_col(row, 'is_transcoded', 0))
+    stream_format = str(_row_col(row, 'stream_format', '') or '')
     health_status, health_summary = _summarize_session_health(
         status=status,
         is_interrupted=is_interrupted,
@@ -336,6 +342,9 @@ def _session_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         'lost_duration_sec': lost_duration_sec,
         'health_status': health_status,
         'health_summary': health_summary,
+        'quality_number': (quality_number_raw if quality_number_raw else None),
+        'is_transcoded': is_transcoded,
+        'stream_format': stream_format,
     }
 
 

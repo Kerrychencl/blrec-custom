@@ -42,7 +42,10 @@ __all__ = (
     'PostprocessorEventListener',
     'PostprocessorStatus',
     'DeleteStrategy',
+    'EMPTY_M4S_DISCARDED_REASON',
 )
+
+EMPTY_M4S_DISCARDED_REASON: Final[str] = 'Empty 0-second m4s output discarded'
 
 DISPLAY_PROGRESS = bool(os.environ.get('BLREC_PROGRESS'))
 _T = TypeVar('_T')
@@ -103,6 +106,7 @@ class Postprocessor(
         self._completed_files: List[str] = []
         self._queued_paths: Dict[str, int] = {}
         self._last_failure_reason: Optional[str] = None
+        self._last_empty_output: bool = False
 
     @property
     def recorder(self) -> Recorder:
@@ -216,6 +220,7 @@ class Postprocessor(
         async with self._worker_semaphore:
             self._logger.debug(f'Postprocessing... {video_path}')
             self._last_failure_reason = None
+            self._last_empty_output = False
             if not os.path.isfile(video_path):
                 self._logger.warning(f"Source file missing before postprocessing, skipping: '{video_path}'")
                 if self._queue_store is not None:
@@ -238,6 +243,16 @@ class Postprocessor(
                     result_path = await self._process_m4s(video_path)
                 else:
                     result_path = video_path
+
+                if self._last_empty_output:
+                    with suppress(ValueError):
+                        self._completed_files.remove(video_path)
+                    if self._queue_store is not None:
+                        with suppress(Exception):
+                            self._queue_store.mark_skipped(
+                                video_path, EMPTY_M4S_DISCARDED_REASON
+                            )
+                    return
 
                 if self._queue_store is not None:
                     with suppress(Exception):
@@ -306,6 +321,7 @@ class Postprocessor(
                 await self._discard_m4s_sources(video_path)
                 if os.path.isfile(xml_path := danmaku_path(video_path)):
                     await discard_file(xml_path, 'DEBUG')
+                self._last_empty_output = True
             return result_path
 
         if remux_result.is_failed():

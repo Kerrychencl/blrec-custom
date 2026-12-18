@@ -6,7 +6,7 @@ import { TaskCardMenu } from './TaskCardMenu';
 import {
   formatBytes,
   formatDuration,
-  formatQuality,
+  formatQualityLabel,
   formatRate,
   formatRunningStatus,
   formatStreamFormat,
@@ -229,8 +229,20 @@ export function TaskCard({
           <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" style={{ color: 'var(--text-muted)' }}>
             <span className="font-mono-num">#{room.room_id}</span>
             {st.real_quality_number && (
-              <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                {formatQuality(st.real_quality_number)}
+              <span
+                className={
+                  st.is_transcoded
+                    ? 'rounded px-1.5 py-0.5 font-semibold'
+                    : 'font-semibold'
+                }
+                style={
+                  st.is_transcoded
+                    ? { background: 'var(--warn-soft)', color: 'var(--warn)' }
+                    : { color: 'var(--text-primary)' }
+                }
+                title={st.is_transcoded ? 'Bilibili 二壓轉碼串流' : undefined}
+              >
+                {formatQualityLabel(st.real_quality_number, st.is_transcoded)}
               </span>
             )}
             {st.real_stream_format && (

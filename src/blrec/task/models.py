@@ -41,6 +41,7 @@ class TaskStatus:
     postprocessor_status: PostprocessorStatus = PostprocessorStatus.WAITING
     postprocessing_path: Optional[str] = None
     postprocessing_progress: Optional[Progress] = None
+    is_transcoded: bool = False
 
 
 @attr.s(auto_attribs=True, slots=True, frozen=True)

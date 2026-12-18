@@ -115,6 +115,9 @@ class HistoryStore:
             ('stall_restart_count', 'INTEGER NOT NULL DEFAULT 0'),
             ('lost_segments', 'INTEGER NOT NULL DEFAULT 0'),
             ('lost_duration_sec', 'REAL NOT NULL DEFAULT 0'),
+            ('quality_number', 'INTEGER NOT NULL DEFAULT 0'),
+            ('is_transcoded', 'INTEGER NOT NULL DEFAULT 0'),
+            ('stream_format', "TEXT NOT NULL DEFAULT ''"),
         )
         for col_name, col_ddl in migrations:
             if col_name not in existing_cols:
@@ -169,6 +172,9 @@ class HistoryStore:
         title: str = '',
         area_name: str = '',
         started_at: Optional[float] = None,
+        quality_number: Optional[int] = None,
+        is_transcoded: bool = False,
+        stream_format: str = '',
     ) -> int:
         ts = float(started_at) if started_at is not None else time.time()
         with self._id_lock:
@@ -186,6 +192,9 @@ class HistoryStore:
                         'area_name': str(area_name or ''),
                         'started_at': ts,
                         'last_heartbeat_at': ts,
+                        'quality_number': max(0, int(quality_number or 0)),
+                        'is_transcoded': 1 if is_transcoded else 0,
+                        'stream_format': str(stream_format or ''),
                     },
                 )
             )
@@ -215,6 +224,9 @@ class HistoryStore:
         stall_restart_count: int = 0,
         lost_segments: int = 0,
         lost_duration_sec: float = 0.0,
+        quality_number: Optional[int] = None,
+        is_transcoded: bool = False,
+        stream_format: str = '',
     ) -> None:
         if self._closed:
             return
@@ -240,6 +252,9 @@ class HistoryStore:
                     'stall_restart_count': max(0, int(stall_restart_count)),
                     'lost_segments': max(0, int(lost_segments)),
                     'lost_duration_sec': max(0.0, float(lost_duration_sec)),
+                    'quality_number': max(0, int(quality_number or 0)),
+                    'is_transcoded': 1 if is_transcoded else 0,
+                    'stream_format': str(stream_format or ''),
                 },
             )
         )
@@ -326,6 +341,19 @@ class HistoryStore:
             )
         )
 
+    def remove_session_file(self, room_id: int, source_path: str) -> None:
+        if self._closed or not source_path:
+            return
+        self._queue.put(
+            (
+                'remove_file',
+                {
+                    'room_id': int(room_id),
+                    'source_key': normalize_source_key(source_path),
+                },
+            )
+        )
+
     def record_metrics(
         self,
         rows: Sequence[Tuple[Any, ...]],
@@ -368,6 +396,10 @@ class HistoryStore:
         self, reason: str = '程式異常中止或未正常結束'
     ) -> int:
         res = self._submit_sync('_recover', {'reason': str(reason)})
+        return int(res or 0)
+
+    def cleanup_empty_ghost_files(self) -> int:
+        res = self._submit_sync('_cleanup_ghost_files', {})
         return int(res or 0)
 
     def compact_and_prune(self, now: Optional[float] = None) -> Dict[str, int]:
@@ -435,7 +467,13 @@ class HistoryStore:
                     continue
 
                 batch: List[Tuple[str, Any]] = [first_item]
-                immediate = first_item[0] in ('_flush', '_stop', '_recover', '_compact')
+                immediate = first_item[0] in (
+                    '_flush',
+                    '_stop',
+                    '_recover',
+                    '_compact',
+                    '_cleanup_ghost_files',
+                )
                 if not immediate:
                     deadline = time.monotonic() + self._flush_window_sec
                     while len(batch) < self._max_batch_ops:
@@ -447,7 +485,13 @@ class HistoryStore:
                         except queue.Empty:
                             continue
                         batch.append(nxt)
-                        if nxt[0] in ('_flush', '_stop', '_recover', '_compact'):
+                        if nxt[0] in (
+                            '_flush',
+                            '_stop',
+                            '_recover',
+                            '_compact',
+                            '_cleanup_ghost_files',
+                        ):
                             break
 
                 flush_events: List[threading.Event] = []
@@ -460,7 +504,7 @@ class HistoryStore:
                                 stop_requested = True
                             elif op == '_flush':
                                 flush_events.append(payload)
-                            elif op in ('_recover', '_compact'):
+                            elif op in ('_recover', '_compact', '_cleanup_ghost_files'):
                                 p_arg, box, done = payload
                                 sync_callbacks.append((op, p_arg, box, done))
                                 try:
@@ -473,6 +517,10 @@ class HistoryStore:
                                             conn, p_arg['now']
                                         )
                                         last_compaction = time.monotonic()
+                                    elif op == '_cleanup_ghost_files':
+                                        box['result'] = self._cleanup_empty_ghost_files_on_conn(
+                                            conn
+                                        )
                                 except Exception as exc:
                                     box['error'] = exc
                             else:
@@ -502,8 +550,9 @@ class HistoryStore:
                 """
                 INSERT OR REPLACE INTO recording_sessions (
                     id, room_id, user_name, title, area_name,
-                    started_at, last_heartbeat_at, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'recording')
+                    started_at, last_heartbeat_at, status,
+                    quality_number, is_transcoded, stream_format
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'recording', ?, ?, ?)
                 """,
                 (
                     payload['id'],
@@ -513,6 +562,9 @@ class HistoryStore:
                     payload['area_name'],
                     payload['started_at'],
                     payload['last_heartbeat_at'],
+                    int(payload.get('quality_number', 0) or 0),
+                    1 if payload.get('is_transcoded') else 0,
+                    str(payload.get('stream_format') or ''),
                 ),
             )
             return
@@ -535,7 +587,10 @@ class HistoryStore:
                     reconnect_count = MAX(reconnect_count, ?),
                     stall_restart_count = MAX(stall_restart_count, ?),
                     lost_segments = MAX(lost_segments, ?),
-                    lost_duration_sec = MAX(lost_duration_sec, ?)
+                    lost_duration_sec = MAX(lost_duration_sec, ?),
+                    quality_number = CASE WHEN ? > 0 THEN ? ELSE quality_number END,
+                    is_transcoded = CASE WHEN ? > 0 THEN 1 ELSE is_transcoded END,
+                    stream_format = CASE WHEN ? != '' THEN ? ELSE stream_format END
                 WHERE id = ? AND status = 'recording'
                 """,
                 [
@@ -557,6 +612,11 @@ class HistoryStore:
                         int(u.get('stall_restart_count', 0)),
                         int(u.get('lost_segments', 0)),
                         float(u.get('lost_duration_sec', 0.0)),
+                        max(0, int(u.get('quality_number', 0) or 0)),
+                        max(0, int(u.get('quality_number', 0) or 0)),
+                        1 if u.get('is_transcoded') else 0,
+                        str(u.get('stream_format') or ''),
+                        str(u.get('stream_format') or ''),
                         u['session_id'],
                     )
                     for u in payload
@@ -584,7 +644,10 @@ class HistoryStore:
                     reconnect_count = MAX(reconnect_count, ?),
                     stall_restart_count = MAX(stall_restart_count, ?),
                     lost_segments = MAX(lost_segments, ?),
-                    lost_duration_sec = MAX(lost_duration_sec, ?)
+                    lost_duration_sec = MAX(lost_duration_sec, ?),
+                    quality_number = CASE WHEN ? > 0 THEN ? ELSE quality_number END,
+                    is_transcoded = CASE WHEN ? > 0 THEN 1 ELSE is_transcoded END,
+                    stream_format = CASE WHEN ? != '' THEN ? ELSE stream_format END
                 WHERE id = ?
                 """,
                 (
@@ -607,6 +670,11 @@ class HistoryStore:
                     int(payload.get('stall_restart_count', 0)),
                     int(payload.get('lost_segments', 0)),
                     float(payload.get('lost_duration_sec', 0.0)),
+                    max(0, int(payload.get('quality_number', 0) or 0)),
+                    max(0, int(payload.get('quality_number', 0) or 0)),
+                    1 if payload.get('is_transcoded') else 0,
+                    str(payload.get('stream_format') or ''),
+                    str(payload.get('stream_format') or ''),
                     payload['id'],
                 ),
             )
@@ -716,6 +784,28 @@ class HistoryStore:
             )
             return
 
+        if op == 'remove_file':
+            row = conn.execute(
+                'SELECT session_id, file_size FROM recording_session_files WHERE source_key = ?',
+                (payload['source_key'],),
+            ).fetchone()
+            if not row:
+                return
+            session_id = int(row['session_id'])
+            removed_size = max(0, int(row['file_size'] or 0))
+            conn.execute(
+                'DELETE FROM recording_session_files WHERE source_key = ?',
+                (payload['source_key'],),
+            )
+            self._refresh_session_file_aggregates_on_conn(
+                conn,
+                session_id,
+                refresh_postprocess=True,
+                recompute_total_size=True,
+                removed_bytes=removed_size,
+            )
+            return
+
         if op == 'insert_metrics':
             conn.executemany(
                 """
@@ -734,6 +824,8 @@ class HistoryStore:
         session_id: int,
         *,
         refresh_postprocess: bool = False,
+        recompute_total_size: bool = False,
+        removed_bytes: int = 0,
     ) -> None:
         rows = conn.execute(
             """
@@ -746,7 +838,49 @@ class HistoryStore:
         ).fetchall()
         file_count = len(rows)
         files_total_size = sum(int(r['file_size'] or 0) for r in rows)
-        if refresh_postprocess:
+        if recompute_total_size:
+            pp_status, pp_summary = _summarize_postprocess_files(rows)
+            if file_count == 0:
+                conn.execute(
+                    """
+                    UPDATE recording_sessions
+                    SET
+                        file_count = 0,
+                        total_size = CASE
+                            WHEN status = 'recording' THEN MAX(0, total_size - ?)
+                            ELSE 0
+                        END,
+                        postprocess_status = ?,
+                        postprocess_summary = ?
+                    WHERE id = ?
+                    """,
+                    (max(0, int(removed_bytes)), pp_status, pp_summary, session_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE recording_sessions
+                    SET
+                        file_count = ?,
+                        total_size = CASE
+                            WHEN ? > 0 THEN ?
+                            ELSE MAX(0, total_size - ?)
+                        END,
+                        postprocess_status = ?,
+                        postprocess_summary = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        file_count,
+                        files_total_size,
+                        files_total_size,
+                        max(0, int(removed_bytes)),
+                        pp_status,
+                        pp_summary,
+                        session_id,
+                    ),
+                )
+        elif refresh_postprocess:
             pp_status, pp_summary = _summarize_postprocess_files(rows)
             conn.execute(
                 """
@@ -774,6 +908,18 @@ class HistoryStore:
 
     def _recover_on_conn(self, conn: sqlite3.Connection, reason: str) -> int:
         return _maintenance.recover_on_conn(conn, reason)
+
+    def _cleanup_empty_ghost_files_on_conn(self, conn: sqlite3.Connection) -> int:
+        deleted_count, affected_sessions = _maintenance.cleanup_empty_ghost_files_on_conn(conn)
+        for session_id, removed_bytes in affected_sessions.items():
+            self._refresh_session_file_aggregates_on_conn(
+                conn,
+                session_id,
+                refresh_postprocess=True,
+                recompute_total_size=True,
+                removed_bytes=removed_bytes,
+            )
+        return deleted_count
 
     def _compact_and_prune_on_conn(
         self, conn: sqlite3.Connection, now: float
