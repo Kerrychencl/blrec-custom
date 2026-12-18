@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import os
 import sqlite3
@@ -59,9 +60,15 @@ CREATE TABLE IF NOT EXISTS recording_sessions (
     stall_restart_count INTEGER NOT NULL DEFAULT 0,
     lost_segments INTEGER NOT NULL DEFAULT 0,
     lost_duration_sec REAL NOT NULL DEFAULT 0,
+    title_history TEXT NOT NULL DEFAULT '[]',
     quality_number INTEGER NOT NULL DEFAULT 0,
     is_transcoded INTEGER NOT NULL DEFAULT 0,
-    stream_format TEXT NOT NULL DEFAULT ''
+    stream_format TEXT NOT NULL DEFAULT '',
+    interacting_users INTEGER,
+    danmu_count INTEGER NOT NULL DEFAULT 0,
+    sc_count INTEGER NOT NULL DEFAULT 0,
+    guard_count INTEGER NOT NULL DEFAULT 0,
+    gift_count INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_recording_sessions_started_at
     ON recording_sessions (started_at DESC);
@@ -293,6 +300,30 @@ def _row_col(row: sqlite3.Row, name: str, default: Any = 0) -> Any:
         return default
 
 
+def _parse_title_history(raw: Any) -> List[Dict[str, Any]]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(str(raw))
+    except Exception:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    out: List[Dict[str, Any]] = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get('title') or '').strip()
+        if not title:
+            continue
+        try:
+            ts = float(item.get('ts') or 0.0)
+        except (TypeError, ValueError):
+            ts = 0.0
+        out.append({'ts': ts, 'title': title})
+    return out
+
+
 def _session_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     status = str(row['status'] or 'recording')
     is_interrupted = bool(row['is_interrupted'])
@@ -305,6 +336,12 @@ def _session_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     quality_number_raw = max(0, int(_row_col(row, 'quality_number', 0) or 0))
     is_transcoded = bool(_row_col(row, 'is_transcoded', 0))
     stream_format = str(_row_col(row, 'stream_format', '') or '')
+    interacting_raw = _row_col(row, 'interacting_users', None)
+    interacting_users = int(interacting_raw) if interacting_raw is not None else None
+    danmu_count = max(0, int(_row_col(row, 'danmu_count', 0) or 0))
+    sc_count = max(0, int(_row_col(row, 'sc_count', 0) or 0))
+    guard_count = max(0, int(_row_col(row, 'guard_count', 0) or 0))
+    gift_count = max(0, int(_row_col(row, 'gift_count', 0) or 0))
     health_status, health_summary = _summarize_session_health(
         status=status,
         is_interrupted=is_interrupted,
@@ -342,9 +379,15 @@ def _session_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         'lost_duration_sec': lost_duration_sec,
         'health_status': health_status,
         'health_summary': health_summary,
+        'title_history': _parse_title_history(_row_col(row, 'title_history', '[]')),
         'quality_number': (quality_number_raw if quality_number_raw else None),
         'is_transcoded': is_transcoded,
         'stream_format': stream_format,
+        'interacting_users': interacting_users,
+        'danmu_count': danmu_count,
+        'sc_count': sc_count,
+        'guard_count': guard_count,
+        'gift_count': gift_count,
     }
 
 

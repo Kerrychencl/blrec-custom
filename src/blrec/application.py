@@ -457,6 +457,100 @@ class Application:
             max_points=max_points,
         )
 
+    def _get_live_streamer_meta(self, room_id: int) -> Dict[str, Any]:
+        meta: Dict[str, Any] = {
+            'user_name': '',
+            'uid': 0,
+            'face': '',
+            'area_name': '',
+            'parent_area_name': '',
+            'live_status': 0,
+        }
+        with suppress(Exception):
+            td = self._task_manager.get_task_data(room_id)
+            meta['user_name'] = str(getattr(td.user_info, 'name', '') or '')
+            meta['uid'] = int(getattr(td.user_info, 'uid', 0) or 0)
+            meta['face'] = str(getattr(td.user_info, 'face', '') or '')
+            meta['area_name'] = str(getattr(td.room_info, 'area_name', '') or '')
+            meta['parent_area_name'] = str(getattr(td.room_info, 'parent_area_name', '') or '')
+            meta['live_status'] = int(getattr(td.room_info, 'live_status', 0) or 0)
+        return meta
+
+    def get_streamer_history(
+        self,
+        room_id: int,
+        *,
+        days: Optional[int] = None,
+        limit: int = 100,
+        offset: int = 0,
+        include_danmaku_stats: bool = True,
+    ) -> Dict[str, Any]:
+        live_meta = self._get_live_streamer_meta(room_id)
+        service = getattr(self, '_history_service', None)
+        if service is None:
+            return {
+                'room_id': int(room_id),
+                'user_name': live_meta['user_name'],
+                'uid': live_meta['uid'],
+                'face': live_meta['face'],
+                'area_name': live_meta['area_name'],
+                'parent_area_name': live_meta['parent_area_name'],
+                'live_status': live_meta['live_status'],
+                'summary': {
+                    'total_sessions': 0,
+                    'finished_count': 0,
+                    'interrupted_count': 0,
+                    'cancelled_count': 0,
+                    'recording_count': 0,
+                    'total_duration_sec': 0.0,
+                    'total_bytes': 0,
+                    'total_danmu': 0,
+                    'avg_interacting_users': None,
+                    'total_unique_interacting_users': None,
+                    'sessions_with_danmaku_xml': 0,
+                    'active_days_365': 0,
+                },
+                'calendar': [],
+                'sessions': [],
+                'total': 0,
+                'limit': limit,
+                'offset': offset,
+            }
+        return service.get_streamer_history(
+            room_id,
+            days=days,
+            limit=limit,
+            offset=offset,
+            include_danmaku_stats=include_danmaku_stats,
+            live_meta=live_meta,
+        )
+
+    def search_streamer_audience(
+        self,
+        room_id: int,
+        *,
+        query: str,
+        limit_per_session: int = 20,
+        max_sessions: int = 100,
+    ) -> Dict[str, Any]:
+        service = getattr(self, '_history_service', None)
+        if service is None:
+            return {
+                'room_id': int(room_id),
+                'query': str(query or '').strip(),
+                'matched_users': [],
+                'total_messages': 0,
+                'matched_session_count': 0,
+                'scanned_session_count': 0,
+                'sessions': [],
+            }
+        return service.search_streamer_audience(
+            room_id,
+            query=query,
+            limit_per_session=limit_per_session,
+            max_sessions=max_sessions,
+        )
+
     def get_postprocess_queue(
         self, *, room_id: Optional[int] = None, status: Optional[str] = None
     ) -> List[Dict[str, Any]]:

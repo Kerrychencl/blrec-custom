@@ -9,11 +9,17 @@ from .schema import (
     _file_row_to_dict,
     _session_row_to_dict,
 )
+from .streamer_queries import (
+    get_streamer_history,
+    search_streamer_audience,
+)
 
 __all__ = (
     'get_session_detail',
+    'get_streamer_history',
     'list_sessions',
     'query_metrics',
+    'search_streamer_audience',
 )
 
 

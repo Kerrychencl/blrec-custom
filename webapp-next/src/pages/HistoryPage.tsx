@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Scale } from 'lucide-react';
 import { api } from '../api/client';
 import { HistorySessionDetailPanel } from '../components/history/HistorySessionDetailPanel';
@@ -21,12 +21,12 @@ import type {
 } from '../types/api';
 
 export function HistoryPage() {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const { notify } = useToast();
 
-  const initialRoom = parseRoomParam(searchParams.get('room'));
+  const legacyRoomId = parseRoomParam(searchParams.get('room'));
 
-  const [roomFilter, setRoomFilter] = useState<number>(initialRoom);
   const [statusFilter, setStatusFilter] = useState<'' | HistorySessionStatus>('');
   const [daysFilter, setDaysFilter] = useState<number>(30);
   const [page, setPage] = useState<number>(0);
@@ -45,25 +45,18 @@ export function HistoryPage() {
   const [failedItems, setFailedItems] = useState<PostprocessFailedItem[]>([]);
   const [retryingKeys, setRetryingKeys] = useState<Set<string>>(() => new Set());
 
-  // Sync URL ?room= changes (e.g., navigating from TaskDetailPage)
+  // Redirect legacy /history?room=<roomId> directly to the unified streamer history page
   useEffect(() => {
-    const paramRoom = parseRoomParam(searchParams.get('room'));
-    setRoomFilter((prev) => {
-      if (prev !== paramRoom) {
-        setPage(0);
-        setSelectedSessionId(null);
-        setSessionDetail(null);
-        return paramRoom;
-      }
-      return prev;
-    });
-  }, [searchParams]);
+    if (legacyRoomId > 0) {
+      navigate(`/history/streamer/${legacyRoomId}`, { replace: true });
+    }
+  }, [legacyRoomId, navigate]);
 
   const loadSessions = useCallback(async () => {
+    if (legacyRoomId > 0) return;
     setSessionsLoading(true);
     try {
       const res = await api.getHistorySessions({
-        room_id: roomFilter > 0 ? roomFilter : undefined,
         status: statusFilter || undefined,
         days: daysFilter > 0 ? daysFilter : undefined,
         limit: PAGE_SIZE,
@@ -75,13 +68,14 @@ export function HistoryPage() {
     } finally {
       setSessionsLoading(false);
     }
-  }, [roomFilter, statusFilter, daysFilter, page, notify]);
+  }, [legacyRoomId, statusFilter, daysFilter, page, notify]);
 
   const loadMetrics = useCallback(async () => {
+    if (legacyRoomId > 0) return;
     setMetricsLoading(true);
     try {
       const res = await api.getHistoryMetrics({
-        room_id: roomFilter,
+        room_id: 0,
         hours: rangeHours,
         max_points: 240,
       });
@@ -91,7 +85,7 @@ export function HistoryPage() {
     } finally {
       setMetricsLoading(false);
     }
-  }, [roomFilter, rangeHours, notify]);
+  }, [legacyRoomId, rangeHours, notify]);
 
   const loadSessionDetail = useCallback(
     async (sessionId: number) => {
@@ -137,18 +131,10 @@ export function HistoryPage() {
     }
   }, [selectedSessionId, loadSessionDetail]);
 
-  const handleRoomChange = (nextRoomId: number) => {
-    setRoomFilter(nextRoomId);
-    setPage(0);
-    setSelectedSessionId(null);
-    setSessionDetail(null);
-    const next = new URLSearchParams(searchParams);
+  const handleNavigateStreamer = (nextRoomId: number) => {
     if (nextRoomId > 0) {
-      next.set('room', String(nextRoomId));
-    } else {
-      next.delete('room');
+      navigate(`/history/streamer/${nextRoomId}`);
     }
-    setSearchParams(next, { replace: true });
   };
 
   const handleStatusChange = (nextStatus: '' | HistorySessionStatus) => {
@@ -251,19 +237,8 @@ export function HistoryPage() {
     }
   };
 
-  const rooms = useMemo(() => {
-    const list = sessionsData?.rooms ?? [];
-    if (roomFilter > 0 && !list.some((r) => r.room_id === roomFilter)) {
-      return [{ room_id: roomFilter, user_name: '' }, ...list];
-    }
-    return list;
-  }, [sessionsData?.rooms, roomFilter]);
-
-  const currentRoomLabel = useMemo(() => {
-    if (roomFilter <= 0) return '全站總計';
-    const found = rooms.find((r) => r.room_id === roomFilter);
-    return found?.user_name ? `${found.user_name} (#${roomFilter})` : `房間 #${roomFilter}`;
-  }, [roomFilter, rooms]);
+  const rooms = sessionsData?.rooms ?? [];
+  const currentRoomLabel = '全站總計';
 
   const summary = sessionsData?.summary ?? {
     total_sessions: 0,
@@ -304,13 +279,17 @@ export function HistoryPage() {
     (sessionDetail.is_interrupted || sessionDetail.status === 'interrupted');
   const isAnyLoading = sessionsLoading || (isSingleSessionMode ? detailLoading : metricsLoading);
 
+  if (legacyRoomId > 0) {
+    return null;
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-lg font-bold tracking-tight">錄製歷史</h1>
+          <h1 className="text-lg font-bold tracking-tight">全站錄製歷史</h1>
           <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            檢視各場錄製摘要、過程體檢狀態與下載／寫入速率曲線
+            檢視全站錄製摘要、過程體檢狀態與下載／寫入速率曲線，點擊主播名稱可進入專屬歷史頁
           </p>
         </div>
         <Link
@@ -353,9 +332,8 @@ export function HistoryPage() {
       <HistorySessionsTable
         statusFilter={statusFilter}
         onStatusChange={handleStatusChange}
-        roomFilter={roomFilter}
-        onRoomChange={handleRoomChange}
         rooms={rooms}
+        onNavigateStreamer={handleNavigateStreamer}
         daysFilter={daysFilter}
         onDaysChange={handleDaysChange}
         isAnyLoading={isAnyLoading}

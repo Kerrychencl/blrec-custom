@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import json
 import os
 import queue
 import sqlite3
 import threading
 import time
 from contextlib import suppress
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from loguru import logger
 
@@ -115,9 +116,15 @@ class HistoryStore:
             ('stall_restart_count', 'INTEGER NOT NULL DEFAULT 0'),
             ('lost_segments', 'INTEGER NOT NULL DEFAULT 0'),
             ('lost_duration_sec', 'REAL NOT NULL DEFAULT 0'),
+            ('title_history', "TEXT NOT NULL DEFAULT '[]'"),
             ('quality_number', 'INTEGER NOT NULL DEFAULT 0'),
             ('is_transcoded', 'INTEGER NOT NULL DEFAULT 0'),
             ('stream_format', "TEXT NOT NULL DEFAULT ''"),
+            ('interacting_users', 'INTEGER'),
+            ('danmu_count', 'INTEGER NOT NULL DEFAULT 0'),
+            ('sc_count', 'INTEGER NOT NULL DEFAULT 0'),
+            ('guard_count', 'INTEGER NOT NULL DEFAULT 0'),
+            ('gift_count', 'INTEGER NOT NULL DEFAULT 0'),
         )
         for col_name, col_ddl in migrations:
             if col_name not in existing_cols:
@@ -164,6 +171,20 @@ class HistoryStore:
     # Async write API (enqueues into background writer thread)
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _serialize_title_history(history: Optional[Sequence[Dict[str, Any]]]) -> str:
+        if not history:
+            return '[]'
+        cleaned: List[Dict[str, Any]] = []
+        for item in history:
+            if not isinstance(item, dict):
+                continue
+            t = str(item.get('title') or '').strip()
+            if not t:
+                continue
+            cleaned.append({'ts': float(item.get('ts') or 0.0), 'title': t})
+        return json.dumps(cleaned[-50:], ensure_ascii=False)
+
     def start_session(
         self,
         *,
@@ -172,6 +193,7 @@ class HistoryStore:
         title: str = '',
         area_name: str = '',
         started_at: Optional[float] = None,
+        title_history: Optional[Sequence[Dict[str, Any]]] = None,
         quality_number: Optional[int] = None,
         is_transcoded: bool = False,
         stream_format: str = '',
@@ -180,6 +202,9 @@ class HistoryStore:
         with self._id_lock:
             session_id = self._next_session_id
             self._next_session_id += 1
+        init_history = list(title_history) if title_history is not None else (
+            [{'ts': ts, 'title': str(title)}] if str(title or '').strip() else []
+        )
         if not self._closed:
             self._queue.put(
                 (
@@ -192,6 +217,7 @@ class HistoryStore:
                         'area_name': str(area_name or ''),
                         'started_at': ts,
                         'last_heartbeat_at': ts,
+                        'title_history_json': self._serialize_title_history(init_history),
                         'quality_number': max(0, int(quality_number or 0)),
                         'is_transcoded': 1 if is_transcoded else 0,
                         'stream_format': str(stream_format or ''),
@@ -200,10 +226,36 @@ class HistoryStore:
             )
         return session_id
 
+    def record_title_history(
+        self,
+        session_id: int,
+        *,
+        title: str,
+        title_history: Sequence[Dict[str, Any]],
+    ) -> None:
+        if self._closed:
+            return
+        self._queue.put(
+            (
+                'update_title_history',
+                {
+                    'id': int(session_id),
+                    'title': str(title or ''),
+                    'title_history_json': self._serialize_title_history(title_history),
+                },
+            )
+        )
+
     def record_heartbeats(self, updates: Sequence[Dict[str, Any]]) -> None:
         if self._closed or not updates:
             return
-        self._queue.put(('heartbeat_batch', [dict(u) for u in updates]))
+        prepared: List[Dict[str, Any]] = []
+        for u in updates:
+            d = dict(u)
+            if 'title_history' in d:
+                d['title_history_json'] = self._serialize_title_history(d.pop('title_history'))
+            prepared.append(d)
+        self._queue.put(('heartbeat_batch', prepared))
 
     def finish_session(
         self,
@@ -224,6 +276,7 @@ class HistoryStore:
         stall_restart_count: int = 0,
         lost_segments: int = 0,
         lost_duration_sec: float = 0.0,
+        title_history: Optional[Sequence[Dict[str, Any]]] = None,
         quality_number: Optional[int] = None,
         is_transcoded: bool = False,
         stream_format: str = '',
@@ -252,9 +305,44 @@ class HistoryStore:
                     'stall_restart_count': max(0, int(stall_restart_count)),
                     'lost_segments': max(0, int(lost_segments)),
                     'lost_duration_sec': max(0.0, float(lost_duration_sec)),
+                    'title_history_json': (
+                        self._serialize_title_history(title_history)
+                        if title_history is not None
+                        else ''
+                    ),
                     'quality_number': max(0, int(quality_number or 0)),
                     'is_transcoded': 1 if is_transcoded else 0,
                     'stream_format': str(stream_format or ''),
+                },
+            )
+        )
+
+    def update_session_danmaku_stats(
+        self,
+        session_id: int,
+        *,
+        interacting_users: Optional[int] = None,
+        danmu_count: int = 0,
+        sc_count: int = 0,
+        guard_count: int = 0,
+        gift_count: int = 0,
+    ) -> None:
+        if self._closed:
+            return
+        self._queue.put(
+            (
+                'update_danmaku_stats',
+                {
+                    'id': int(session_id),
+                    'interacting_users': (
+                        max(0, int(interacting_users))
+                        if interacting_users is not None
+                        else None
+                    ),
+                    'danmu_count': max(0, int(danmu_count or 0)),
+                    'sc_count': max(0, int(sc_count or 0)),
+                    'guard_count': max(0, int(guard_count or 0)),
+                    'gift_count': max(0, int(gift_count or 0)),
                 },
             )
         )
@@ -550,9 +638,9 @@ class HistoryStore:
                 """
                 INSERT OR REPLACE INTO recording_sessions (
                     id, room_id, user_name, title, area_name,
-                    started_at, last_heartbeat_at, status,
+                    started_at, last_heartbeat_at, status, title_history,
                     quality_number, is_transcoded, stream_format
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'recording', ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'recording', ?, ?, ?, ?)
                 """,
                 (
                     payload['id'],
@@ -562,9 +650,29 @@ class HistoryStore:
                     payload['area_name'],
                     payload['started_at'],
                     payload['last_heartbeat_at'],
+                    payload.get('title_history_json', '[]'),
                     int(payload.get('quality_number', 0) or 0),
                     1 if payload.get('is_transcoded') else 0,
                     str(payload.get('stream_format') or ''),
+                ),
+            )
+            return
+
+        if op == 'update_title_history':
+            conn.execute(
+                """
+                UPDATE recording_sessions
+                SET
+                    title = CASE WHEN ? != '' THEN ? ELSE title END,
+                    title_history = CASE WHEN ? != '' THEN ? ELSE title_history END
+                WHERE id = ?
+                """,
+                (
+                    payload['title'],
+                    payload['title'],
+                    payload['title_history_json'],
+                    payload['title_history_json'],
+                    payload['id'],
                 ),
             )
             return
@@ -588,6 +696,7 @@ class HistoryStore:
                     stall_restart_count = MAX(stall_restart_count, ?),
                     lost_segments = MAX(lost_segments, ?),
                     lost_duration_sec = MAX(lost_duration_sec, ?),
+                    title_history = CASE WHEN ? != '' THEN ? ELSE title_history END,
                     quality_number = CASE WHEN ? > 0 THEN ? ELSE quality_number END,
                     is_transcoded = CASE WHEN ? > 0 THEN 1 ELSE is_transcoded END,
                     stream_format = CASE WHEN ? != '' THEN ? ELSE stream_format END
@@ -612,6 +721,8 @@ class HistoryStore:
                         int(u.get('stall_restart_count', 0)),
                         int(u.get('lost_segments', 0)),
                         float(u.get('lost_duration_sec', 0.0)),
+                        str(u.get('title_history_json') or ''),
+                        str(u.get('title_history_json') or ''),
                         max(0, int(u.get('quality_number', 0) or 0)),
                         max(0, int(u.get('quality_number', 0) or 0)),
                         1 if u.get('is_transcoded') else 0,
@@ -645,6 +756,7 @@ class HistoryStore:
                     stall_restart_count = MAX(stall_restart_count, ?),
                     lost_segments = MAX(lost_segments, ?),
                     lost_duration_sec = MAX(lost_duration_sec, ?),
+                    title_history = CASE WHEN ? != '' THEN ? ELSE title_history END,
                     quality_number = CASE WHEN ? > 0 THEN ? ELSE quality_number END,
                     is_transcoded = CASE WHEN ? > 0 THEN 1 ELSE is_transcoded END,
                     stream_format = CASE WHEN ? != '' THEN ? ELSE stream_format END
@@ -670,11 +782,40 @@ class HistoryStore:
                     int(payload.get('stall_restart_count', 0)),
                     int(payload.get('lost_segments', 0)),
                     float(payload.get('lost_duration_sec', 0.0)),
+                    str(payload.get('title_history_json') or ''),
+                    str(payload.get('title_history_json') or ''),
                     max(0, int(payload.get('quality_number', 0) or 0)),
                     max(0, int(payload.get('quality_number', 0) or 0)),
                     1 if payload.get('is_transcoded') else 0,
                     str(payload.get('stream_format') or ''),
                     str(payload.get('stream_format') or ''),
+                    payload['id'],
+                ),
+            )
+            return
+
+        if op == 'update_danmaku_stats':
+            conn.execute(
+                """
+                UPDATE recording_sessions
+                SET
+                    interacting_users = CASE
+                        WHEN ? IS NOT NULL THEN ?
+                        ELSE interacting_users
+                    END,
+                    danmu_count = MAX(danmu_count, ?),
+                    sc_count = MAX(sc_count, ?),
+                    guard_count = MAX(guard_count, ?),
+                    gift_count = MAX(gift_count, ?)
+                WHERE id = ?
+                """,
+                (
+                    payload['interacting_users'],
+                    payload['interacting_users'],
+                    payload['danmu_count'],
+                    payload['sc_count'],
+                    payload['guard_count'],
+                    payload['gift_count'],
                     payload['id'],
                 ),
             )
@@ -989,6 +1130,62 @@ class HistoryStore:
                 start_ts=start_ts,
                 end_ts=end_ts,
                 max_points=max_points,
+            )
+        finally:
+            conn.close()
+
+    def get_streamer_history(
+        self,
+        room_id: int,
+        *,
+        days: Optional[int] = None,
+        limit: int = 100,
+        offset: int = 0,
+        include_danmaku_stats: bool = True,
+        live_meta: Optional[Mapping[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        backfill: List[Dict[str, Any]] = []
+        conn = self._open_connection(readonly=True)
+        try:
+            result = _queries.get_streamer_history(
+                conn,
+                room_id,
+                days=days,
+                limit=limit,
+                offset=offset,
+                include_danmaku_stats=include_danmaku_stats,
+                live_meta=live_meta,
+                backfill_out=backfill,
+            )
+        finally:
+            conn.close()
+        for item in backfill:
+            self.update_session_danmaku_stats(
+                int(item['session_id']),
+                interacting_users=item['interacting_users'],
+                danmu_count=int(item['danmu_count']),
+                sc_count=int(item['sc_count']),
+                guard_count=int(item['guard_count']),
+                gift_count=int(item['gift_count']),
+            )
+        return result
+
+    def search_streamer_audience(
+        self,
+        room_id: int,
+        *,
+        query: str,
+        limit_per_session: int = 20,
+        max_sessions: int = 100,
+    ) -> Dict[str, Any]:
+        conn = self._open_connection(readonly=True)
+        try:
+            return _queries.search_streamer_audience(
+                conn,
+                room_id,
+                query=query,
+                limit_per_session=limit_per_session,
+                max_sessions=max_sessions,
             )
         finally:
             conn.close()

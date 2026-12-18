@@ -17,6 +17,8 @@ import type {
   ResponseMessage,
   Settings,
   StreamProfile,
+  StreamerAudienceSearchResponse,
+  StreamerHistoryResponse,
   TaskData,
   TaskOptions,
   TaskParam,
@@ -226,6 +228,47 @@ export const api = {
     if (params?.max_points != null) qs.set('max_points', String(params.max_points));
     const query = qs.toString();
     return request<HistoryMetricsResponse>(`/api/v1/history/metrics${query ? `?${query}` : ''}`);
+  },
+  getStreamerHistory: (
+    roomId: number,
+    params?: {
+      days?: number;
+      limit?: number;
+      offset?: number;
+      include_danmaku_stats?: boolean;
+    }
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.days != null && params.days > 0) qs.set('days', String(params.days));
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.offset != null) qs.set('offset', String(params.offset));
+    if (params?.include_danmaku_stats != null) {
+      qs.set('include_danmaku_stats', String(params.include_danmaku_stats));
+    }
+    const query = qs.toString();
+    return request<StreamerHistoryResponse>(
+      `/api/v1/history/streamers/${roomId}${query ? `?${query}` : ''}`
+    );
+  },
+  searchStreamerAudience: (
+    roomId: number,
+    params: {
+      q: string;
+      limit_per_session?: number;
+      max_sessions?: number;
+    }
+  ) => {
+    const qs = new URLSearchParams();
+    qs.set('q', params.q);
+    if (params.limit_per_session != null) {
+      qs.set('limit_per_session', String(params.limit_per_session));
+    }
+    if (params.max_sessions != null) {
+      qs.set('max_sessions', String(params.max_sessions));
+    }
+    return request<StreamerAudienceSearchResponse>(
+      `/api/v1/history/streamers/${roomId}/audience?${qs.toString()}`
+    );
   },
 
   /* Validation */

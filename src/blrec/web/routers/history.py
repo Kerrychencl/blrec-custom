@@ -1,11 +1,14 @@
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+import asyncio
+from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from fastapi import APIRouter, Query
 
-from ...application import Application
 from ..responses import not_found_responses
+
+if TYPE_CHECKING:
+    from ...application import Application
 
 app: Application = None  # type: ignore  # bypass flake8 F821
 router = APIRouter(prefix='/api/v1/history', tags=['history'])
@@ -52,4 +55,38 @@ async def get_history_metrics(
         start_ts=start_ts,
         end_ts=end_ts,
         max_points=max_points,
+    )
+
+
+@router.get('/streamers/{room_id}')
+async def get_streamer_history(
+    room_id: int,
+    days: Optional[int] = Query(None, ge=1, le=3650),
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    include_danmaku_stats: bool = Query(True),
+) -> Dict[str, Any]:
+    return await asyncio.to_thread(
+        app.get_streamer_history,
+        room_id,
+        days=days,
+        limit=limit,
+        offset=offset,
+        include_danmaku_stats=include_danmaku_stats,
+    )
+
+
+@router.get('/streamers/{room_id}/audience')
+async def get_streamer_audience(
+    room_id: int,
+    q: str = Query(..., min_length=1, max_length=100),
+    limit_per_session: int = Query(20, ge=1, le=100),
+    max_sessions: int = Query(100, ge=1, le=500),
+) -> Dict[str, Any]:
+    return await asyncio.to_thread(
+        app.search_streamer_audience,
+        room_id,
+        query=q,
+        limit_per_session=limit_per_session,
+        max_sessions=max_sessions,
     )

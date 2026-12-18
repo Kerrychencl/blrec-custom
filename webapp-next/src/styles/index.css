@@ -35,6 +35,13 @@
   --danger: #ef4444;
   --danger-soft: rgba(239, 68, 68, 0.12);
 
+  /* Recording calendar heatmap tokens (dark) */
+  --heat-0: #222226;
+  --heat-1: #0e4429;
+  --heat-2: #006d32;
+  --heat-3: #26a641;
+  --heat-4: #39d353;
+
   --scrollbar-thumb: #52525b;
   --scrollbar-track: #161618;
   --shadow-modal: 0 20px 50px rgba(0, 0, 0, 0.55);
@@ -75,6 +82,13 @@
   --ok-soft: rgba(22, 163, 74, 0.1);
   --danger: #dc2626;
   --danger-soft: rgba(220, 38, 38, 0.1);
+
+  /* Recording calendar heatmap tokens (light) */
+  --heat-0: #dde3eb;
+  --heat-1: #9be9a8;
+  --heat-2: #40c463;
+  --heat-3: #30a14e;
+  --heat-4: #216e39;
 
   --scrollbar-thumb: #a1a1aa;
   --scrollbar-track: #f1f1f3;

@@ -425,6 +425,11 @@ export type HistoryPostprocessStatus =
   | 'failed'
   | 'skipped';
 
+export interface HistoryTitleChange {
+  ts: number;
+  title: string;
+}
+
 export interface HistorySession {
   id: number;
   room_id: number;
@@ -452,6 +457,7 @@ export interface HistorySession {
   lost_duration_sec?: number;
   health_status?: 'healthy' | 'warning' | 'error';
   health_summary?: string;
+  title_history?: HistoryTitleChange[];
   quality_number?: QualityNumber | null;
   is_transcoded?: boolean;
   stream_format?: string;
@@ -506,6 +512,92 @@ export interface RateMetricPoint {
 export interface HistorySessionDetail extends HistorySession {
   files: HistorySessionFile[];
   metrics: RateMetricPoint[];
+}
+
+export interface StreamerHistorySummary {
+  total_sessions: number;
+  finished_count: number;
+  interrupted_count: number;
+  cancelled_count: number;
+  recording_count: number;
+  total_duration_sec: number;
+  total_bytes: number;
+  total_danmu: number;
+  avg_interacting_users: number | null;
+  total_unique_interacting_users: number | null;
+  sessions_with_danmaku_xml: number;
+  active_days_365: number;
+}
+
+export interface StreamerCalendarDay {
+  date: string;
+  session_count: number;
+  duration_sec: number;
+  danmu_count: number;
+  level: number;
+}
+
+export interface StreamerHistorySession extends HistorySession {
+  interacting_users: number | null;
+  danmaku_xml_count: number;
+  danmu_count?: number;
+  sc_count?: number;
+  guard_count?: number;
+  gift_count?: number;
+}
+
+export interface StreamerHistoryResponse {
+  room_id: number;
+  user_name: string;
+  uid: number;
+  face: string;
+  area_name: string;
+  parent_area_name: string;
+  live_status: number;
+  summary: StreamerHistorySummary;
+  calendar: StreamerCalendarDay[];
+  sessions: StreamerHistorySession[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export type StreamerAudienceMessageKind = 'd' | 'sc' | 'guard' | 'gift';
+
+export interface StreamerAudienceMatchedUser {
+  uid: string;
+  user: string;
+  total_messages: number;
+  session_count: number;
+}
+
+export interface StreamerAudienceMessage {
+  kind: StreamerAudienceMessageKind;
+  time_sec: number;
+  uid: string;
+  user: string;
+  text: string;
+  extra: string;
+}
+
+export interface StreamerAudienceSession {
+  session_id: number;
+  title: string;
+  started_at: number;
+  ended_at: number | null;
+  duration_sec: number;
+  message_count: number;
+  messages: StreamerAudienceMessage[];
+}
+
+export interface StreamerAudienceSearchResponse {
+  room_id: number;
+  query: string;
+  matched_users: StreamerAudienceMatchedUser[];
+  total_messages: number;
+  matched_session_count: number;
+  scanned_session_count: number;
+  sessions: StreamerAudienceSession[];
 }
 
 /* ---------- Inspector (Dual-file comparison & packet timeline check) ---------- */

@@ -25,7 +25,7 @@ import {
   formatBytes,
   formatDuration,
   formatLiveStatus,
-  formatQuality,
+  formatQualityLabel,
   formatRate,
   formatRunningStatus,
   formatStreamFormat,
@@ -265,7 +265,7 @@ export function TaskDetailPage() {
 
           <button
             type="button"
-            onClick={() => navigate(`/history?room=${roomId}`)}
+            onClick={() => navigate(`/history/streamer/${roomId}`)}
             className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
             style={{ borderColor: 'var(--border-strong)' }}
           >
@@ -409,8 +409,11 @@ export function TaskDetailPage() {
           },
           {
             label: '實測格式 / 畫質',
-            value: `${formatStreamFormat(st.real_stream_format)}・${formatQuality(st.real_quality_number)}`,
-            sub: `監控 ${st.monitor_enabled ? '啟用' : '停用'} / 錄製 ${st.recorder_enabled ? '啟用' : '停用'}`,
+            value: `${formatStreamFormat(st.real_stream_format)}・${formatQualityLabel(st.real_quality_number, st.is_transcoded)}`,
+            sub: st.is_transcoded
+              ? 'Bilibili 二壓轉碼串流'
+              : `監控 ${st.monitor_enabled ? '啟用' : '停用'} / 錄製 ${st.recorder_enabled ? '啟用' : '停用'}`,
+            warn: Boolean(st.is_transcoded),
           },
           {
             label: '串流線路主機',
@@ -431,12 +434,21 @@ export function TaskDetailPage() {
               className={`font-mono-num mt-1 truncate font-bold ${
                 card.monoSmall ? 'text-xs' : 'text-base'
               }`}
-              style={{ color: card.accent ? 'var(--accent)' : 'var(--text-primary)' }}
+              style={{
+                color: card.warn
+                  ? 'var(--warn)'
+                  : card.accent
+                    ? 'var(--accent)'
+                    : 'var(--text-primary)',
+              }}
               title={card.value}
             >
               {card.value}
             </div>
-            <div className="mt-1 truncate text-xs" style={{ color: 'var(--text-muted)' }}>
+            <div
+              className="mt-1 truncate text-xs"
+              style={{ color: card.warn ? 'var(--warn)' : 'var(--text-muted)' }}
+            >
               {card.sub}
             </div>
           </div>
@@ -478,7 +490,15 @@ export function TaskDetailPage() {
       </div>
 
       {activeTab === 'files' && <RecordedFilesSection videos={videos} danmakus={danmakus} />}
-      {activeTab === 'stream' && <StreamInfoCard profile={profile} metadata={metadata} />}
+      {activeTab === 'stream' && (
+        <StreamInfoCard
+          profile={profile}
+          metadata={metadata}
+          streamFormat={st.real_stream_format}
+          qualityNumber={st.real_quality_number}
+          isTranscoded={st.is_transcoded}
+        />
+      )}
       {activeTab === 'param' && param && (
         <EffectiveParamCard param={param} onEditOverrides={() => setSettingsOpen(true)} />
       )}
