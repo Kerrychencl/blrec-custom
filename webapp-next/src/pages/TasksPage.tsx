@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowUpDown,
@@ -11,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Scale,
   Search,
   Square,
 } from 'lucide-react';
@@ -515,6 +516,20 @@ export function TasksPage() {
             <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
             <span className="hidden md:inline">刷新網頁</span>
           </button>
+
+          <Link
+            to="/inspector"
+            title="影片體檢與雙檔比對"
+            className="flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium no-underline transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              background: 'var(--bg-surface)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <Scale aria-hidden="true" className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+            <span className="hidden sm:inline">影片體檢</span>
+          </Link>
 
           <div
             className="hidden items-center overflow-hidden rounded-md border xl:flex"

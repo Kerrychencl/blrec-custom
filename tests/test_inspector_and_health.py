@@ -115,6 +115,20 @@ class TestHistoryHealthMigration(unittest.TestCase):
                 self.assertIn('假死重啟 1 次', detail['health_summary'])
                 self.assertIn('斷線重連 2 次', detail['health_summary'])
                 self.assertIn('漏片 3 個', detail['health_summary'])
+
+                # Verify live_start_time persistence & migration
+                live_sid = store.start_session(
+                    room_id=25034104,
+                    user_name='TestLive',
+                    title='LiveStartTest',
+                    started_at=now_ts - 100.0,
+                    live_start_time=now_ts - 112.0,
+                )
+                store.flush()
+                live_detail = store.get_session_detail(live_sid)
+                self.assertIsNotNone(live_detail)
+                assert live_detail is not None
+                self.assertAlmostEqual(live_detail['live_start_time'], now_ts - 112.0, places=1)
             finally:
                 store.close()
 
@@ -196,6 +210,191 @@ class TestInspectorEngine(unittest.TestCase):
             self.assertEqual(cmp_res.winner_label, 'blrec')
             self.assertGreater(cmp_res.bitrate_diff_bps, 0)
             self.assertIn('碼率', cmp_res.reason)
+
+    def test_midstream_disconnect_segments_group_into_same_session(self) -> None:
+        from datetime import datetime
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bili_dir = tmp_path / 'bililive' / '22924075-薇Steria'
+            blrec_dir = tmp_path / 'blrec' / '22924075 - 薇Steria'
+            bili_dir.mkdir(parents=True)
+            blrec_dir.mkdir(parents=True)
+
+            # Segment 1: 20:28:32 -> ~22:51:49 (2h23m), Segment 2: 22:51:53 -> ~00:06:01,
+            # Segment 3 (Traditional Chinese prefix): 00:06:30, plus an unrelated next-day stream
+            f_seg1 = bili_dir / '【薇Steria】2026年12月18日202832 轻声唱.mp4'
+            f_seg2 = bili_dir / '【薇Steria】2026年12月18日225153 轻声唱.mp4'
+            f_seg3 = bili_dir / '錄製-22924075-20261219-000630-791-轻声唱.flv'
+            f_next_day = bili_dir / '【薇Steria】2026年12月19日202832 轻声唱.mp4'
+            f_blrec = blrec_dir / '【薇Steria】2026年12月18日202825 轻声唱.mp4'
+
+            for fp in (f_seg1, f_seg2, f_seg3, f_next_day, f_blrec):
+                fp.write_bytes(b'X' * 1024)
+
+            # Set realistic mtimes (simulating remux finishing a few seconds after next segment starts)
+            os.utime(f_seg1, (datetime(2026, 12, 18, 22, 52, 9).timestamp(),) * 2)
+            os.utime(f_seg2, (datetime(2026, 12, 19, 0, 6, 1).timestamp(),) * 2)
+            os.utime(f_seg3, (datetime(2026, 12, 19, 0, 19, 43).timestamp(),) * 2)
+            os.utime(f_next_day, (datetime(2026, 12, 19, 23, 0, 0).timestamp(),) * 2)
+            os.utime(f_blrec, (datetime(2026, 12, 19, 0, 20, 24).timestamp(),) * 2)
+
+            with patch('blrec.inspector.comparator.probe_media_duration_sec', return_value=None):
+                res = pair_recording_folders(str(tmp_path / 'bililive'), str(tmp_path / 'blrec'))
+
+            self.assertEqual(res['total_pairs'], 1)
+            self.assertEqual(res['unpaired_left'], 1)  # only the next-day stream stays unpaired
+            pair = res['pairs'][0]
+            self.assertEqual(len(pair['left_paths']), 3)
+            self.assertEqual(len(pair['right_paths']), 1)
+
+    def test_cross_side_absorption_attaches_long_gap_continuation(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bili_dir = tmp_path / 'bililive' / '972474-法里达'
+            blrec_dir = tmp_path / 'blrec' / '972474 - 法里达'
+            bili_dir.mkdir(parents=True)
+            blrec_dir.mkdir(parents=True)
+
+            # Left disconnected for 40 minutes & changed title while right kept recording 2h continuously
+            f_l1 = bili_dir / '【法里达】2026年12月18日200000 上半場.mp4'
+            f_l2 = bili_dir / '【法里达】2026年12月18日212000 下半場.mp4'
+            f_r1 = blrec_dir / '【法里达】2026年12月18日200000 上半場.mp4'
+            for fp in (f_l1, f_l2, f_r1):
+                fp.write_bytes(b'X' * 1024)
+
+            def _fake_dur(path: str, **_kw):
+                if path.endswith('200000 上半場.mp4') and 'blrec' in path:
+                    return 7200.0  # 20:00 -> 22:00 continuous
+                if path.endswith('200000 上半場.mp4'):
+                    return 2400.0  # 20:00 -> 20:40 (40m gap before 21:20)
+                return 2400.0
+
+            with patch('blrec.inspector.comparator.probe_media_duration_sec', side_effect=_fake_dur):
+                res = pair_recording_folders(str(tmp_path / 'bililive'), str(tmp_path / 'blrec'))
+
+            self.assertEqual(res['total_pairs'], 1)
+            self.assertEqual(res['unpaired_left'], 0)
+            self.assertEqual(len(res['pairs'][0]['left_paths']), 2)
+
+    def test_large_duration_shortfall_marks_shorter_side_damaged(self) -> None:
+        from unittest.mock import patch
+        from blrec.inspector.probe import FileInspectionReport
+
+        truncated = FileInspectionReport(
+            path='short.mp4',
+            filename='short.mp4',
+            file_size=int(8_280_000 * 8596.62 / 8),
+            readable=True,
+            duration_sec=8596.62,
+            overall_bitrate_bps=8_280_000,
+            health='clean',
+        )
+        full = FileInspectionReport(
+            path='full.mp4',
+            filename='full.mp4',
+            file_size=int(8_290_000 * 13866.67 / 8),
+            readable=True,
+            duration_sec=13866.67,
+            overall_bitrate_bps=8_290_000,
+            health='clean',
+        )
+
+        def _fake_inspect(path: str, **_kwargs):
+            return truncated if path.endswith('short.mp4') else full
+
+        with patch('blrec.inspector.comparator.inspect_media_file', side_effect=_fake_inspect):
+            cmp_res = compare_recordings(
+                ['short.mp4'], ['full.mp4'], left_label='來源 A', right_label='blrec'
+            )
+            self.assertEqual(cmp_res.winner, 'right')
+            self.assertEqual(cmp_res.left.health, 'damaged')
+            self.assertEqual(cmp_res.right.health, 'clean')
+            self.assertNotIn('屬正常頭尾差異', cmp_res.reason)
+            self.assertIn('短少', cmp_res.reason)
+            self.assertTrue(any(a.kind == 'duration_shortfall' for a in cmp_res.left.anomalies))
+
+    def test_over_20s_duration_diff_is_not_normal_head_tail(self) -> None:
+        from unittest.mock import patch
+        from blrec.inspector.probe import FileInspectionReport
+
+        short_side = FileInspectionReport(
+            path='s25.mp4',
+            filename='s25.mp4',
+            file_size=int(8_000_000 * 3570.0 / 8),
+            readable=True,
+            duration_sec=3570.0,
+            overall_bitrate_bps=8_000_000,
+            health='clean',
+        )
+        long_side = FileInspectionReport(
+            path='l25.mp4',
+            filename='l25.mp4',
+            file_size=int(8_000_000 * 3600.0 / 8),
+            readable=True,
+            duration_sec=3600.0,
+            overall_bitrate_bps=8_000_000,
+            health='clean',
+        )
+
+        def _fake_inspect(path: str, **_kwargs):
+            return short_side if path.endswith('s25.mp4') else long_side
+
+        with patch('blrec.inspector.comparator.inspect_media_file', side_effect=_fake_inspect):
+            cmp_res = compare_recordings(
+                ['s25.mp4'], ['l25.mp4'], left_label='來源 A', right_label='blrec'
+            )
+            self.assertEqual(cmp_res.winner, 'right')
+            self.assertEqual(cmp_res.left.health, 'minor')
+            self.assertNotIn('屬正常頭尾差異', cmp_res.reason)
+            self.assertTrue(any(a.kind == 'duration_shortfall' for a in cmp_res.left.anomalies))
+
+    def test_mpv_preview_creates_temp_chapters_without_video_dir_clutter(self) -> None:
+        from unittest.mock import patch
+        from blrec.inspector import launch_mpv_preview
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vid = Path(tmp) / 'sample.mp4'
+            vid.write_bytes(b'0' * 1024)
+            captured: dict = {}
+
+            def _fake_popen(cmd, **_kw):
+                captured['cmd'] = list(cmd)
+                return None
+
+            with (
+                patch('blrec.inspector.comparator.find_mpv_binary', return_value='mpv.exe'),
+                patch('blrec.inspector.comparator.subprocess.Popen', side_effect=_fake_popen),
+            ):
+                res = launch_mpv_preview(
+                    str(vid),
+                    anomalies=[
+                        {'at_sec': 2030.0, 'track': '音畫同時', 'kind': 'gap', 'detail': '缺口 3.20 秒'},
+                        {'at_sec': 3284.0, 'track': '音畫同時', 'kind': 'gap', 'detail': '缺口 1.02 秒'},
+                        {'at_sec': 3600.0, 'track': '時長比對', 'kind': 'duration_shortfall', 'detail': 'ignore'},
+                    ],
+                    start_sec=2030.0,
+                    duration_sec=5000.0,
+                )
+
+            self.assertTrue(res['launched'])
+            self.assertEqual(res['chapters_count'], 2)
+            # Video directory must contain ONLY the original video (no sidecar clutter)
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], ['sample.mp4'])
+            cmd = captured['cmd']
+            ch_arg = next(a for a in cmd if a.startswith('--chapters-file='))
+            ch_path = Path(ch_arg.split('=', 1)[1])
+            self.assertTrue(ch_path.is_file())
+            text = ch_path.read_text(encoding='utf-8')
+            self.assertIn('title=開頭', text)
+            self.assertIn('斷點 1', text)
+            self.assertIn('斷點 2', text)
+            self.assertNotIn('duration_shortfall', text)
+            self.assertIn('--start=2025.00', cmd)
+            ch_path.unlink(missing_ok=True)
 
     def test_recycle_bin_refuses_non_recording_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

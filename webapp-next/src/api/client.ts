@@ -7,6 +7,7 @@ import type {
   HistorySessionDetail,
   HistorySessionsResponse,
   InspectorCompareResult,
+  InspectorMpvPreviewResponse,
   InspectorRecycleResponse,
   InspectorScanPairsResponse,
   LogAlertsResponse,
@@ -309,6 +310,23 @@ export const api = {
     }),
   recycleRecordings: (params: { paths: string[]; include_sidecars?: boolean }) =>
     request<InspectorRecycleResponse>('/api/v1/inspector/recycle', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    }),
+  openInspectorMpvPreview: (params: {
+    path: string;
+    start_sec?: number;
+    duration_sec?: number;
+    anomalies?: Array<{
+      at_sec: number;
+      at_hms?: string;
+      track?: string;
+      kind?: string;
+      duration_sec?: number;
+      detail?: string;
+    }>;
+  }) =>
+    request<InspectorMpvPreviewResponse>('/api/v1/inspector/mpv-preview', {
       method: 'POST',
       body: JSON.stringify(params),
     }),

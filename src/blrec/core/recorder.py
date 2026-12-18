@@ -72,6 +72,7 @@ class Recorder(
         record_super_chat: bool = False,
         save_cover: bool = False,
         cover_save_strategy: CoverSaveStrategy = CoverSaveStrategy.DEFAULT,
+        cover_widescreen: bool = True,
         save_raw_danmaku: bool = False,
     ) -> None:
         super().__init__()
@@ -116,7 +117,11 @@ class Recorder(
             live, self._stream_recorder, self._raw_danmaku_receiver
         )
         self._cover_downloader = CoverDownloader(
-            live, self._stream_recorder, save_cover=save_cover, cover_save_strategy=cover_save_strategy
+            live,
+            self._stream_recorder,
+            save_cover=save_cover,
+            cover_save_strategy=cover_save_strategy,
+            cover_widescreen=cover_widescreen,
         )
 
     @property
@@ -314,4 +319,6 @@ bind_properties(
     readonly=('danmu_total', 'danmu_rate'),
     writable=('danmu_uname', 'record_gift_send', 'record_free_gifts', 'record_guard_buy', 'record_super_chat'),
 )
-bind_properties(Recorder, '_cover_downloader', writable=('save_cover', 'cover_save_strategy'))
+bind_properties(
+    Recorder, '_cover_downloader', writable=('save_cover', 'cover_save_strategy', 'cover_widescreen')
+)

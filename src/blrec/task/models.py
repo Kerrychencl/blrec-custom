@@ -75,6 +75,7 @@ class TaskParam:
     buffer_size: int
     save_cover: bool
     cover_save_strategy: CoverSaveStrategy
+    cover_widescreen: bool
     # PostprocessingOptions
     remux_to_mp4: bool
     inject_extra_metadata: bool

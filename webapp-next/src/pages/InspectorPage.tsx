@@ -5,8 +5,9 @@ import { api } from '../api/client';
 import { ComparisonResultCard } from '../components/inspector/ComparisonResultCard';
 import { Modal } from '../components/Modal';
 import { useToast } from '../context/ToastContext';
-import { basename, formatBytes, formatTimestamp } from '../lib/format';
+import { basename, formatBytes, formatDuration, formatTimestamp } from '../lib/format';
 import type {
+  InspectorAnomalyEvent,
   InspectorCompareResult,
   InspectorPairedSession,
   InspectorScanPairsResponse,
@@ -26,6 +27,12 @@ function stripQuotes(raw: string): string {
     return s.slice(1, -1).trim();
   }
   return s;
+}
+
+function formatClock(ts: number): string {
+  const d = new Date(ts * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 export function InspectorPage() {
@@ -166,6 +173,20 @@ export function InspectorPage() {
     }
   };
 
+  const handleOpenMpv = async (params: {
+    path: string;
+    anomalies: InspectorAnomalyEvent[];
+    start_sec?: number;
+    duration_sec?: number;
+  }) => {
+    try {
+      const res = await api.openInspectorMpvPreview(params);
+      notify(res.message, 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '啟動 MPV 失敗', 'error');
+    }
+  };
+
   const handleConfirmRecycle = async () => {
     if (!recycleConfirm) return;
     const { scopeKey, side, paths } = recycleConfirm;
@@ -195,12 +216,12 @@ export function InspectorPage() {
         <div>
           <div className="mb-1">
             <Link
-              to="/history"
+              to="/tasks"
               className="inline-flex items-center gap-1 text-xs no-underline hover:underline"
               style={{ color: 'var(--text-muted)' }}
             >
               <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
-              返回錄製歷史
+              返回盯台總覽
             </Link>
           </div>
           <h1 className="flex items-center gap-2 text-lg font-bold tracking-tight">
@@ -386,6 +407,33 @@ export function InspectorPage() {
                                 {formatBytes(pair.right_size)}）
                               </span>
                             </div>
+                            {pair.reference_broadcast && (
+                              <div
+                                className="font-mono-num text-[11px]"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                參考直播時長：
+                                {pair.reference_broadcast.duration_sec != null ? (
+                                  <strong>{formatDuration(pair.reference_broadcast.duration_sec)}</strong>
+                                ) : (
+                                  <span>進行中</span>
+                                )}
+                                {'（'}
+                                {pair.reference_broadcast.start_source === 'official'
+                                  ? '官方開播'
+                                  : '開錄'}{' '}
+                                {formatClock(pair.reference_broadcast.start_ts)}
+                                {pair.reference_broadcast.end_ts != null
+                                  ? ` → 下播 ${formatClock(pair.reference_broadcast.end_ts)}`
+                                  : ' → 直播中'}
+                                {pair.reference_broadcast.status &&
+                                pair.reference_broadcast.status !== 'finished' &&
+                                pair.reference_broadcast.status !== 'recording'
+                                  ? '，未正常下播僅供參考'
+                                  : ''}
+                                {'）'}
+                              </div>
+                            )}
                           </div>
 
                           <button
@@ -418,6 +466,7 @@ export function InspectorPage() {
                             onRecycleSide={(side, paths, label) =>
                               setRecycleConfirm({ scopeKey: pair.pair_id, side, paths, label })
                             }
+                            onOpenMpv={(params) => void handleOpenMpv(params)}
                           />
                         )}
                       </div>
@@ -510,6 +559,7 @@ export function InspectorPage() {
               onRecycleSide={(side, paths, label) =>
                 setRecycleConfirm({ scopeKey: 'manual', side, paths, label })
               }
+              onOpenMpv={(params) => void handleOpenMpv(params)}
             />
           )}
         </section>

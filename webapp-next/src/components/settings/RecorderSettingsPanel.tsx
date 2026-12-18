@@ -247,20 +247,53 @@ export function RecorderSettingsPanel({
         </div>
 
         <div
-          className="flex items-center justify-between gap-4 rounded-lg border px-4 py-3"
+          className="rounded-lg border px-4 py-3"
           style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
         >
-          <span className="text-sm font-medium">同時下載並儲存封面</span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={recorder.saveCover}
-            aria-label="同時下載並儲存封面"
-            onClick={() => onChange({ ...recorder, saveCover: !recorder.saveCover })}
-            className="app-switch shrink-0"
-          >
-            <span className="app-switch-thumb" />
-          </button>
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-sm font-medium">同時下載並儲存封面</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={recorder.saveCover}
+              aria-label="同時下載並儲存封面"
+              onClick={() => onChange({ ...recorder, saveCover: !recorder.saveCover })}
+              className="app-switch shrink-0"
+            >
+              <span className="app-switch-thumb" />
+            </button>
+          </div>
+
+          {recorder.saveCover && (
+            <div
+              className="mt-3 flex items-center justify-between gap-4 border-t pt-3 pl-3"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+                  將非 16:9 封面自動補齊為 16:9
+                </div>
+                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  關閉則保留原始比例封面圖（不進行補邊轉檔）
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={recorder.coverWidescreen ?? true}
+                aria-label="將非 16:9 封面自動補齊為 16:9"
+                onClick={() =>
+                  onChange({
+                    ...recorder,
+                    coverWidescreen: !(recorder.coverWidescreen ?? true),
+                  })
+                }
+                className="app-switch shrink-0"
+              >
+                <span className="app-switch-thumb" />
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

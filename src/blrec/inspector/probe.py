@@ -103,6 +103,39 @@ class FileInspectionReport:
         return d
 
 
+def probe_media_duration_sec(path: str, *, timeout: float = 5.0) -> Optional[float]:
+    """Fast header-only duration probe via ffprobe (returns None on failure)."""
+    if not path or not os.path.isfile(path):
+        return None
+    ffprobe = _find_binary('ffprobe')
+    cmd = [
+        ffprobe,
+        '-v',
+        'error',
+        '-show_entries',
+        'format=duration',
+        '-of',
+        'default=noprint_wrappers=1:nokey=1',
+        path,
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            timeout=timeout,
+            creationflags=_CREATE_NO_WINDOW,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return None
+    if proc.returncode != 0:
+        return None
+    val = _parse_float(proc.stdout)
+    return val if (val is not None and val > 0.0) else None
+
+
 def _probe_header(path: str, ffprobe: str) -> Tuple[Optional[Dict[str, Any]], str]:
     cmd = [
         ffprobe,
