@@ -1,8 +1,59 @@
-from typing import Literal
+import base64
+import time
+from typing import Dict, List, Literal, Tuple
 
 import attr
 
 from blrec.bili.typing import Danmaku
+
+
+def _read_pb_varint(buf: bytes, pos: int) -> Tuple[int, int]:
+    val = 0
+    shift = 0
+    n = len(buf)
+    while pos < n:
+        b = buf[pos]
+        pos += 1
+        val |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            return val, pos
+        shift += 7
+        if shift > 70:
+            raise ValueError('Protobuf varint overflow')
+    raise ValueError('Truncated protobuf varint')
+
+
+def _parse_pb_fields(buf: bytes) -> List[Tuple[int, int, object]]:
+    """Minimal zero-dependency Protobuf wire decoder returning (field_num, wire_type, value)."""
+    fields: List[Tuple[int, int, object]] = []
+    pos = 0
+    n = len(buf)
+    while pos < n:
+        tag, pos = _read_pb_varint(buf, pos)
+        field_num = tag >> 3
+        wire_type = tag & 0x07
+        if wire_type == 0:
+            val, pos = _read_pb_varint(buf, pos)
+            fields.append((field_num, 0, val))
+        elif wire_type == 1:
+            if pos + 8 > n:
+                break
+            fields.append((field_num, 1, buf[pos : pos + 8]))
+            pos += 8
+        elif wire_type == 2:
+            length, pos = _read_pb_varint(buf, pos)
+            if pos + length > n:
+                break
+            fields.append((field_num, 2, buf[pos : pos + length]))
+            pos += length
+        elif wire_type == 5:
+            if pos + 4 > n:
+                break
+            fields.append((field_num, 5, buf[pos : pos + 4]))
+            pos += 4
+        else:
+            break
+    return fields
 
 
 @attr.s(auto_attribs=True, frozen=True, slots=True)
@@ -67,7 +118,7 @@ class UserToastMsg:
 class GiftSendMsg:
     gift_name: str
     count: int
-    coin_type: Literal['sliver', 'gold']
+    coin_type: Literal['sliver', 'silver', 'gold']
     price: int
     uid: int
     uname: str
@@ -85,6 +136,80 @@ class GiftSendMsg:
             uname=data['uname'],
             timestamp=int(data['timestamp']),
         )
+
+    @staticmethod
+    def from_danmu_v2(danmu: Danmaku) -> List['GiftSendMsg']:
+        """Decode Bilibili SEND_GIFT_V2 Base64 Protobuf payload (data.pb) into GiftSendMsg list."""
+        data = danmu.get('data') or {}
+        pb_b64 = data.get('pb')
+        if not isinstance(pb_b64, str) or not pb_b64:
+            # Fallback if a SEND_GIFT_V2 wrapper ever carries plain JSON keys directly
+            if 'giftName' in data:
+                return [GiftSendMsg.from_danmu(danmu)]
+            return []
+
+        raw = base64.b64decode(pb_b64)
+        top_fields = _parse_pb_fields(raw)
+        uid = 0
+        uname = ''
+        gift_chunks: List[bytes] = []
+        user_info_chunk: bytes = b''
+
+        for fnum, wtype, val in top_fields:
+            if fnum == 1 and wtype == 0:
+                uid = int(val)  # type: ignore[arg-type]
+            elif fnum == 2 and wtype == 2 and isinstance(val, bytes):
+                uname = val.decode('utf-8', errors='replace')
+            elif fnum == 10 and wtype == 2 and isinstance(val, bytes):
+                gift_chunks.append(val)
+            elif fnum == 15 and wtype == 2 and isinstance(val, bytes):
+                user_info_chunk = val
+
+        # Fallback uid / uname from nested user_info (field 15 -> 1: uid, 2->1: uname)
+        if (not uid or not uname) and user_info_chunk:
+            for fnum, wtype, val in _parse_pb_fields(user_info_chunk):
+                if fnum == 1 and wtype == 0 and not uid:
+                    uid = int(val)  # type: ignore[arg-type]
+                elif fnum == 2 and wtype == 2 and isinstance(val, bytes) and not uname:
+                    for bfnum, bwtype, bval in _parse_pb_fields(val):
+                        if bfnum == 1 and bwtype == 2 and isinstance(bval, bytes):
+                            uname = bval.decode('utf-8', errors='replace')
+                            break
+
+        results: List[GiftSendMsg] = []
+        now_sec = int(time.time())
+        for chunk in gift_chunks:
+            g_name = ''
+            g_count = 1
+            g_price = 0
+            g_coin = 'silver'
+            g_ts = 0
+            for fnum, wtype, val in _parse_pb_fields(chunk):
+                if fnum == 2 and wtype == 2 and isinstance(val, bytes):
+                    g_name = val.decode('utf-8', errors='replace')
+                elif fnum == 3 and wtype == 0:
+                    g_count = max(1, int(val))  # type: ignore[arg-type]
+                elif fnum == 5 and wtype == 0:
+                    g_price = int(val)  # type: ignore[arg-type]
+                elif fnum == 8 and wtype == 2 and isinstance(val, bytes):
+                    g_coin = val.decode('utf-8', errors='replace') or 'silver'
+                elif fnum == 10 and wtype == 0:
+                    g_ts = int(val)  # type: ignore[arg-type]
+            if not g_name:
+                continue
+            coin_norm: Literal['sliver', 'silver', 'gold'] = 'gold' if g_coin == 'gold' else 'silver'
+            results.append(
+                GiftSendMsg(
+                    gift_name=g_name,
+                    count=g_count,
+                    coin_type=coin_norm,
+                    price=g_price,
+                    uid=uid,
+                    uname=uname,
+                    timestamp=g_ts if g_ts > 0 else now_sec,
+                )
+            )
+        return results
 
 
 @attr.s(auto_attribs=True, frozen=True, slots=True)

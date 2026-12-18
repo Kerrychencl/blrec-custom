@@ -97,6 +97,7 @@ class MemoryMonitorConfig:
     enabled: bool = True
     auto_restart: bool = False
     sample_interval_sec: float = 300.0
+    sample_log_interval_sec: float = 3600.0
     window_sec: float = 3600.0
     growth_ratio: float = 1.5
     growth_mb: float = 100.0
@@ -110,11 +111,15 @@ class MemoryMonitorConfig:
         sample_interval = _parse_float_env(
             'BLREC_MEMORY_SAMPLE_INTERVAL', 300.0, min_value=10.0, max_value=3600.0
         )
+        sample_log_interval = _parse_float_env(
+            'BLREC_MEMORY_SAMPLE_LOG_INTERVAL', 3600.0, min_value=60.0, max_value=86400.0
+        )
         window_sec = _parse_float_env('BLREC_MEMORY_WINDOW_SEC', 3600.0, min_value=60.0)
         return cls(
             enabled=_parse_bool_env('BLREC_MEMORY_MONITOR', True),
             auto_restart=_parse_bool_env('BLREC_MEMORY_AUTO_RESTART', False),
             sample_interval_sec=sample_interval,
+            sample_log_interval_sec=sample_log_interval,
             window_sec=max(window_sec, sample_interval * 3.0),
             growth_ratio=_parse_float_env('BLREC_MEMORY_GROWTH_RATIO', 1.5, min_value=1.05),
             growth_mb=_parse_float_env('BLREC_MEMORY_GROWTH_MB', 100.0, min_value=1.0),
@@ -414,12 +419,18 @@ class MemoryMonitor:
         while len(self._samples) > 1 and self._samples[0].timestamp < cutoff:
             self._samples.popleft()
 
-        logger.info(
+        msg = (
             f'Memory sample: rss={rss_bytes / _MIB:.1f}MiB, '
             f'tasks={tasks_total}(ready={tasks_ready}, mon={tasks_monitoring}, '
             f'rec={tasks_recording}, pp={tasks_postprocessing}, pp_q={postprocess_queued_files}), '
             f'conns={active_conns}/{pooled_conns}, async_tasks={asyncio_tasks}, threads={threads}'
         )
+        last_log = getattr(self, '_last_sample_log_ts', None)
+        if last_log is None or (now - last_log) >= self._config.sample_log_interval_sec:
+            self._last_sample_log_ts = now
+            logger.info(msg)
+        else:
+            logger.debug(msg)
         return sample
 
     def evaluate_trend(self) -> Optional[MemoryAnomaly]:
