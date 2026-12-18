@@ -24,6 +24,9 @@ interface LiveMonitorContextValue {
   tasks: TaskData[];
   appStatus: AppStatus | null;
   alerts: AlertItem[];
+  unreadAlertCount: number;
+  hasUnreadErrorAlert: boolean;
+  seenAlertIds: ReadonlySet<string>;
   loading: boolean;
   connected: boolean;
   lastUpdatedAt: number | null;
@@ -32,7 +35,36 @@ interface LiveMonitorContextValue {
   totalRecRate: number;
   refreshTasks: () => Promise<void>;
   refreshAlerts: () => Promise<void>;
+  markAllAlertsRead: () => void;
+  clearAllAlerts: () => void;
   clearExceptionAlerts: () => void;
+}
+
+const SEEN_ALERTS_KEY = 'blrec_seen_alerts_v1';
+const DISMISSED_ALERTS_KEY = 'blrec_dismissed_alerts_v1';
+const MAX_STORED_ALERT_KEYS = 200;
+
+function loadStoredKeySet(storageKey: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((v): v is string => typeof v === 'string'));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return new Set();
+}
+
+function saveStoredKeySet(storageKey: string, keys: Set<string>): void {
+  try {
+    const arr = Array.from(keys).slice(-MAX_STORED_ALERT_KEYS);
+    localStorage.setItem(storageKey, JSON.stringify(arr));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 const LiveMonitorContext = createContext<LiveMonitorContextValue | null>(null);
@@ -53,6 +85,12 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
   const [appStatus, setAppStatus] = useState<AppStatus | null>(null);
   const [logAlerts, setLogAlerts] = useState<AlertItem[]>([]);
   const [wsExceptions, setWsExceptions] = useState<AlertItem[]>([]);
+  const [seenAlertIds, setSeenAlertIds] = useState<Set<string>>(() =>
+    loadStoredKeySet(SEEN_ALERTS_KEY)
+  );
+  const [dismissedAlertIds, setDismissedAlertIds] = useState<Set<string>>(() =>
+    loadStoredKeySet(DISMISSED_ALERTS_KEY)
+  );
   const [loading, setLoading] = useState(true);
   const [connected, setConnected] = useState(true);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
@@ -96,16 +134,23 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
     try {
       const res = await api.getLogAlerts(15);
       if (!mountedRef.current) return;
+      const seenInBatch = new Map<string, number>();
       const mapped: AlertItem[] = res.entries
         .slice(0, 15)
-        .map((entry: LogEntry, idx: number) => ({
-          id: `log-${entry.ts}-${idx}`,
-          ts: entry.ts,
-          level: entry.level,
-          room_id: entry.room_id,
-          text: entry.text.split('\n')[0] || entry.raw,
-          source: 'log',
-        }));
+        .map((entry: LogEntry) => {
+          const firstLine = entry.text.split('\n')[0] || entry.raw;
+          const baseKey = `log|${entry.ts}|${entry.level}|${entry.room_id}|${firstLine.slice(0, 120)}`;
+          const dup = seenInBatch.get(baseKey) ?? 0;
+          seenInBatch.set(baseKey, dup + 1);
+          return {
+            id: dup === 0 ? baseKey : `${baseKey}#${dup}`,
+            ts: entry.ts,
+            level: entry.level,
+            room_id: entry.room_id,
+            text: firstLine,
+            source: 'log',
+          };
+        });
       setLogAlerts(mapped);
     } catch {
       // keep existing alerts on transient failure
@@ -259,8 +304,60 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const alerts = useMemo(() => {
-    return [...wsExceptions, ...logAlerts].slice(0, 15);
-  }, [wsExceptions, logAlerts]);
+    return [...wsExceptions, ...logAlerts]
+      .filter((a) => !dismissedAlertIds.has(a.id))
+      .slice(0, 15);
+  }, [wsExceptions, logAlerts, dismissedAlertIds]);
+
+  const { unreadAlertCount, hasUnreadErrorAlert } = useMemo(() => {
+    let unread = 0;
+    let hasErr = false;
+    for (const a of alerts) {
+      if (!seenAlertIds.has(a.id)) {
+        unread += 1;
+        if (a.level === 'ERROR' || a.level === 'CRITICAL') {
+          hasErr = true;
+        }
+      }
+    }
+    return { unreadAlertCount: unread, hasUnreadErrorAlert: hasErr };
+  }, [alerts, seenAlertIds]);
+
+  const markAllAlertsRead = useCallback(() => {
+    setSeenAlertIds((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      for (const a of alerts) {
+        if (!next.has(a.id)) {
+          next.add(a.id);
+          changed = true;
+        }
+      }
+      if (!changed) return prev;
+      saveStoredKeySet(SEEN_ALERTS_KEY, next);
+      return next;
+    });
+  }, [alerts]);
+
+  const clearAllAlerts = useCallback(() => {
+    setWsExceptions([]);
+    setDismissedAlertIds((prev) => {
+      const next = new Set(prev);
+      for (const a of logAlerts) {
+        next.add(a.id);
+      }
+      saveStoredKeySet(DISMISSED_ALERTS_KEY, next);
+      return next;
+    });
+    setSeenAlertIds((prev) => {
+      const next = new Set(prev);
+      for (const a of logAlerts) {
+        next.add(a.id);
+      }
+      saveStoredKeySet(SEEN_ALERTS_KEY, next);
+      return next;
+    });
+  }, [logAlerts]);
 
   const hasPostprocessingRef = useRef(false);
 
@@ -296,6 +393,9 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
         tasks,
         appStatus,
         alerts,
+        unreadAlertCount,
+        hasUnreadErrorAlert,
+        seenAlertIds,
         loading,
         connected,
         lastUpdatedAt,
@@ -304,6 +404,8 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
         totalRecRate,
         refreshTasks,
         refreshAlerts,
+        markAllAlertsRead,
+        clearAllAlerts,
         clearExceptionAlerts,
       }}
     >

@@ -33,12 +33,16 @@ export function Layout() {
   const {
     appStatus,
     alerts,
+    unreadAlertCount,
+    hasUnreadErrorAlert,
+    seenAlertIds,
     connected,
     recordingCount,
     postprocessingCount,
     totalRecRate,
     tasks,
-    clearExceptionAlerts,
+    markAllAlertsRead,
+    clearAllAlerts,
   } = useLiveMonitor();
   const { theme, toggleTheme } = useTheme();
   const { notify } = useToast();
@@ -49,6 +53,7 @@ export function Layout() {
   const alertMenuId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
   const [alertOpen, setAlertOpen] = useState(false);
+  const [openedUnreadIds, setOpenedUnreadIds] = useState<Set<string>>(() => new Set());
   const [confirmAction, setConfirmAction] = useState<'restart' | 'exit' | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -83,6 +88,9 @@ export function Layout() {
     if (p.startsWith('/tasks/')) {
       const rid = p.split('/')[2] || '';
       document.title = `房間 ${rid} | blrec`;
+    } else if (p.startsWith('/history/streamer/')) {
+      const rid = p.split('/')[3] || '';
+      document.title = `主播歷史 #${rid} | blrec`;
     } else if (p.startsWith('/history')) {
       document.title = '錄製歷史 | blrec';
     } else if (p.startsWith('/inspector')) {
@@ -131,7 +139,18 @@ export function Layout() {
     }
   };
 
-  const hasErrorAlert = alerts.some((a) => a.level === 'ERROR' || a.level === 'CRITICAL');
+  const handleToggleAlertPopover = () => {
+    if (!alertOpen) {
+      const newlyUnread = new Set(alerts.filter((a) => !seenAlertIds.has(a.id)).map((a) => a.id));
+      setOpenedUnreadIds(newlyUnread);
+      markAllAlertsRead();
+      setAlertOpen(true);
+      setMenuOpen(false);
+    } else {
+      setAlertOpen(false);
+      setOpenedUnreadIds(new Set());
+    }
+  };
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -254,25 +273,30 @@ export function Layout() {
                   aria-haspopup="menu"
                   aria-expanded={alertOpen}
                   aria-controls={alertMenuId}
-                  aria-label={`近期異常紀錄（${alerts.length} 筆）`}
-                  title="查看近期警告與錯誤"
-                  onClick={() => {
-                    setAlertOpen((v) => !v);
-                    setMenuOpen(false);
-                  }}
+                  aria-label={
+                    unreadAlertCount > 0
+                      ? `有 ${unreadAlertCount} 筆未讀警告或錯誤`
+                      : `近期警告與錯誤（皆已讀，共 ${alerts.length} 筆）`
+                  }
+                  title={
+                    unreadAlertCount > 0
+                      ? `有 ${unreadAlertCount} 筆新的警告或錯誤，點擊查看並標記已讀`
+                      : '查看近期警告與錯誤（目前無未讀項目）'
+                  }
+                  onClick={handleToggleAlertPopover}
                   className="flex h-8 items-center gap-1 rounded-md px-2 text-[13px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
                   style={{
                     color:
-                      alerts.length === 0
+                      unreadAlertCount === 0
                         ? 'var(--text-muted)'
-                        : hasErrorAlert
+                        : hasUnreadErrorAlert
                           ? 'var(--danger)'
                           : 'var(--warn)',
                   }}
                 >
                   <AlertTriangle aria-hidden="true" className="h-4 w-4" />
-                  {alerts.length > 0 && (
-                    <span className="font-mono-num font-semibold">{alerts.length}</span>
+                  {unreadAlertCount > 0 && (
+                    <span className="font-mono-num font-semibold">{unreadAlertCount}</span>
                   )}
                 </button>
 
@@ -292,16 +316,21 @@ export function Layout() {
                       className="mb-2 flex items-center justify-between border-b pb-2"
                       style={{ borderColor: 'var(--border-subtle)' }}
                     >
-                      <span className="text-xs font-semibold">近期警告與錯誤 ({alerts.length})</span>
-                      <div className="flex items-center gap-2 text-xs">
-                        {alerts.some((a) => a.source === 'exception') && (
+                      <span className="text-xs font-semibold">
+                        近期警告與錯誤 ({alerts.length})
+                      </span>
+                      <div className="flex items-center gap-2.5 text-xs">
+                        {alerts.length > 0 && (
                           <button
                             type="button"
-                            onClick={clearExceptionAlerts}
+                            onClick={() => {
+                              clearAllAlerts();
+                              setOpenedUnreadIds(new Set());
+                            }}
                             className="hover:underline"
                             style={{ color: 'var(--text-muted)' }}
                           >
-                            清除即時異常
+                            清空清單
                           </button>
                         )}
                         <button
@@ -320,18 +349,20 @@ export function Layout() {
 
                     {alerts.length === 0 ? (
                       <div className="py-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                        目前沒有近期警告或錯誤紀錄。
+                        目前沒有未處理的警告或錯誤紀錄。
                       </div>
                     ) : (
                       <ul className="scroller m-0 max-h-72 list-none space-y-1 overflow-y-auto p-0">
                         {alerts.map((item) => {
                           const err = item.level === 'ERROR' || item.level === 'CRITICAL';
+                          const isFresh = openedUnreadIds.has(item.id);
                           return (
                             <li key={item.id}>
                               <button
                                 type="button"
                                 onClick={() => jumpToAlertLog(item)}
                                 className="flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                                style={{ opacity: isFresh ? 1 : 0.72 }}
                               >
                                 <span
                                   className="font-mono-num shrink-0 font-semibold"
@@ -346,6 +377,17 @@ export function Layout() {
                                   {item.ts ? item.ts.slice(11, 19) : '即時'}
                                 </span>
                                 <span className="min-w-0 flex-1 break-words">
+                                  {isFresh && (
+                                    <span
+                                      className="mr-1 inline-block rounded px-1 py-px text-[10px] font-semibold align-middle"
+                                      style={{
+                                        background: err ? 'var(--danger-soft)' : 'var(--warn-soft)',
+                                        color: err ? 'var(--danger)' : 'var(--warn)',
+                                      }}
+                                    >
+                                      新
+                                    </span>
+                                  )}
                                   {item.room_id ? `[${item.room_id}] ` : ''}
                                   {item.text}
                                 </span>

@@ -7,7 +7,13 @@ import {
   RefreshCw,
   RotateCcw,
 } from 'lucide-react';
-import { formatBytes, formatDuration, formatRate, formatTimestamp } from '../../lib/format';
+import {
+  formatBytes,
+  formatDuration,
+  formatQualityLabel,
+  formatRate,
+  formatTimestamp,
+} from '../../lib/format';
 import type {
   HistoryRoomOption,
   HistorySession,
@@ -314,11 +320,22 @@ export function HistorySessionsTable({
                         >
                           {item.title || '（無標題）'}
                         </div>
-                        {item.area_name && (
-                          <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                            {item.area_name}
-                          </div>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                          {item.area_name && <span>{item.area_name}</span>}
+                          {item.quality_number && (
+                            <span
+                              className="rounded px-1.5 py-0.5 text-[11px] font-medium"
+                              style={
+                                item.is_transcoded
+                                  ? { background: 'var(--warn-soft)', color: 'var(--warn)' }
+                                  : { background: 'var(--bg-subtle)', color: 'var(--text-secondary)' }
+                              }
+                              title={item.is_transcoded ? 'Bilibili 二壓轉碼串流' : undefined}
+                            >
+                              {formatQualityLabel(item.quality_number, item.is_transcoded)}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </td>
 

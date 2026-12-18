@@ -75,6 +75,7 @@ export interface TaskStatus {
   danmu_rate: number;
   real_stream_format: StreamFormat | null;
   real_quality_number: QualityNumber | null;
+  is_transcoded?: boolean;
   recording_path: string | null;
   postprocessor_status: PostprocessorStatus;
   postprocessing_path: string | null;
@@ -451,6 +452,9 @@ export interface HistorySession {
   lost_duration_sec?: number;
   health_status?: 'healthy' | 'warning' | 'error';
   health_summary?: string;
+  quality_number?: QualityNumber | null;
+  is_transcoded?: boolean;
+  stream_format?: string;
 }
 
 export interface HistorySessionSummary {

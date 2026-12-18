@@ -1,5 +1,11 @@
-import { formatBytes, formatDuration, formatQuality, formatStreamFormat } from '../../lib/format';
-import type { StreamProfile, TaskParam } from '../../types/api';
+import {
+  formatBytes,
+  formatDuration,
+  formatQuality,
+  formatQualityLabel,
+  formatStreamFormat,
+} from '../../lib/format';
+import type { QualityNumber, StreamFormat, StreamProfile, TaskParam } from '../../types/api';
 
 export function formatFps(raw?: string): string {
   if (!raw) return '—';
@@ -17,9 +23,18 @@ export function formatFps(raw?: string): string {
 interface StreamInfoCardProps {
   profile: StreamProfile;
   metadata: Record<string, unknown>;
+  streamFormat?: StreamFormat | null;
+  qualityNumber?: QualityNumber | null;
+  isTranscoded?: boolean;
 }
 
-export function StreamInfoCard({ profile, metadata }: StreamInfoCardProps) {
+export function StreamInfoCard({
+  profile,
+  metadata,
+  streamFormat,
+  qualityNumber,
+  isTranscoded,
+}: StreamInfoCardProps) {
   const videoStream = profile.streams?.find((s) => s.codec_type === 'video');
   const audioStream = profile.streams?.find((s) => s.codec_type === 'audio');
   const metadataEntries = Object.entries(metadata).filter(([k]) => k !== 'keyframes');
@@ -30,7 +45,34 @@ export function StreamInfoCard({ profile, metadata }: StreamInfoCardProps) {
         className="space-y-3 rounded-xl border p-4"
         style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
       >
-        <h2 className="text-sm font-semibold">串流分析規格 (Stream Profile)</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold">串流分析規格 (Stream Profile)</h2>
+          {(streamFormat || qualityNumber) && (
+            <div className="flex items-center gap-1.5 text-xs">
+              {streamFormat && (
+                <span
+                  className="font-mono-num rounded px-1.5 py-0.5 font-medium"
+                  style={{ background: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+                >
+                  {formatStreamFormat(streamFormat)}
+                </span>
+              )}
+              {qualityNumber && (
+                <span
+                  className="rounded px-1.5 py-0.5 font-semibold"
+                  style={
+                    isTranscoded
+                      ? { background: 'var(--warn-soft)', color: 'var(--warn)' }
+                      : { background: 'var(--bg-subtle)', color: 'var(--text-primary)' }
+                  }
+                  title={isTranscoded ? 'Bilibili 二壓轉碼串流' : undefined}
+                >
+                  {formatQualityLabel(qualityNumber, isTranscoded)}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
         {!videoStream && !audioStream && !profile.format ? (
           <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
             目前尚無串流分析資料（須在開始錄製並取得串流標頭後顯示）。
