@@ -141,6 +141,62 @@ class TestInspectorEngine(unittest.TestCase):
             self.assertEqual(len(pair['left_paths']), 1)
             self.assertEqual(len(pair['right_paths']), 1)
 
+    def test_folder_auto_pairing_chinese_date_and_nested_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bili_dir = tmp_path / 'bililive' / '25034104-明前奶綠'
+            blrec_dir = tmp_path / 'blrec' / '25034104 - 明前奶綠'
+            bili_dir.mkdir(parents=True)
+            blrec_dir.mkdir(parents=True)
+
+            f_left = bili_dir / '录制-25034104-20261217-200215-001-英雄之魂.flv'
+            f_right = blrec_dir / '【明前奶綠】2026年12月17日200218 英雄之魂.mp4'
+            f_left.write_bytes(b'L' * 2048)
+            f_right.write_bytes(b'R' * 4096)
+
+            res = pair_recording_folders(str(tmp_path / 'bililive'), str(tmp_path / 'blrec'))
+            self.assertEqual(res['total_pairs'], 1)
+            pair = res['pairs'][0]
+            self.assertEqual(pair['room_id'], 25034104)
+            self.assertEqual(pair['start_diff_sec'], 3.0)
+
+    def test_bitrate_priority_beats_duration_when_both_clean(self) -> None:
+        from unittest.mock import patch
+        from blrec.inspector.probe import FileInspectionReport
+
+        high_br_shorter = FileInspectionReport(
+            path='high.mp4',
+            filename='high.mp4',
+            file_size=int(8_500_000 * 3590 / 8),
+            readable=True,
+            duration_sec=3590.0,
+            overall_bitrate_bps=8_500_000,
+            video_bitrate_bps=8_200_000,
+            health='clean',
+        )
+        low_br_longer = FileInspectionReport(
+            path='low.mp4',
+            filename='low.mp4',
+            file_size=int(4_500_000 * 3600 / 8),
+            readable=True,
+            duration_sec=3600.0,
+            overall_bitrate_bps=4_500_000,
+            video_bitrate_bps=4_200_000,
+            health='clean',
+        )
+
+        def _fake_inspect(path: str, **_kwargs):
+            return high_br_shorter if path.endswith('high.mp4') else low_br_longer
+
+        with patch('blrec.inspector.comparator.inspect_media_file', side_effect=_fake_inspect):
+            cmp_res = compare_recordings(
+                ['low.mp4'], ['high.mp4'], left_label='錄播姬', right_label='blrec'
+            )
+            self.assertEqual(cmp_res.winner, 'right')
+            self.assertEqual(cmp_res.winner_label, 'blrec')
+            self.assertGreater(cmp_res.bitrate_diff_bps, 0)
+            self.assertIn('碼率', cmp_res.reason)
+
     def test_recycle_bin_refuses_non_recording_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             code_file = Path(tmp) / 'important.py'

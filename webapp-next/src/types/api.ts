@@ -532,6 +532,9 @@ export interface InspectorFileReport {
   fps: number;
   video_codec: string;
   audio_codec: string;
+  overall_bitrate_bps?: number;
+  video_bitrate_bps?: number;
+  audio_bitrate_bps?: number;
   gap_count: number;
   total_gap_sec: number;
   backward_jump_count: number;
@@ -549,6 +552,8 @@ export interface InspectorSideSummary {
   all_readable: boolean;
   total_size: number;
   total_duration_sec: number;
+  avg_bitrate_bps?: number;
+  avg_video_bitrate_bps?: number;
   gap_count: number;
   total_gap_sec: number;
   backward_jump_count: number;
@@ -564,6 +569,8 @@ export interface InspectorCompareResult {
   winner_label: string;
   reason: string;
   duration_diff_sec: number;
+  bitrate_diff_bps?: number;
+  bitrate_ratio?: number;
   left: InspectorSideSummary;
   right: InspectorSideSummary;
 }

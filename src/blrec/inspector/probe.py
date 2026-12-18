@@ -86,6 +86,9 @@ class FileInspectionReport:
     fps: float = 0.0
     video_codec: str = ''
     audio_codec: str = ''
+    overall_bitrate_bps: int = 0
+    video_bitrate_bps: int = 0
+    audio_bitrate_bps: int = 0
     gap_count: int = 0
     total_gap_sec: float = 0.0
     backward_jump_count: int = 0
@@ -444,6 +447,9 @@ def inspect_media_file(
     report.readable = True
     fmt = header.get('format') or {}
     fmt_dur = _parse_float(fmt.get('duration')) or 0.0
+    fmt_br = _parse_float(fmt.get('bit_rate'))
+    if fmt_br is not None and fmt_br > 0:
+        report.overall_bitrate_bps = int(round(fmt_br))
 
     v_dur_hdr: Optional[float] = None
     a_dur_hdr: Optional[float] = None
@@ -455,9 +461,15 @@ def inspect_media_file(
             report.height = int(st.get('height') or 0)
             report.fps = _parse_rate(st.get('avg_frame_rate')) or _parse_rate(st.get('r_frame_rate'))
             v_dur_hdr = _parse_float(st.get('duration'))
+            v_br = _parse_float(st.get('bit_rate'))
+            if v_br is not None and v_br > 0:
+                report.video_bitrate_bps = int(round(v_br))
         elif ctype == 'audio' and not report.audio_codec:
             report.audio_codec = str(st.get('codec_name') or '')
             a_dur_hdr = _parse_float(st.get('duration'))
+            a_br = _parse_float(st.get('bit_rate'))
+            if a_br is not None and a_br > 0:
+                report.audio_bitrate_bps = int(round(a_br))
 
     pkt = _scan_packets(
         abs_path,
@@ -473,6 +485,9 @@ def inspect_media_file(
 
     dur_candidates = [d for d in (fmt_dur, v_dur, a_dur) if d is not None and d > 0]
     report.duration_sec = round(max(dur_candidates), 3) if dur_candidates else 0.0
+
+    if report.overall_bitrate_bps <= 0 and report.duration_sec > 0 and report.file_size > 0:
+        report.overall_bitrate_bps = int(round((report.file_size * 8.0) / report.duration_sec))
 
     if v_dur is not None and a_dur is not None:
         report.av_diff_sec = round(abs(v_dur - a_dur), 3)
