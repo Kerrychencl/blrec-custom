@@ -208,7 +208,7 @@ export function InspectorPage() {
             影片體檢與雙檔比對
           </h1>
           <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            快速掃描封包時間軸抓出中間漏秒與音畫差；原則為「先比無缺損健康度，都健康則選時長較長者」。
+            快速掃描封包時間軸與碼率；優先順序為「先比有無損毀 → 再比碼率高低 → 最後比總時長」。
           </p>
         </div>
 

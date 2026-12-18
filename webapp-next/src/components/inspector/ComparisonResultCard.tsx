@@ -34,6 +34,12 @@ function formatPreciseDuration(sec: number): string {
   return `${base}${frac}`;
 }
 
+function formatBitrate(bps?: number): string {
+  if (!bps || bps <= 0) return '-';
+  if (bps >= 1_000_000) return `${(bps / 1_000_000).toFixed(2)} Mbps`;
+  return `${Math.round(bps / 1_000)} kbps`;
+}
+
 interface SideCardProps {
   side: InspectorSideSummary;
   isWinner: boolean;
@@ -90,6 +96,12 @@ function SideCard({ side, isWinner, isLoser, recycled, recycling, onRecycle }: S
           </span>
         </div>
         <div style={{ color: 'var(--text-muted)' }}>
+          平均碼率：
+          <span className="font-mono-num font-semibold" style={{ color: 'var(--text-primary)' }}>
+            {formatBitrate(side.avg_bitrate_bps)}
+          </span>
+        </div>
+        <div style={{ color: 'var(--text-muted)' }}>
           分段數：
           <span
             className="font-mono-num font-semibold"
@@ -136,7 +148,9 @@ function SideCard({ side, isWinner, isLoser, recycled, recycling, onRecycle }: S
         {side.files.map((f) => (
           <div key={f.path} className="truncate font-mono-num" title={f.path}>
             {basename(f.path)}
-            {f.width > 0 ? ` (${f.width}x${f.height} ${f.fps ? `${f.fps.toFixed(0)}fps` : ''})` : ''}
+            {f.width > 0
+              ? ` (${f.width}x${f.height}${f.fps ? ` ${f.fps.toFixed(0)}fps` : ''}${f.overall_bitrate_bps ? ` · ${formatBitrate(f.overall_bitrate_bps)}` : ''})`
+              : ''}
             {!f.readable && f.error ? ` — 錯誤：${f.error}` : ''}
           </div>
         ))}
@@ -229,8 +243,15 @@ export function ComparisonResultCard({
           <div className="text-sm font-bold">裁決建議：{result.winner_label}</div>
           <div style={{ color: 'var(--text-primary)' }}>{result.reason}</div>
         </div>
-        <div className="font-mono-num text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-          時長差：{diffAbs < 0.01 ? '0.00 秒' : `${result.duration_diff_sec > 0 ? '+' : ''}${result.duration_diff_sec.toFixed(2)} 秒`}
+        <div className="font-mono-num flex flex-wrap gap-x-3 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+          {typeof result.bitrate_diff_bps === 'number' && (result.left.avg_bitrate_bps || result.right.avg_bitrate_bps) ? (
+            <span>
+              碼率：{formatBitrate(result.left.avg_bitrate_bps)} vs {formatBitrate(result.right.avg_bitrate_bps)}
+            </span>
+          ) : null}
+          <span>
+            時長差：{diffAbs < 0.01 ? '0.00 秒' : `${result.duration_diff_sec > 0 ? '+' : ''}${result.duration_diff_sec.toFixed(2)} 秒`}
+          </span>
         </div>
       </div>
 

@@ -11,18 +11,37 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from .probe import AnomalyEvent, FileInspectionReport, inspect_media_file
 
 _VIDEO_EXTS = frozenset(('.mp4', '.flv', '.ts', '.m4s'))
+_VIDEO_EXT_PRIORITY = {'.mp4': 0, '.m4s': 1, '.ts': 2, '.flv': 3}
 _RECYCLABLE_EXTS = frozenset(
     ('.mp4', '.flv', '.ts', '.m4s', '.xml', '.jpg', '.png', '.json', '.meta', '.jsonl', '.m3u8')
 )
 _SIDECAR_EXTS = ('.xml', '.jpg', '.png', '.jsonl', '.meta.json', '.flv.meta.json', '.mp4.meta.json')
 
+# Bitrate tie-break thresholds (avoid false triggers from ~1-2% FLV/MP4 container overhead)
+_BITRATE_REL_THRESHOLD = 0.05
+_BITRATE_ABS_THRESHOLD_BPS = 150_000
+
 # BililiveRecorder: 录制-60989-20261217-165812-123-标题.flv
-_RE_BILILIVE = re.compile(r'录制-(\d+)-(\d{8})-(\d{6})')
+_RE_BILILIVE = re.compile(r'录制-(\d+)-(\d{8})-(\d{6})(?:-\d+)?[-_\s]*(.*)')
+# Chinese date: 2026年12月17日200218 or 2026年12月17日 20-02-18
+_RE_DATE_ZH = re.compile(
+    r'(\d{4})年(\d{1,2})月(\d{1,2})日[_ \t-]*(\d{2})[:：-]?(\d{2})[:：-]?(\d{2})'
+)
 # Generic YYYY-MM-DD_HH-MM-SS or YYYYMMDD-HHMMSS
 _RE_DATE_DASH = re.compile(r'(\d{4})-(\d{2})-(\d{2})[_ -](\d{2})-(\d{2})-(\d{2})')
 _RE_DATE_COMPACT = re.compile(r'(\d{4})(\d{2})(\d{2})[_ -](\d{2})(\d{2})(\d{2})')
 _RE_ROOM_DIR = re.compile(r'^(\d{3,10})(?:\s*[-_]\s*(.+))?$')
 _RE_ROOM_IN_NAME = re.compile(r'(?:blrec[_-]|录制-|room[_-])(\d{3,10})')
+_RE_BRACKET_STREAMER = re.compile(r'^【([^】]{1,40})】')
+_RE_COMPRESSED_SUFFIX = re.compile(r'(?:\s+cmp|_cmp|-cmp|\[compressed\]|【compressed】)$', re.IGNORECASE)
+
+
+def _format_bitrate(bps: int) -> str:
+    if bps <= 0:
+        return '-'
+    if bps >= 1_000_000:
+        return f'{bps / 1_000_000:.2f} Mbps'
+    return f'{bps / 1_000:.0f} kbps'
 
 
 @dataclass
@@ -34,6 +53,8 @@ class SideSummary:
     all_readable: bool = False
     total_size: int = 0
     total_duration_sec: float = 0.0
+    avg_bitrate_bps: int = 0
+    avg_video_bitrate_bps: int = 0
     gap_count: int = 0
     total_gap_sec: float = 0.0
     backward_jump_count: int = 0
@@ -52,6 +73,8 @@ class SideSummary:
             'all_readable': self.all_readable,
             'total_size': self.total_size,
             'total_duration_sec': self.total_duration_sec,
+            'avg_bitrate_bps': self.avg_bitrate_bps,
+            'avg_video_bitrate_bps': self.avg_video_bitrate_bps,
             'gap_count': self.gap_count,
             'total_gap_sec': self.total_gap_sec,
             'backward_jump_count': self.backward_jump_count,
@@ -69,6 +92,8 @@ class ComparisonResult:
     winner_label: str
     reason: str
     duration_diff_sec: float  # right - left
+    bitrate_diff_bps: int  # right - left
+    bitrate_ratio: float
     left: SideSummary
     right: SideSummary
 
@@ -78,6 +103,8 @@ class ComparisonResult:
             'winner_label': self.winner_label,
             'reason': self.reason,
             'duration_diff_sec': self.duration_diff_sec,
+            'bitrate_diff_bps': self.bitrate_diff_bps,
+            'bitrate_ratio': self.bitrate_ratio,
             'left': self.left.to_dict(),
             'right': self.right.to_dict(),
         }
@@ -95,6 +122,17 @@ def _aggregate_side(label: str, paths: Sequence[str], *, deep_verify: bool = Fal
     summary.all_readable = all(r.readable for r in reports)
     summary.total_size = sum(r.file_size for r in reports)
     summary.total_duration_sec = round(sum(r.duration_sec for r in reports), 3)
+    if summary.total_duration_sec > 0 and summary.total_size > 0:
+        summary.avg_bitrate_bps = int(round((summary.total_size * 8.0) / summary.total_duration_sec))
+    else:
+        br_weighted = sum(r.overall_bitrate_bps * max(r.duration_sec, 1.0) for r in reports if r.overall_bitrate_bps > 0)
+        br_dur = sum(max(r.duration_sec, 1.0) for r in reports if r.overall_bitrate_bps > 0)
+        summary.avg_bitrate_bps = int(round(br_weighted / br_dur)) if br_dur > 0 else 0
+
+    v_weighted = sum(r.video_bitrate_bps * max(r.duration_sec, 1.0) for r in reports if r.video_bitrate_bps > 0)
+    v_dur = sum(max(r.duration_sec, 1.0) for r in reports if r.video_bitrate_bps > 0)
+    summary.avg_video_bitrate_bps = int(round(v_weighted / v_dur)) if v_dur > 0 else 0
+
     summary.gap_count = sum(r.gap_count for r in reports)
     summary.total_gap_sec = round(sum(r.total_gap_sec for r in reports), 3)
     summary.backward_jump_count = sum(r.backward_jump_count for r in reports)
@@ -162,57 +200,46 @@ def compare_recordings(
     left = _aggregate_side(left_label, left_paths, deep_verify=deep_verify)
     right = _aggregate_side(right_label, right_paths, deep_verify=deep_verify)
     diff_sec = round(right.total_duration_sec - left.total_duration_sec, 3)
+    br_diff = right.avg_bitrate_bps - left.avg_bitrate_bps
+    min_br = min(left.avg_bitrate_bps, right.avg_bitrate_bps)
+    max_br = max(left.avg_bitrate_bps, right.avg_bitrate_bps)
+    br_ratio = round(max_br / min_br, 3) if min_br > 0 else 1.0
 
-    # Gate 1: Readability
-    if left.all_readable and not right.all_readable:
+    def _result(winner: str, winner_label: str, reason: str) -> ComparisonResult:
         return ComparisonResult(
-            winner='left',
-            winner_label=left_label,
-            reason=f'{right_label} 檔案損壞或無法讀取，建議保留 {left_label}。',
+            winner=winner,
+            winner_label=winner_label,
+            reason=reason,
             duration_diff_sec=diff_sec,
+            bitrate_diff_bps=br_diff,
+            bitrate_ratio=br_ratio,
             left=left,
             right=right,
         )
+
+    # Gate 1: Readability
+    if left.all_readable and not right.all_readable:
+        return _result('left', left_label, f'{right_label} 檔案損壞或無法讀取，建議保留 {left_label}。')
     if right.all_readable and not left.all_readable:
-        return ComparisonResult(
-            winner='right',
-            winner_label=right_label,
-            reason=f'{left_label} 檔案損壞或無法讀取，建議保留 {right_label}。',
-            duration_diff_sec=diff_sec,
-            left=left,
-            right=right,
-        )
+        return _result('right', right_label, f'{left_label} 檔案損壞或無法讀取，建議保留 {right_label}。')
     if not left.all_readable and not right.all_readable:
-        return ComparisonResult(
-            winner='tie',
-            winner_label='兩邊皆異常',
-            reason='兩邊檔案都無法正常讀取，請檢查原始檔案狀態。',
-            duration_diff_sec=diff_sec,
-            left=left,
-            right=right,
-        )
+        return _result('tie', '兩邊皆異常', '兩邊檔案都無法正常讀取，請檢查原始檔案狀態。')
 
-    # Gate 2: Health (clean vs anomalies, or fewer/shorter anomalies)
+    # Gate 2: Health (no damage / gaps first)
     left_clean = left.health == 'clean'
     right_clean = right.health == 'clean'
 
     if left_clean and not right_clean:
-        return ComparisonResult(
-            winner='left',
-            winner_label=left_label,
-            reason=f'{right_label}{_describe_side_issues(right)}；{left_label} 全程 0 缺損，建議保留 {left_label}。',
-            duration_diff_sec=diff_sec,
-            left=left,
-            right=right,
+        return _result(
+            'left',
+            left_label,
+            f'{right_label}{_describe_side_issues(right)}；{left_label} 全程 0 缺損，建議保留 {left_label}。',
         )
     if right_clean and not left_clean:
-        return ComparisonResult(
-            winner='right',
-            winner_label=right_label,
-            reason=f'{left_label}{_describe_side_issues(left)}；{right_label} 全程 0 缺損，建議保留 {right_label}。',
-            duration_diff_sec=diff_sec,
-            left=left,
-            right=right,
+        return _result(
+            'right',
+            right_label,
+            f'{left_label}{_describe_side_issues(left)}；{right_label} 全程 0 缺損，建議保留 {right_label}。',
         )
 
     if not left_clean and not right_clean:
@@ -236,51 +263,54 @@ def compare_recordings(
             right.dropout_sec_count,
         )
         if left_pen < right_pen:
-            return ComparisonResult(
-                winner='left',
-                winner_label=left_label,
-                reason=f'兩邊皆有瑕疵，但 {left_label} 缺損較少（{left_label}：{_describe_side_issues(left)}；{right_label}：{_describe_side_issues(right)}），建議優先參考 {left_label}。',
-                duration_diff_sec=diff_sec,
-                left=left,
-                right=right,
+            return _result(
+                'left',
+                left_label,
+                f'兩邊皆有瑕疵，但 {left_label} 缺損較少（{left_label}：{_describe_side_issues(left)}；{right_label}：{_describe_side_issues(right)}），建議優先參考 {left_label}。',
             )
         if right_pen < left_pen:
-            return ComparisonResult(
-                winner='right',
-                winner_label=right_label,
-                reason=f'兩邊皆有瑕疵，但 {right_label} 缺損較少（{right_label}：{_describe_side_issues(right)}；{left_label}：{_describe_side_issues(left)}），建議優先參考 {right_label}。',
-                duration_diff_sec=diff_sec,
-                left=left,
-                right=right,
+            return _result(
+                'right',
+                right_label,
+                f'兩邊皆有瑕疵，但 {right_label} 缺損較少（{right_label}：{_describe_side_issues(right)}；{left_label}：{_describe_side_issues(left)}），建議優先參考 {right_label}。',
             )
 
-    # Gate 3: Equally healthy -> longer total duration wins!
+    # Gate 3: Higher bitrate wins before head/tail duration differences
+    if min_br > 0 and abs(br_diff) >= _BITRATE_ABS_THRESHOLD_BPS:
+        rel_diff = abs(br_diff) / min_br
+        if rel_diff >= _BITRATE_REL_THRESHOLD:
+            pct = int(round(rel_diff * 100))
+            emphasis = '明顯' if rel_diff >= 0.15 else ''
+            if br_diff > 0:
+                return _result(
+                    'right',
+                    right_label,
+                    f'兩邊皆無破損，但 {right_label} 碼率{emphasis}更高（{_format_bitrate(right.avg_bitrate_bps)} vs {_format_bitrate(left.avg_bitrate_bps)}，高出 {pct}%），優先建議保留 {right_label}。',
+                )
+            return _result(
+                'left',
+                left_label,
+                f'兩邊皆無破損，但 {left_label} 碼率{emphasis}更高（{_format_bitrate(left.avg_bitrate_bps)} vs {_format_bitrate(right.avg_bitrate_bps)}，高出 {pct}%），優先建議保留 {left_label}。',
+            )
+
+    # Gate 4: Equally healthy & comparable bitrate -> longer total duration wins
     if abs(diff_sec) >= 0.05:
         if diff_sec > 0:
-            return ComparisonResult(
-                winner='right',
-                winner_label=right_label,
-                reason=f'兩邊皆無中間缺損，{right_label} 總時長多 {abs(diff_sec):.2f} 秒（屬正常頭尾差異），建議保留 {right_label}。',
-                duration_diff_sec=diff_sec,
-                left=left,
-                right=right,
+            return _result(
+                'right',
+                right_label,
+                f'兩邊皆無中間缺損且碼率相當，{right_label} 總時長多 {abs(diff_sec):.2f} 秒（屬正常頭尾差異），建議保留 {right_label}。',
             )
-        return ComparisonResult(
-            winner='left',
-            winner_label=left_label,
-            reason=f'兩邊皆無中間缺損，{left_label} 總時長多 {abs(diff_sec):.2f} 秒（屬正常頭尾差異），建議保留 {left_label}。',
-            duration_diff_sec=diff_sec,
-            left=left,
-            right=right,
+        return _result(
+            'left',
+            left_label,
+            f'兩邊皆無中間缺損且碼率相當，{left_label} 總時長多 {abs(diff_sec):.2f} 秒（屬正常頭尾差異），建議保留 {left_label}。',
         )
 
-    return ComparisonResult(
-        winner='tie',
-        winner_label='兩邊皆完整',
-        reason='兩邊皆無中間缺損且總時長幾乎一致（差距小於 0.05 秒），擇一保留即可。',
-        duration_diff_sec=diff_sec,
-        left=left,
-        right=right,
+    return _result(
+        'tie',
+        '兩邊皆完整',
+        '兩邊皆無中間缺損，碼率與總時長幾乎一致（時長差小於 0.05 秒），擇一保留即可。',
     )
 
 
@@ -289,7 +319,9 @@ class _ScannedFile:
     path: str
     room_id: Optional[int]
     streamer_hint: str
+    title_hint: str
     start_ts: float
+    has_parsed_time: bool
     size: int
 
 
@@ -309,14 +341,32 @@ class PairedSession:
         return asdict(self)
 
 
-def _extract_file_meta(path: str) -> _ScannedFile:
+def _is_subpath(child: str, parent: str) -> bool:
+    c = os.path.normcase(os.path.abspath(child))
+    p = os.path.normcase(os.path.abspath(parent))
+    if c == p:
+        return True
+    try:
+        return os.path.commonpath([c, p]) == p
+    except ValueError:
+        return False
+
+
+def _normalize_title_hint(raw: str) -> str:
+    text = re.sub(r'\s+', ' ', raw).strip(' -_　')
+    text = _RE_COMPRESSED_SUFFIX.sub('', text).strip(' -_　')
+    return text.lower()
+
+
+def _extract_file_meta(path: str, root_dir: str = '') -> _ScannedFile:
     name = os.path.basename(path)
-    parent = os.path.basename(os.path.dirname(path))
+    stem, _ext = os.path.splitext(name)
     room_id: Optional[int] = None
     streamer_hint = ''
+    title_hint = ''
     start_ts: Optional[float] = None
 
-    m_bili = _RE_BILILIVE.search(name)
+    m_bili = _RE_BILILIVE.search(stem)
     if m_bili:
         room_id = int(m_bili.group(1))
         try:
@@ -324,9 +374,26 @@ def _extract_file_meta(path: str) -> _ScannedFile:
             start_ts = dt.timestamp()
         except ValueError:
             pass
+        if m_bili.group(4):
+            title_hint = _normalize_title_hint(m_bili.group(4))
 
     if start_ts is None:
-        m_dash = _RE_DATE_DASH.search(name)
+        m_zh = _RE_DATE_ZH.search(stem)
+        if m_zh:
+            with suppress(ValueError):
+                dt = datetime(
+                    int(m_zh.group(1)),
+                    int(m_zh.group(2)),
+                    int(m_zh.group(3)),
+                    int(m_zh.group(4)),
+                    int(m_zh.group(5)),
+                    int(m_zh.group(6)),
+                )
+                start_ts = dt.timestamp()
+                title_hint = _normalize_title_hint(stem[m_zh.end() :])
+
+    if start_ts is None:
+        m_dash = _RE_DATE_DASH.search(stem)
         if m_dash:
             with suppress(ValueError):
                 dt = datetime(
@@ -338,9 +405,10 @@ def _extract_file_meta(path: str) -> _ScannedFile:
                     int(m_dash.group(6)),
                 )
                 start_ts = dt.timestamp()
+                title_hint = _normalize_title_hint(stem[m_dash.end() :])
 
     if start_ts is None:
-        m_cmp = _RE_DATE_COMPACT.search(name)
+        m_cmp = _RE_DATE_COMPACT.search(stem)
         if m_cmp:
             with suppress(ValueError):
                 dt = datetime(
@@ -352,13 +420,30 @@ def _extract_file_meta(path: str) -> _ScannedFile:
                     int(m_cmp.group(6)),
                 )
                 start_ts = dt.timestamp()
+                title_hint = _normalize_title_hint(stem[m_cmp.end() :])
 
-    m_dir = _RE_ROOM_DIR.match(parent)
-    if m_dir:
-        if room_id is None:
-            room_id = int(m_dir.group(1))
-        if m_dir.group(2):
-            streamer_hint = m_dir.group(2).strip()
+    m_bracket = _RE_BRACKET_STREAMER.match(stem)
+    if m_bracket:
+        streamer_hint = m_bracket.group(1).strip()
+
+    # Walk ancestor directories up to root_dir to recover room_id and streamer_hint
+    abs_root = os.path.normcase(os.path.abspath(root_dir)) if root_dir else ''
+    cur_dir = os.path.dirname(os.path.abspath(path))
+    for _ in range(5):
+        if not cur_dir or (abs_root and os.path.normcase(cur_dir) == abs_root):
+            break
+        base_dir = os.path.basename(cur_dir)
+        m_dir = _RE_ROOM_DIR.match(base_dir)
+        if m_dir:
+            if room_id is None:
+                room_id = int(m_dir.group(1))
+            if not streamer_hint and m_dir.group(2):
+                streamer_hint = m_dir.group(2).strip()
+            break
+        parent_dir = os.path.dirname(cur_dir)
+        if parent_dir == cur_dir:
+            break
+        cur_dir = parent_dir
 
     if room_id is None:
         m_name = _RE_ROOM_IN_NAME.search(name)
@@ -366,6 +451,7 @@ def _extract_file_meta(path: str) -> _ScannedFile:
             room_id = int(m_name.group(1))
 
     st = os.stat(path)
+    has_parsed_time = start_ts is not None
     if start_ts is None:
         start_ts = float(st.st_mtime)
 
@@ -373,45 +459,92 @@ def _extract_file_meta(path: str) -> _ScannedFile:
         path=os.path.abspath(path),
         room_id=room_id,
         streamer_hint=streamer_hint,
+        title_hint=title_hint,
         start_ts=start_ts,
+        has_parsed_time=has_parsed_time,
         size=int(st.st_size),
     )
 
 
-def _scan_video_files(root_dir: str) -> List[_ScannedFile]:
+def _scan_video_files(
+    root_dir: str,
+    *,
+    exclude_dirs: Sequence[str] = (),
+    skip_compressed: bool = True,
+) -> List[_ScannedFile]:
     results: List[_ScannedFile] = []
     if not root_dir or not os.path.isdir(root_dir):
         return results
-    for dirpath, _dirnames, filenames in os.walk(root_dir):
+    abs_root = os.path.abspath(root_dir)
+    norm_excludes = [os.path.normcase(os.path.abspath(d)) for d in exclude_dirs if d]
+
+    for dirpath, dirnames, filenames in os.walk(abs_root):
+        kept_dirs: List[str] = []
+        for d in dirnames:
+            full_d = os.path.join(dirpath, d)
+            norm_d = os.path.normcase(os.path.abspath(full_d))
+            if any(norm_d == ex or _is_subpath(norm_d, ex) for ex in norm_excludes):
+                continue
+            if skip_compressed and 'compressed' in d.lower():
+                continue
+            kept_dirs.append(d)
+        dirnames[:] = kept_dirs
+
+        # Deduplicate same-stem videos in the same directory (e.g. foo.flv + foo.mp4 -> keep .mp4)
+        by_stem: Dict[str, Tuple[int, str]] = {}
         for fname in filenames:
             lower = fname.lower()
             if lower.endswith(('.part.mp4', '.moving', '.tmp')):
                 continue
-            _, ext = os.path.splitext(lower)
-            if ext not in _VIDEO_EXTS:
+            stem_raw, ext = os.path.splitext(fname)
+            ext_l = ext.lower()
+            if ext_l not in _VIDEO_EXTS:
                 continue
-            fpath = os.path.join(dirpath, fname)
+            if skip_compressed and _RE_COMPRESSED_SUFFIX.search(stem_raw):
+                continue
+            stem_key = os.path.normcase(stem_raw)
+            prio = _VIDEO_EXT_PRIORITY.get(ext_l, 9)
+            prev = by_stem.get(stem_key)
+            if prev is None or prio < prev[0]:
+                by_stem[stem_key] = (prio, os.path.join(dirpath, fname))
+
+        for _prio, fpath in by_stem.values():
             with suppress(OSError):
-                results.append(_extract_file_meta(fpath))
+                results.append(_extract_file_meta(fpath, root_dir=abs_root))
     return results
 
 
 def _group_side_sessions(files: Sequence[_ScannedFile], gap_sec: int = 1800) -> List[List[_ScannedFile]]:
-    """Group multi-segment recordings from the same room within gap_sec into one session."""
-    by_room: Dict[Optional[int], List[_ScannedFile]] = {}
+    """Group multi-segment recordings from the same room & session without merging unrelated streams."""
+    by_key: Dict[Tuple[Optional[int], str], List[_ScannedFile]] = {}
     for f in files:
-        by_room.setdefault(f.room_id, []).append(f)
+        key = (f.room_id, '' if f.room_id is not None else f.streamer_hint.lower())
+        by_key.setdefault(key, []).append(f)
 
     sessions: List[List[_ScannedFile]] = []
-    for room_id, room_files in by_room.items():
-        room_files.sort(key=lambda x: x.start_ts)
-        if room_id is None:
-            for rf in room_files:
+    for (room_id, streamer_key), group_files in by_key.items():
+        group_files.sort(key=lambda x: (x.start_ts, os.path.normcase(x.path)))
+        if room_id is None and not streamer_key:
+            for rf in group_files:
                 sessions.append([rf])
             continue
         cur: List[_ScannedFile] = []
-        for rf in room_files:
-            if not cur or (rf.start_ts - cur[-1].start_ts) <= gap_sec:
+        for rf in group_files:
+            if not cur:
+                cur = [rf]
+                continue
+            prev = cur[-1]
+            dt = rf.start_ts - prev.start_ts
+            can_merge = (
+                prev.has_parsed_time
+                and rf.has_parsed_time
+                and 0.0 <= dt <= gap_sec
+                and (
+                    dt <= 180.0
+                    or (bool(prev.title_hint) and prev.title_hint == rf.title_hint)
+                )
+            )
+            if can_merge:
                 cur.append(rf)
             else:
                 sessions.append(cur)
@@ -419,6 +552,18 @@ def _group_side_sessions(files: Sequence[_ScannedFile], gap_sec: int = 1800) -> 
         if cur:
             sessions.append(cur)
     return sessions
+
+
+def _sessions_compatible(l_sess: Sequence[_ScannedFile], r_sess: Sequence[_ScannedFile]) -> bool:
+    l0, r0 = l_sess[0], r_sess[0]
+    if l0.room_id is not None and r0.room_id is not None:
+        return l0.room_id == r0.room_id
+    l_name = l0.streamer_hint.strip().lower()
+    r_name = r0.streamer_hint.strip().lower()
+    if l_name and r_name:
+        return l_name == r_name
+    # Neither room_id nor streamer matches: never blindly pair unrelated files
+    return False
 
 
 def pair_recording_folders(
@@ -435,24 +580,35 @@ def pair_recording_folders(
         raise ValueError(f'對照資料夾（來源 A）不存在：{left_dir}')
     if not right_root or not os.path.isdir(right_root):
         raise ValueError(f'本機錄播資料夾（來源 B）不存在：{right_dir}')
+    if os.path.normcase(left_root) == os.path.normcase(right_root):
+        raise ValueError('來源 A 與來源 B 不能指向同一個資料夾，請分別填入錄播姬與 blrec 的資料夾路徑。')
 
-    left_sessions = _group_side_sessions(_scan_video_files(left_root))
-    right_sessions = _group_side_sessions(_scan_video_files(right_root))
+    left_excludes = [right_root] if _is_subpath(right_root, left_root) else []
+    right_excludes = [left_root] if _is_subpath(left_root, right_root) else []
+
+    left_sessions = _group_side_sessions(
+        _scan_video_files(left_root, exclude_dirs=left_excludes, skip_compressed=True)
+    )
+    right_sessions = _group_side_sessions(
+        _scan_video_files(right_root, exclude_dirs=right_excludes, skip_compressed=True)
+    )
 
     used_right: set = set()
+    used_pair_ids: set = set()
     pairs: List[PairedSession] = []
 
     for l_sess in left_sessions:
-        l_room = l_sess[0].room_id
         l_start = l_sess[0].start_ts
+        l_norm_paths = {os.path.normcase(f.path) for f in l_sess}
         best_idx: Optional[int] = None
         best_diff: float = float(max_start_diff_sec) + 1.0
 
         for idx, r_sess in enumerate(right_sessions):
             if idx in used_right:
                 continue
-            r_room = r_sess[0].room_id
-            if l_room is not None and r_room is not None and l_room != r_room:
+            if not _sessions_compatible(l_sess, r_sess):
+                continue
+            if any(os.path.normcase(f.path) in l_norm_paths for f in r_sess):
                 continue
             diff = abs(l_start - r_sess[0].start_ts)
             if diff <= max_start_diff_sec and diff < best_diff:
@@ -466,8 +622,14 @@ def pair_recording_folders(
                 (x.streamer_hint for x in (*r_sess, *l_sess) if x.streamer_hint),
                 '',
             )
-            room_val = l_room if l_room is not None else r_sess[0].room_id
-            pair_id = f"{room_val or 'unknown'}_{int(min(l_start, r_sess[0].start_ts))}"
+            room_val = l_sess[0].room_id if l_sess[0].room_id is not None else r_sess[0].room_id
+            base_id = f"{room_val or streamer or 'unknown'}_{int(min(l_start, r_sess[0].start_ts))}"
+            pair_id = base_id
+            seq = 2
+            while pair_id in used_pair_ids:
+                pair_id = f'{base_id}_{seq}'
+                seq += 1
+            used_pair_ids.add(pair_id)
             pairs.append(
                 PairedSession(
                     pair_id=pair_id,
