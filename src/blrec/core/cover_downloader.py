@@ -190,6 +190,7 @@ class CoverDownloader(
         *,
         save_cover: bool = False,
         cover_save_strategy: CoverSaveStrategy = CoverSaveStrategy.DEFAULT,
+        cover_widescreen: bool = True,
     ) -> None:
         super().__init__()
         self._logger_context = {'room_id': live.room_id}
@@ -200,6 +201,7 @@ class CoverDownloader(
         self._sha1_set: Set[str] = set()
         self.save_cover = save_cover
         self.cover_save_strategy = cover_save_strategy
+        self.cover_widescreen = cover_widescreen
 
     def _do_enable(self) -> None:
         self._sha1_set.clear()
@@ -233,7 +235,10 @@ class CoverDownloader(
             if raw_ext not in ('jpg', 'jpeg', 'png', 'webp'):
                 raw_ext = 'jpg'
             dims_before = parse_image_size(raw_data)
-            final_data, converted = await convert_cover_to_16_9(raw_data)
+            if self.cover_widescreen:
+                final_data, converted = await convert_cover_to_16_9(raw_data)
+            else:
+                final_data, converted = raw_data, False
             path = cover_path(video_path, ext='jpg' if converted else raw_ext)
             await self._save_file(path, final_data)
 

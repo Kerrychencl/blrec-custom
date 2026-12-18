@@ -345,7 +345,7 @@ bind_properties(
     readonly=('real_stream_format', 'real_quality_number', 'recording_path', 'metadata', 'stream_profile'),
     writable=(
         'danmu_uname', 'record_gift_send', 'record_free_gifts', 'record_guard_buy', 'record_super_chat',
-        'save_cover', 'cover_save_strategy', 'save_raw_danmaku', 'stream_format', 'recording_mode',
+        'save_cover', 'cover_save_strategy', 'cover_widescreen', 'save_raw_danmaku', 'stream_format', 'recording_mode',
         'quality_number', 'fmp4_stream_timeout', 'buffer_size', 'read_timeout', 'disconnection_timeout',
         'out_dir', 'path_template', 'filesize_limit', 'duration_limit',
     ),

@@ -182,6 +182,7 @@ class RecorderOptions(BaseModel):
     buffer_size: Annotated[Optional[int], Field(ge=4096, le=1024**2 * 512, multiple_of=2)]
     save_cover: Optional[bool]
     cover_save_strategy: Optional[CoverSaveStrategy]
+    cover_widescreen: Optional[bool]
 
     @validator('fmp4_stream_timeout', 'read_timeout')
     def _validate_timeouts(cls, v: Optional[int]) -> Optional[int]:
@@ -206,6 +207,7 @@ class RecorderSettings(RecorderOptions):
     buffer_size: Annotated[int, Field(ge=4096, le=1024**2 * 512, multiple_of=2)] = 8192
     save_cover: bool = False
     cover_save_strategy: CoverSaveStrategy = CoverSaveStrategy.DEFAULT
+    cover_widescreen: bool = True
 
 
 class PostprocessingOptions(BaseModel):

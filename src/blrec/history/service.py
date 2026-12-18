@@ -242,6 +242,21 @@ class HistoryService:
                 area_name = str(getattr(fallback_room_info, 'area_name', '') or '')
         return user_name, title, area_name
 
+    def _get_room_live_start_time(
+        self, room_id: int, fallback_room_info: Any = None
+    ) -> float:
+        if fallback_room_info is not None:
+            raw = getattr(fallback_room_info, 'live_start_time', 0) or 0
+            if raw and float(raw) > 0:
+                return float(raw)
+        if self._task_manager is not None:
+            with suppress(Exception):
+                task_data = self._task_manager.get_task_data(room_id)
+                raw = getattr(task_data.room_info, 'live_start_time', 0) or 0
+                if raw and float(raw) > 0:
+                    return float(raw)
+        return 0.0
+
     def _get_room_stream_meta(self, room_id: int) -> Tuple[int, bool, str]:
         quality_number = 0
         is_transcoded = False
@@ -284,6 +299,7 @@ class HistoryService:
         quality_number: int = 0,
         is_transcoded: bool = False,
         stream_format: str = '',
+        live_start_time: float = 0.0,
     ) -> _ActiveSessionState:
         ts = float(now) if now is not None else time.time()
         existing = self._active_sessions.pop(room_id, None)
@@ -325,6 +341,7 @@ class HistoryService:
             quality_number=qn,
             is_transcoded=transcoded,
             stream_format=fmt,
+            live_start_time=live_start_time,
         )
         state = _ActiveSessionState(
             session_id=session_id,
@@ -361,6 +378,7 @@ class HistoryService:
             user_name, title, area_name = self._get_room_meta(room_id)
         if not quality_number and not is_transcoded and not stream_format:
             quality_number, is_transcoded, stream_format = self._get_room_stream_meta(room_id)
+        live_start = self._get_room_live_start_time(room_id)
         return self._start_active_session_locked(
             room_id,
             user_name=user_name,
@@ -370,6 +388,7 @@ class HistoryService:
             quality_number=quality_number,
             is_transcoded=is_transcoded,
             stream_format=stream_format,
+            live_start_time=live_start,
         )
 
     def _persist_session_danmaku_stats(
@@ -417,6 +436,7 @@ class HistoryService:
                 room_id = int(room_info.room_id)
                 user_name, title, area_name = self._get_room_meta(room_id, room_info)
                 qn, transcoded, fmt = self._get_room_stream_meta(room_id)
+                live_start = self._get_room_live_start_time(room_id, room_info)
                 with self._state_lock:
                     self._start_active_session_locked(
                         room_id,
@@ -426,6 +446,7 @@ class HistoryService:
                         quality_number=qn,
                         is_transcoded=transcoded,
                         stream_format=fmt,
+                        live_start_time=live_start,
                     )
             elif isinstance(event, VideoFileCreatedEvent):
                 room_id = int(event.data.room_id)

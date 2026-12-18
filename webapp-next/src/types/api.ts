@@ -113,6 +113,7 @@ export interface TaskParam {
   buffer_size: number;
   save_cover: boolean;
   cover_save_strategy: CoverSaveStrategy;
+  cover_widescreen?: boolean;
   remux_to_mp4: boolean;
   inject_extra_metadata: boolean;
   delete_source: DeleteStrategy;
@@ -283,6 +284,7 @@ export interface RecorderSettings {
   bufferSize: number;
   saveCover: boolean;
   coverSaveStrategy: CoverSaveStrategy;
+  coverWidescreen?: boolean;
 }
 
 export type RecorderOptions = Nullable<RecorderSettings>;
@@ -671,6 +673,14 @@ export interface InspectorCompareResult {
   right: InspectorSideSummary;
 }
 
+export interface InspectorReferenceBroadcast {
+  start_ts: number;
+  end_ts: number | null;
+  duration_sec: number | null;
+  start_source: 'official' | 'recorded';
+  status: string;
+}
+
 export interface InspectorPairedSession {
   pair_id: string;
   room_id: number | null;
@@ -681,6 +691,7 @@ export interface InspectorPairedSession {
   right_paths: string[];
   left_size: number;
   right_size: number;
+  reference_broadcast?: InspectorReferenceBroadcast | null;
 }
 
 export interface InspectorScanPairsResponse {
@@ -695,6 +706,13 @@ export interface InspectorScanPairsResponse {
 export interface InspectorRecycleResponse {
   recycled: string[];
   skipped: Array<{ path: string; reason: string }>;
+  message: string;
+}
+
+export interface InspectorMpvPreviewResponse {
+  launched: boolean;
+  mpv_path: string;
+  chapters_count: number;
   message: string;
 }
 

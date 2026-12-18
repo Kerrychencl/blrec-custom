@@ -216,7 +216,12 @@ export function EffectiveParamCard({ param, onEditOverrides }: EffectiveParamCar
           ['fMP4 逾時 / 讀取逾時', `${param.fmp4_stream_timeout} 秒 / ${param.read_timeout} 秒`],
           ['斷線重連逾時', param.disconnection_timeout ? `${param.disconnection_timeout} 秒` : '—'],
           ['寫入緩衝', formatBytes(param.buffer_size, 0)],
-          ['儲存封面', param.save_cover ? `啟用（${param.cover_save_strategy}）` : '停用'],
+          [
+            '儲存封面',
+            param.save_cover
+              ? `啟用（${param.cover_save_strategy}${param.cover_widescreen === false ? ' · 原始比例' : ' · 自動 16:9'}）`
+              : '停用',
+          ],
           ['轉封裝 MP4 / 中繼資料', `${param.remux_to_mp4 ? '啟用' : '停用'} / ${param.inject_extra_metadata ? '啟用' : '停用'}`],
           ['來源檔刪除策略', param.delete_source],
           ['彈幕記錄', `禮物:${param.record_gift_send ? '開' : '關'} / 上艦:${param.record_guard_buy ? '開' : '關'} / SC:${param.record_super_chat ? '開' : '關'}`],

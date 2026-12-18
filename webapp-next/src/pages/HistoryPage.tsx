@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Scale } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { HistorySessionDetailPanel } from '../components/history/HistorySessionDetailPanel';
 import { HistorySessionsTable } from '../components/history/HistorySessionsTable';
@@ -292,18 +291,6 @@ export function HistoryPage() {
             檢視全站錄製摘要、過程體檢狀態與下載／寫入速率曲線，點擊主播名稱可進入專屬歷史頁
           </p>
         </div>
-        <Link
-          to="/inspector"
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium no-underline transition-colors hover:bg-[var(--bg-hover)]"
-          style={{
-            background: 'var(--bg-surface)',
-            borderColor: 'var(--border-strong)',
-            color: 'var(--text-primary)',
-          }}
-        >
-          <Scale aria-hidden="true" className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
-          影片體檢／雙檔比對
-        </Link>
       </div>
 
       <HistorySummaryCards

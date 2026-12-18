@@ -390,17 +390,19 @@ class Postprocessor(
                     self._logger.warning(f'Failed to pre-check disk space before remux: {repr(exc)}')
         metadata_path = await make_metadata_file(orig_in)
         self._logger.info(f"Remuxing '{src_path}' to '{out_path}' ...")
-        remux_result = await self._remux_video(src_path, part_path, metadata_path, remove_filler_data=True)
+        remux_result = await self._remux_video(
+            src_path, part_path, metadata_path, remove_filler_data=True, include_chapters=True
+        )
 
         if remux_result.is_failed() and not remux_result.is_empty_output():
             self._logger.warning(
-                f"Remuxing '{src_path}' failed with filler removal enabled; retrying without filler removal..."
+                f"Remuxing '{src_path}' failed with filler removal/chapters enabled; retrying in safe mode..."
             )
             with suppress(OSError):
                 if os.path.exists(part_path):
                     os.remove(part_path)
             remux_result = await self._remux_video(
-                src_path, part_path, metadata_path, remove_filler_data=False
+                src_path, part_path, metadata_path, remove_filler_data=False, include_chapters=False
             )
 
         if remux_result.is_empty_output():
@@ -484,7 +486,13 @@ class Postprocessor(
         )
 
     def _remux_video(
-        self, in_path: str, out_path: str, metadata_path: str, *, remove_filler_data: bool = True
+        self,
+        in_path: str,
+        out_path: str,
+        metadata_path: str,
+        *,
+        remove_filler_data: bool = True,
+        include_chapters: bool = True,
     ) -> Awaitable[RemuxingResult]:
         def on_next(value: Union[RemuxingProgress, RemuxingResult], resolve: Callable[[Any], None]) -> None:
             if isinstance(value, RemuxingProgress):
@@ -500,6 +508,7 @@ class Postprocessor(
                 metadata_path,
                 display_progress=DISPLAY_PROGRESS,
                 remove_filler_data=remove_filler_data,
+                include_chapters=include_chapters,
             ),
             on_next=on_next,
             resolve_on_complete=False,

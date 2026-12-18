@@ -3,12 +3,23 @@ from __future__ import annotations
 import ctypes
 import os
 import re
+import shutil
+import subprocess
+import tempfile
+import time
+import uuid
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from .probe import AnomalyEvent, FileInspectionReport, inspect_media_file
+from .probe import (
+    AnomalyEvent,
+    FileInspectionReport,
+    format_hms,
+    inspect_media_file,
+    probe_media_duration_sec,
+)
 
 _VIDEO_EXTS = frozenset(('.mp4', '.flv', '.ts', '.m4s'))
 _VIDEO_EXT_PRIORITY = {'.mp4': 0, '.m4s': 1, '.ts': 2, '.flv': 3}
@@ -20,9 +31,21 @@ _SIDECAR_EXTS = ('.xml', '.jpg', '.png', '.jsonl', '.meta.json', '.flv.meta.json
 # Bitrate tie-break thresholds (avoid false triggers from ~1-2% FLV/MP4 container overhead)
 _BITRATE_REL_THRESHOLD = 0.05
 _BITRATE_ABS_THRESHOLD_BPS = 150_000
+_BITRATE_MAJOR_REL_THRESHOLD = 0.15
 
-# BililiveRecorder: 录制-60989-20261217-165812-123-标题.flv
-_RE_BILILIVE = re.compile(r'录制-(\d+)-(\d{8})-(\d{6})(?:-\d+)?[-_\s]*(.*)')
+# Duration discrepancy thresholds between two sides of the same broadcast
+_NORMAL_HEAD_TAIL_DIFF_SEC = 20.0
+_SEVERE_DURATION_DIFF_SEC = 300.0
+_SEVERE_DURATION_REL_MIN_SEC = 60.0
+_SEVERE_DURATION_REL_RATIO = 0.05
+
+# Multi-segment session grouping bounds
+_MAX_SEGMENT_DURATION_SEC = 18 * 3600.0
+_REMUX_OVERLAP_TOLERANCE_SEC = 180.0
+_RECONNECT_UNCONDITIONAL_GAP_SEC = 600.0
+
+# BililiveRecorder: 录制-60989-20261217-165812-123-标题.flv / 錄製-...
+_RE_BILILIVE = re.compile(r'[录錄][制製]-(\d+)-(\d{8})-(\d{6})(?:-\d+)?[-_\s]*(.*)')
 # Chinese date: 2026年12月17日200218 or 2026年12月17日 20-02-18
 _RE_DATE_ZH = re.compile(
     r'(\d{4})年(\d{1,2})月(\d{1,2})日[_ \t-]*(\d{2})[:：-]?(\d{2})[:：-]?(\d{2})'
@@ -31,7 +54,7 @@ _RE_DATE_ZH = re.compile(
 _RE_DATE_DASH = re.compile(r'(\d{4})-(\d{2})-(\d{2})[_ -](\d{2})-(\d{2})-(\d{2})')
 _RE_DATE_COMPACT = re.compile(r'(\d{4})(\d{2})(\d{2})[_ -](\d{2})(\d{2})(\d{2})')
 _RE_ROOM_DIR = re.compile(r'^(\d{3,10})(?:\s*[-_]\s*(.+))?$')
-_RE_ROOM_IN_NAME = re.compile(r'(?:blrec[_-]|录制-|room[_-])(\d{3,10})')
+_RE_ROOM_IN_NAME = re.compile(r'(?:blrec[_-]|[录錄][制製]-|room[_-])(\d{3,10})')
 _RE_BRACKET_STREAMER = re.compile(r'^【([^】]{1,40})】')
 _RE_COMPRESSED_SUFFIX = re.compile(r'(?:\s+cmp|_cmp|-cmp|\[compressed\]|【compressed】)$', re.IGNORECASE)
 
@@ -42,6 +65,18 @@ def _format_bitrate(bps: int) -> str:
     if bps >= 1_000_000:
         return f'{bps / 1_000_000:.2f} Mbps'
     return f'{bps / 1_000:.0f} kbps'
+
+
+def _format_duration_zh(seconds: float) -> str:
+    sec = max(0.0, float(seconds))
+    if sec < 60.0:
+        return f'{sec:.2f} 秒'
+    total_int = int(round(sec))
+    h, rem = divmod(total_int, 3600)
+    m, s = divmod(rem, 60)
+    if h > 0:
+        return f'{h} 小時 {m} 分 {s} 秒（{sec:.1f} 秒）'
+    return f'{m} 分 {s} 秒（{sec:.1f} 秒）'
 
 
 @dataclass
@@ -186,6 +221,10 @@ def _describe_side_issues(side: SideSummary) -> str:
         parts.append(f'局部解碼報錯 {side.decode_error_count} 處')
     if side.dropout_sec_count > 0:
         parts.append(f'嚴重掉幀 {side.dropout_sec_count} 秒')
+    shortfall_evs = [a for a in side.anomalies if a.kind == 'duration_shortfall']
+    if shortfall_evs:
+        sf = shortfall_evs[0]
+        parts.append(f'總時長短少 {_format_duration_zh(sf.duration_sec)}（疑漏錄片段或提前結束）')
     return '、'.join(parts) if parts else '有輕微異常'
 
 
@@ -225,26 +264,88 @@ def compare_recordings(
     if not left.all_readable and not right.all_readable:
         return _result('tie', '兩邊皆異常', '兩邊檔案都無法正常讀取，請檢查原始檔案狀態。')
 
-    # Gate 2: Health (no damage / gaps first)
+    # Cross-side duration discrepancy check: large shortfalls must never be reported as "clean"
+    abs_diff = abs(diff_sec)
+    longer_dur = max(left.total_duration_sec, right.total_duration_sec)
+    is_severe_shortfall = False
+    is_moderate_shortfall = False
+    shorter_side: Optional[SideSummary] = None
+    if longer_dur > 0.0 and abs_diff > _NORMAL_HEAD_TAIL_DIFF_SEC:
+        shorter_side = left if diff_sec > 0 else right
+        longer_label = right_label if diff_sec > 0 else left_label
+        is_severe_shortfall = abs_diff >= _SEVERE_DURATION_DIFF_SEC or (
+            abs_diff >= _SEVERE_DURATION_REL_MIN_SEC
+            and (abs_diff / longer_dur) >= _SEVERE_DURATION_REL_RATIO
+        )
+        is_moderate_shortfall = not is_severe_shortfall
+        if is_severe_shortfall:
+            shorter_side.health = 'damaged'
+            shortfall_detail = (
+                f'總時長比 {longer_label} 短少 {_format_duration_zh(abs_diff)}，'
+                '疑似中途斷錄、提前結束或漏算續錄分段'
+            )
+        else:
+            if shorter_side.health == 'clean':
+                shorter_side.health = 'minor'
+            shortfall_detail = (
+                f'總時長比 {longer_label} 短少 {_format_duration_zh(abs_diff)}，'
+                '超出正常開關播頭尾誤差，請確認是否漏錄開頭或結尾'
+            )
+        shorter_side.anomalies = (
+            shorter_side.anomalies
+            + [
+                AnomalyEvent(
+                    at_sec=round(shorter_side.total_duration_sec, 3),
+                    at_hms=format_hms(shorter_side.total_duration_sec),
+                    track='時長比對',
+                    kind='duration_shortfall',
+                    duration_sec=round(abs_diff, 3),
+                    detail=shortfall_detail,
+                )
+            ]
+        )[:60]
+
+    # Gate 2: Health (no damage / gaps / severe shortfall first)
     left_clean = left.health == 'clean'
     right_clean = right.health == 'clean'
 
-    if left_clean and not right_clean:
-        return _result(
-            'left',
-            left_label,
-            f'{right_label}{_describe_side_issues(right)}；{left_label} 全程 0 缺損，建議保留 {left_label}。',
-        )
-    if right_clean and not left_clean:
-        return _result(
-            'right',
-            right_label,
-            f'{left_label}{_describe_side_issues(left)}；{right_label} 全程 0 缺損，建議保留 {right_label}。',
-        )
+    # If the only blemish is a moderate (1–5 min) head/tail shortfall and the shorter side
+    # has a dramatically higher bitrate (e.g. 原畫 vs 二壓, >=15%), allow Gate 3 to weigh bitrate first.
+    major_bitrate_override = (
+        is_moderate_shortfall
+        and shorter_side is not None
+        and shorter_side.segment_count == 1
+        and shorter_side.gap_count == 0
+        and shorter_side.backward_jump_count == 0
+        and shorter_side.dropout_sec_count == 0
+        and shorter_side.decode_error_count == 0
+        and shorter_side.max_av_diff_sec <= 0.35
+        and min_br > 0
+        and abs(br_diff) >= _BITRATE_ABS_THRESHOLD_BPS
+        and (abs(br_diff) / min_br) >= _BITRATE_MAJOR_REL_THRESHOLD
+        and ((shorter_side is left and br_diff < 0) or (shorter_side is right and br_diff > 0))
+    )
+
+    if not major_bitrate_override:
+        if left_clean and not right_clean:
+            return _result(
+                'left',
+                left_label,
+                f'{right_label}{_describe_side_issues(right)}；{left_label} 全程 0 缺損，建議保留 {left_label}。',
+            )
+        if right_clean and not left_clean:
+            return _result(
+                'right',
+                right_label,
+                f'{left_label}{_describe_side_issues(left)}；{right_label} 全程 0 缺損，建議保留 {right_label}。',
+            )
 
     if not left_clean and not right_clean:
-        # Both sides have issues: lower penalty tuple wins
+        left_sf = sum(a.duration_sec for a in left.anomalies if a.kind == 'duration_shortfall')
+        right_sf = sum(a.duration_sec for a in right.anomalies if a.kind == 'duration_shortfall')
+        # Both sides have issues: severe duration shortfall & lower defect penalty tuple wins
         left_pen = (
+            round(left_sf, 2) if is_severe_shortfall else 0.0,
             left.decode_error_count,
             round(left.total_gap_sec, 2),
             left.gap_count,
@@ -254,6 +355,7 @@ def compare_recordings(
             left.dropout_sec_count,
         )
         right_pen = (
+            round(right_sf, 2) if is_severe_shortfall else 0.0,
             right.decode_error_count,
             round(right.total_gap_sec, 2),
             right.gap_count,
@@ -275,36 +377,51 @@ def compare_recordings(
                 f'兩邊皆有瑕疵，但 {right_label} 缺損較少（{right_label}：{_describe_side_issues(right)}；{left_label}：{_describe_side_issues(left)}），建議優先參考 {right_label}。',
             )
 
-    # Gate 3: Higher bitrate wins before head/tail duration differences
+    # Gate 3: Higher bitrate wins before small head/tail duration differences
     if min_br > 0 and abs(br_diff) >= _BITRATE_ABS_THRESHOLD_BPS:
         rel_diff = abs(br_diff) / min_br
         if rel_diff >= _BITRATE_REL_THRESHOLD:
             pct = int(round(rel_diff * 100))
-            emphasis = '明顯' if rel_diff >= 0.15 else ''
+            emphasis = '明顯' if rel_diff >= _BITRATE_MAJOR_REL_THRESHOLD else ''
             if br_diff > 0:
+                short_note = (
+                    f'（但須注意 {right_label} 比 {left_label} 短少 {_format_duration_zh(abs_diff)}）'
+                    if (shorter_side is right and is_moderate_shortfall)
+                    else ''
+                )
                 return _result(
                     'right',
                     right_label,
-                    f'兩邊皆無破損，但 {right_label} 碼率{emphasis}更高（{_format_bitrate(right.avg_bitrate_bps)} vs {_format_bitrate(left.avg_bitrate_bps)}，高出 {pct}%），優先建議保留 {right_label}。',
+                    f'兩邊皆無破損，但 {right_label} 碼率{emphasis}更高（{_format_bitrate(right.avg_bitrate_bps)} vs {_format_bitrate(left.avg_bitrate_bps)}，高出 {pct}%）{short_note}，優先建議保留 {right_label}。',
                 )
+            short_note = (
+                f'（但須注意 {left_label} 比 {right_label} 短少 {_format_duration_zh(abs_diff)}）'
+                if (shorter_side is left and is_moderate_shortfall)
+                else ''
+            )
             return _result(
                 'left',
                 left_label,
-                f'兩邊皆無破損，但 {left_label} 碼率{emphasis}更高（{_format_bitrate(left.avg_bitrate_bps)} vs {_format_bitrate(right.avg_bitrate_bps)}，高出 {pct}%），優先建議保留 {left_label}。',
+                f'兩邊皆無破損，但 {left_label} 碼率{emphasis}更高（{_format_bitrate(left.avg_bitrate_bps)} vs {_format_bitrate(right.avg_bitrate_bps)}，高出 {pct}%）{short_note}，優先建議保留 {left_label}。',
             )
 
     # Gate 4: Equally healthy & comparable bitrate -> longer total duration wins
-    if abs(diff_sec) >= 0.05:
+    if abs_diff >= 0.05:
+        diff_note = (
+            '屬正常頭尾差異'
+            if abs_diff <= _NORMAL_HEAD_TAIL_DIFF_SEC
+            else '超出正常頭尾差異，疑漏錄片段或提前結束'
+        )
         if diff_sec > 0:
             return _result(
                 'right',
                 right_label,
-                f'兩邊皆無中間缺損且碼率相當，{right_label} 總時長多 {abs(diff_sec):.2f} 秒（屬正常頭尾差異），建議保留 {right_label}。',
+                f'兩邊內部皆無破損且碼率相當，{right_label} 總時長多 {_format_duration_zh(abs_diff)}（{diff_note}），建議保留 {right_label}。',
             )
         return _result(
             'left',
             left_label,
-            f'兩邊皆無中間缺損且碼率相當，{left_label} 總時長多 {abs(diff_sec):.2f} 秒（屬正常頭尾差異），建議保留 {left_label}。',
+            f'兩邊內部皆無破損且碼率相當，{left_label} 總時長多 {_format_duration_zh(abs_diff)}（{diff_note}），建議保留 {left_label}。',
         )
 
     return _result(
@@ -323,6 +440,7 @@ class _ScannedFile:
     start_ts: float
     has_parsed_time: bool
     size: int
+    mtime: float = 0.0
 
 
 @dataclass
@@ -463,6 +581,7 @@ def _extract_file_meta(path: str, root_dir: str = '') -> _ScannedFile:
         start_ts=start_ts,
         has_parsed_time=has_parsed_time,
         size=int(st.st_size),
+        mtime=float(st.st_mtime),
     )
 
 
@@ -514,8 +633,31 @@ def _scan_video_files(
     return results
 
 
-def _group_side_sessions(files: Sequence[_ScannedFile], gap_sec: int = 1800) -> List[List[_ScannedFile]]:
-    """Group multi-segment recordings from the same room & session without merging unrelated streams."""
+def _estimate_file_end_ts(
+    f: _ScannedFile, duration_cache: Dict[str, Optional[float]]
+) -> Optional[float]:
+    if not f.has_parsed_time:
+        return None
+    if f.path not in duration_cache:
+        duration_cache[f.path] = probe_media_duration_sec(f.path)
+    dur = duration_cache[f.path]
+    if dur is not None and dur > 0.0:
+        return f.start_ts + dur
+    if f.start_ts <= f.mtime <= f.start_ts + _MAX_SEGMENT_DURATION_SEC:
+        return f.mtime
+    return None
+
+
+def _group_side_sessions(
+    files: Sequence[_ScannedFile],
+    gap_sec: int = 1800,
+    *,
+    duration_cache: Optional[Dict[str, Optional[float]]] = None,
+) -> List[List[_ScannedFile]]:
+    """Group multi-segment recordings from the same room & session using previous segment end time."""
+    if duration_cache is None:
+        duration_cache = {}
+
     by_key: Dict[Tuple[Optional[int], str], List[_ScannedFile]] = {}
     for f in files:
         key = (f.room_id, '' if f.room_id is not None else f.streamer_hint.lower())
@@ -529,26 +671,45 @@ def _group_side_sessions(files: Sequence[_ScannedFile], gap_sec: int = 1800) -> 
                 sessions.append([rf])
             continue
         cur: List[_ScannedFile] = []
+        cur_max_end: Optional[float] = None
         for rf in group_files:
             if not cur:
                 cur = [rf]
+                cur_max_end = None
                 continue
             prev = cur[-1]
             dt = rf.start_ts - prev.start_ts
-            can_merge = (
-                prev.has_parsed_time
-                and rf.has_parsed_time
-                and 0.0 <= dt <= gap_sec
-                and (
-                    dt <= 180.0
-                    or (bool(prev.title_hint) and prev.title_hint == rf.title_hint)
-                )
-            )
+            can_merge = False
+            if prev.has_parsed_time and rf.has_parsed_time and dt >= 0.0:
+                if dt <= 180.0:
+                    can_merge = True
+                elif dt <= _MAX_SEGMENT_DURATION_SEC:
+                    prev_end = _estimate_file_end_ts(prev, duration_cache)
+                    if prev_end is not None:
+                        if cur_max_end is None or prev_end > cur_max_end:
+                            cur_max_end = prev_end
+                    if cur_max_end is not None:
+                        gap_after_end = rf.start_ts - cur_max_end
+                        if -_REMUX_OVERLAP_TOLERANCE_SEC <= gap_after_end <= _RECONNECT_UNCONDITIONAL_GAP_SEC:
+                            can_merge = True
+                        elif (
+                            _RECONNECT_UNCONDITIONAL_GAP_SEC < gap_after_end <= gap_sec
+                            and bool(prev.title_hint)
+                            and prev.title_hint == rf.title_hint
+                        ):
+                            can_merge = True
+                    elif (
+                        dt <= gap_sec
+                        and bool(prev.title_hint)
+                        and prev.title_hint == rf.title_hint
+                    ):
+                        can_merge = True
             if can_merge:
                 cur.append(rf)
             else:
                 sessions.append(cur)
                 cur = [rf]
+                cur_max_end = None
         if cur:
             sessions.append(cur)
     return sessions
@@ -586,18 +747,21 @@ def pair_recording_folders(
     left_excludes = [right_root] if _is_subpath(right_root, left_root) else []
     right_excludes = [left_root] if _is_subpath(left_root, right_root) else []
 
+    duration_cache: Dict[str, Optional[float]] = {}
     left_sessions = _group_side_sessions(
-        _scan_video_files(left_root, exclude_dirs=left_excludes, skip_compressed=True)
+        _scan_video_files(left_root, exclude_dirs=left_excludes, skip_compressed=True),
+        duration_cache=duration_cache,
     )
     right_sessions = _group_side_sessions(
-        _scan_video_files(right_root, exclude_dirs=right_excludes, skip_compressed=True)
+        _scan_video_files(right_root, exclude_dirs=right_excludes, skip_compressed=True),
+        duration_cache=duration_cache,
     )
 
+    used_left: set = set()
     used_right: set = set()
-    used_pair_ids: set = set()
-    pairs: List[PairedSession] = []
+    matched_raw: List[Tuple[List[_ScannedFile], List[_ScannedFile], float]] = []
 
-    for l_sess in left_sessions:
+    for l_idx, l_sess in enumerate(left_sessions):
         l_start = l_sess[0].start_ts
         l_norm_paths = {os.path.normcase(f.path) for f in l_sess}
         best_idx: Optional[int] = None
@@ -616,33 +780,89 @@ def pair_recording_folders(
                 best_idx = idx
 
         if best_idx is not None:
+            used_left.add(l_idx)
             used_right.add(best_idx)
-            r_sess = right_sessions[best_idx]
-            streamer = next(
-                (x.streamer_hint for x in (*r_sess, *l_sess) if x.streamer_hint),
-                '',
+            matched_raw.append((list(l_sess), list(right_sessions[best_idx]), best_diff))
+
+    # Cross-side absorption: if one side disconnected for a long stretch and restarted while the
+    # opposite side kept recording continuously, attach those leftover segments to the paired broadcast.
+    for l_files, r_files, _diff in matched_raw:
+        pair_start = min(l_files[0].start_ts, r_files[0].start_ts)
+        end_candidates = [
+            end_t
+            for f in (*l_files, *r_files)
+            for end_t in (_estimate_file_end_ts(f, duration_cache),)
+            if end_t is not None
+        ]
+        if not end_candidates:
+            continue
+        pair_end = max(end_candidates)
+        if pair_end <= pair_start + 60.0:
+            continue
+
+        r_norm_paths = {os.path.normcase(f.path) for f in r_files}
+        for l_idx, cand in enumerate(left_sessions):
+            if l_idx in used_left:
+                continue
+            if not _sessions_compatible(l_files, cand):
+                continue
+            if any(os.path.normcase(f.path) in r_norm_paths for f in cand):
+                continue
+            if pair_start <= cand[0].start_ts <= pair_end - 15.0:
+                used_left.add(l_idx)
+                l_files.extend(cand)
+                for f in cand:
+                    end_t = _estimate_file_end_ts(f, duration_cache)
+                    if end_t is not None and end_t > pair_end:
+                        pair_end = end_t
+        l_files.sort(key=lambda x: (x.start_ts, os.path.normcase(x.path)))
+
+        l_norm_paths = {os.path.normcase(f.path) for f in l_files}
+        for r_idx, cand in enumerate(right_sessions):
+            if r_idx in used_right:
+                continue
+            if not _sessions_compatible(r_files, cand):
+                continue
+            if any(os.path.normcase(f.path) in l_norm_paths for f in cand):
+                continue
+            if pair_start <= cand[0].start_ts <= pair_end - 15.0:
+                used_right.add(r_idx)
+                r_files.extend(cand)
+                for f in cand:
+                    end_t = _estimate_file_end_ts(f, duration_cache)
+                    if end_t is not None and end_t > pair_end:
+                        pair_end = end_t
+        r_files.sort(key=lambda x: (x.start_ts, os.path.normcase(x.path)))
+
+    used_pair_ids: set = set()
+    pairs: List[PairedSession] = []
+    for l_sess, r_sess, best_diff in matched_raw:
+        l_start = l_sess[0].start_ts
+        streamer = next(
+            (x.streamer_hint for x in (*r_sess, *l_sess) if x.streamer_hint),
+            '',
+        )
+        room_val = l_sess[0].room_id if l_sess[0].room_id is not None else r_sess[0].room_id
+        base_id = f"{room_val or streamer or 'unknown'}_{int(min(l_start, r_sess[0].start_ts))}"
+        pair_id = base_id
+        seq = 2
+        while pair_id in used_pair_ids:
+            pair_id = f'{base_id}_{seq}'
+            seq += 1
+        used_pair_ids.add(pair_id)
+        pairs.append(
+            PairedSession(
+                pair_id=pair_id,
+                room_id=room_val,
+                streamer_hint=streamer,
+                start_ts=min(l_start, r_sess[0].start_ts),
+                start_diff_sec=round(best_diff, 1),
+                left_paths=[f.path for f in l_sess],
+                right_paths=[f.path for f in r_sess],
+                left_size=sum(f.size for f in l_sess),
+                right_size=sum(f.size for f in r_sess),
             )
-            room_val = l_sess[0].room_id if l_sess[0].room_id is not None else r_sess[0].room_id
-            base_id = f"{room_val or streamer or 'unknown'}_{int(min(l_start, r_sess[0].start_ts))}"
-            pair_id = base_id
-            seq = 2
-            while pair_id in used_pair_ids:
-                pair_id = f'{base_id}_{seq}'
-                seq += 1
-            used_pair_ids.add(pair_id)
-            pairs.append(
-                PairedSession(
-                    pair_id=pair_id,
-                    room_id=room_val,
-                    streamer_hint=streamer,
-                    start_ts=min(l_start, r_sess[0].start_ts),
-                    start_diff_sec=round(best_diff, 1),
-                    left_paths=[f.path for f in l_sess],
-                    right_paths=[f.path for f in r_sess],
-                    left_size=sum(f.size for f in l_sess),
-                    right_size=sum(f.size for f in r_sess),
-                )
-            )
+        )
 
     pairs.sort(key=lambda p: p.start_ts, reverse=True)
     total_pairs = len(pairs)
@@ -651,8 +871,8 @@ def pair_recording_folders(
         'right_dir': right_root,
         'pairs': [p.to_dict() for p in pairs[: max(1, int(limit))]],
         'total_pairs': total_pairs,
-        'unpaired_left': max(0, len(left_sessions) - total_pairs),
-        'unpaired_right': max(0, len(right_sessions) - total_pairs),
+        'unpaired_left': max(0, len(left_sessions) - len(used_left)),
+        'unpaired_right': max(0, len(right_sessions) - len(used_right)),
     }
 
 
@@ -752,4 +972,155 @@ def move_files_to_recycle_bin(
         'recycled': targets,
         'skipped': skipped,
         'message': f'已將 {len(targets)} 個檔案移至資源回收桶（可隨時還原）',
+    }
+
+
+_DEFAULT_MPV_CANDIDATES = (
+    r'D:\media tool\mpv-custom\mpv.exe',
+)
+
+
+def find_mpv_binary() -> Optional[str]:
+    env_path = (os.environ.get('BLREC_MPV_PATH') or '').strip().strip('"')
+    if env_path and os.path.isfile(env_path):
+        return env_path
+    for cand in _DEFAULT_MPV_CANDIDATES:
+        if os.path.isfile(cand):
+            return cand
+    found = shutil.which('mpv')
+    if found:
+        return found
+    return None
+
+
+def _escape_ffmetadata_value(text: str) -> str:
+    cleaned = ' '.join((text or '').splitlines()).strip()
+    for ch in ('\\', '=', ';', '#'):
+        cleaned = cleaned.replace(ch, f'\\{ch}')
+    return cleaned
+
+
+def _write_temp_chapters_file(
+    anomalies: Sequence[Dict[str, Any]],
+    *,
+    duration_sec: float = 0.0,
+) -> Tuple[Optional[str], int]:
+    """Write a temporary FFMETADATA1 chapters file in OS temp dir (zero clutter in video folder)."""
+    points: List[Tuple[int, str]] = []
+    for raw in anomalies:
+        if not isinstance(raw, dict):
+            continue
+        if str(raw.get('kind') or '') == 'duration_shortfall':
+            continue
+        try:
+            at_sec = float(raw.get('at_sec') or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if at_sec <= 0.0:
+            continue
+        at_ms = int(round(at_sec * 1000.0))
+        detail = str(raw.get('detail') or '').strip()
+        if not detail:
+            track = str(raw.get('track') or '異常')
+            detail = f'{track}異常 ({format_hms(at_sec)})'
+        points.append((at_ms, detail[:60]))
+
+    if not points:
+        return None, 0
+
+    points.sort(key=lambda item: item[0])
+    deduped: List[Tuple[int, str]] = []
+    for at_ms, label in points:
+        if not deduped or (at_ms - deduped[-1][0]) >= 2000:
+            deduped.append((at_ms, label))
+
+    last_ms = deduped[-1][0]
+    end_ms = max(last_ms + 60_000, int(round(max(0.0, float(duration_sec or 0.0)) * 1000.0)))
+
+    lines = [';FFMETADATA1\n']
+    boundaries = [(0, '開頭'), *deduped]
+    for idx, (start_ms, title) in enumerate(boundaries):
+        next_ms = boundaries[idx + 1][0] if idx + 1 < len(boundaries) else end_ms
+        if next_ms <= start_ms:
+            next_ms = start_ms + 1000
+        chapter_title = title if idx == 0 else f'斷點 {idx} · {title}'
+        lines.append(
+            f'[CHAPTER]\nTIMEBASE=1/1000\nSTART={start_ms}\nEND={next_ms}\n'
+            f'title={_escape_ffmetadata_value(chapter_title)}\n'
+        )
+
+    chapter_dir = os.path.join(tempfile.gettempdir(), 'blrec_mpv_chapters')
+    os.makedirs(chapter_dir, exist_ok=True)
+    # Prune old temp chapter files (> 24h)
+    now_ts = time.time()
+    with suppress(OSError):
+        for fname in os.listdir(chapter_dir):
+            fpath = os.path.join(chapter_dir, fname)
+            with suppress(OSError):
+                if os.path.isfile(fpath) and (now_ts - os.path.getmtime(fpath)) > 86400:
+                    os.remove(fpath)
+
+    out_path = os.path.join(chapter_dir, f'chapters_{uuid.uuid4().hex[:12]}.txt')
+    with open(out_path, 'w', encoding='utf-8') as f:
+        f.writelines(lines)
+    return out_path, len(deduped)
+
+
+def launch_mpv_preview(
+    path: str,
+    *,
+    anomalies: Sequence[Dict[str, Any]] = (),
+    start_sec: Optional[float] = None,
+    duration_sec: float = 0.0,
+) -> Dict[str, Any]:
+    abs_path = os.path.abspath(os.path.expanduser(str(path or '').strip()))
+    if not abs_path or not os.path.isfile(abs_path):
+        raise FileNotFoundError(f'找不到影片檔案：{path}')
+    _, ext = os.path.splitext(abs_path.lower())
+    if ext not in _VIDEO_EXTS:
+        raise ValueError(f'僅支援開啟錄播影片檔案（{ext or "無副檔名"}）')
+
+    mpv_bin = find_mpv_binary()
+    if not mpv_bin:
+        raise FileNotFoundError(
+            '找不到 MPV 播放器（預設檢查 D:\\media tool\\mpv-custom\\mpv.exe 或系統 PATH，也可設定環境變數 BLREC_MPV_PATH）'
+        )
+
+    chapters_path, chapters_count = _write_temp_chapters_file(
+        anomalies, duration_sec=duration_sec
+    )
+    cmd = [mpv_bin]
+    if chapters_path:
+        cmd.append(f'--chapters-file={chapters_path}')
+    if start_sec is not None and float(start_sec) > 0.0:
+        jump_sec = max(0.0, float(start_sec) - 5.0)
+        cmd.append(f'--start={jump_sec:.2f}')
+    cmd.append(abs_path)
+
+    creationflags = 0
+    if os.name == 'nt':
+        creationflags = (
+            getattr(subprocess, 'DETACHED_PROCESS', 0x00000008)
+            | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0x00000200)
+        )
+    subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        creationflags=creationflags,
+    )
+
+    if start_sec is not None and float(start_sec) > 0.0:
+        msg = f'已用 MPV 開啟並跳至 {format_hms(max(0.0, float(start_sec) - 5.0))}（載入 {chapters_count} 處斷點刻度）'
+    elif chapters_count > 0:
+        msg = f'已用 MPV 開啟影片並載入 {chapters_count} 處斷點刻度'
+    else:
+        msg = '已用 MPV 開啟影片'
+    return {
+        'launched': True,
+        'mpv_path': mpv_bin,
+        'chapters_count': chapters_count,
+        'message': msg,
     }

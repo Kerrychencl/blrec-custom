@@ -489,6 +489,23 @@ export function TaskRecorderTab({
           onResetGlobal={() => setField('recorder', 'saveCover', null)}
           onToggle={(next) => setField('recorder', 'saveCover', next)}
         />
+
+        {(draft.recorder.saveCover ?? globalSettings.recorder.saveCover) && (
+          <div className="pl-3">
+            <SwitchRow
+              label="將非 16:9 封面自動補齊為 16:9"
+              checked={
+                draft.recorder.coverWidescreen ??
+                globalSettings.recorder.coverWidescreen ??
+                true
+              }
+              inherited={isInherited('recorder', 'coverWidescreen')}
+              onEnableCustom={() => enableCustom('recorder', 'coverWidescreen')}
+              onResetGlobal={() => setField('recorder', 'coverWidescreen', null)}
+              onToggle={(next) => setField('recorder', 'coverWidescreen', next)}
+            />
+          </div>
+        )}
       </div>
     </fieldset>
   );

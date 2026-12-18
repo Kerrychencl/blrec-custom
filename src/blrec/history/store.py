@@ -125,6 +125,7 @@ class HistoryStore:
             ('sc_count', 'INTEGER NOT NULL DEFAULT 0'),
             ('guard_count', 'INTEGER NOT NULL DEFAULT 0'),
             ('gift_count', 'INTEGER NOT NULL DEFAULT 0'),
+            ('live_start_time', 'REAL NOT NULL DEFAULT 0'),
         )
         for col_name, col_ddl in migrations:
             if col_name not in existing_cols:
@@ -197,8 +198,10 @@ class HistoryStore:
         quality_number: Optional[int] = None,
         is_transcoded: bool = False,
         stream_format: str = '',
+        live_start_time: Optional[float] = None,
     ) -> int:
         ts = float(started_at) if started_at is not None else time.time()
+        live_start_val = max(0.0, float(live_start_time or 0.0))
         with self._id_lock:
             session_id = self._next_session_id
             self._next_session_id += 1
@@ -221,6 +224,7 @@ class HistoryStore:
                         'quality_number': max(0, int(quality_number or 0)),
                         'is_transcoded': 1 if is_transcoded else 0,
                         'stream_format': str(stream_format or ''),
+                        'live_start_time': live_start_val,
                     },
                 )
             )
@@ -639,8 +643,8 @@ class HistoryStore:
                 INSERT OR REPLACE INTO recording_sessions (
                     id, room_id, user_name, title, area_name,
                     started_at, last_heartbeat_at, status, title_history,
-                    quality_number, is_transcoded, stream_format
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'recording', ?, ?, ?, ?)
+                    quality_number, is_transcoded, stream_format, live_start_time
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'recording', ?, ?, ?, ?, ?)
                 """,
                 (
                     payload['id'],
@@ -654,6 +658,7 @@ class HistoryStore:
                     int(payload.get('quality_number', 0) or 0),
                     1 if payload.get('is_transcoded') else 0,
                     str(payload.get('stream_format') or ''),
+                    float(payload.get('live_start_time', 0.0) or 0.0),
                 ),
             )
             return

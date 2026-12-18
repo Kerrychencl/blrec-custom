@@ -299,6 +299,7 @@ def remux_video(
     *,
     display_progress: bool = False,
     remove_filler_data: bool = False,
+    include_chapters: bool = True,
 ) -> Observable[Union[RemuxingProgress, RemuxingResult]]:
     src = video_path(in_path) if in_path.endswith('.m3u8') else in_path
     total, postfix = os.path.getsize(src), os.path.basename(src)
@@ -318,7 +319,8 @@ def remux_video(
                 return
             args: List[str] = ['ffmpeg', '-i', in_path]
             if metadata_path is not None:
-                args.extend(['-i', metadata_path, '-map_metadata', '1', '-map_chapters', '-1'])
+                chapter_map = '1' if include_chapters else '-1'
+                args.extend(['-i', metadata_path, '-map_metadata', '1', '-map_chapters', chapter_map])
             args.extend(['-codec', 'copy'])
             if remove_filler_data:
                 args.extend(['-bsf:v', 'filter_units=remove_types=12'])

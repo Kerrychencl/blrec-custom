@@ -1,6 +1,7 @@
-import { AlertTriangle, CheckCircle2, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Play, Trash2 } from 'lucide-react';
 import { basename, formatBytes, formatDuration } from '../../lib/format';
 import type {
+  InspectorAnomalyEvent,
   InspectorCompareResult,
   InspectorHealth,
   InspectorSideSummary,
@@ -40,6 +41,23 @@ function formatBitrate(bps?: number): string {
   return `${Math.round(bps / 1_000)} kbps`;
 }
 
+function formatDurationDiff(diffSec: number): string {
+  const abs = Math.abs(diffSec);
+  if (abs < 0.01) return '0.00 秒';
+  const sign = diffSec > 0 ? '+' : '-';
+  if (abs >= 60) {
+    return `${sign}${formatDuration(abs)} (${sign}${abs.toFixed(1)} 秒)`;
+  }
+  return `${sign}${abs.toFixed(2)} 秒`;
+}
+
+interface MpvPreviewPayload {
+  path: string;
+  anomalies: InspectorAnomalyEvent[];
+  start_sec?: number;
+  duration_sec?: number;
+}
+
 interface SideCardProps {
   side: InspectorSideSummary;
   isWinner: boolean;
@@ -47,10 +65,21 @@ interface SideCardProps {
   recycled: boolean;
   recycling: boolean;
   onRecycle: (paths: string[], label: string) => void;
+  onOpenMpv?: (payload: MpvPreviewPayload) => void;
 }
 
-function SideCard({ side, isWinner, isLoser, recycled, recycling, onRecycle }: SideCardProps) {
+function SideCard({
+  side,
+  isWinner,
+  isLoser,
+  recycled,
+  recycling,
+  onRecycle,
+  onOpenMpv,
+}: SideCardProps) {
   const badge = getHealthBadge(side.health);
+  const inVideoAnomalies = side.anomalies.filter((a) => a.kind !== 'duration_shortfall');
+  const primaryFile = side.files.length === 1 && side.files[0].readable ? side.files[0] : null;
   return (
     <div
       className="flex flex-col gap-3 rounded-lg border p-3.5"
@@ -145,35 +174,108 @@ function SideCard({ side, isWinner, isLoser, recycled, recycling, onRecycle }: S
       </div>
 
       <div className="space-y-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-        {side.files.map((f) => (
-          <div key={f.path} className="truncate font-mono-num" title={f.path}>
-            {basename(f.path)}
-            {f.width > 0
-              ? ` (${f.width}x${f.height}${f.fps ? ` ${f.fps.toFixed(0)}fps` : ''}${f.overall_bitrate_bps ? ` · ${formatBitrate(f.overall_bitrate_bps)}` : ''})`
-              : ''}
-            {!f.readable && f.error ? ` — 錯誤：${f.error}` : ''}
-          </div>
-        ))}
+        {side.files.map((f) => {
+          const fileAnoms = f.anomalies.filter((a) => a.kind !== 'duration_shortfall');
+          return (
+            <div key={f.path} className="flex items-center justify-between gap-2">
+              <div className="min-w-0 flex-1 truncate font-mono-num" title={f.path}>
+                {basename(f.path)}
+                {f.width > 0
+                  ? ` (${f.width}x${f.height}${f.fps ? ` ${f.fps.toFixed(0)}fps` : ''}${f.overall_bitrate_bps ? ` · ${formatBitrate(f.overall_bitrate_bps)}` : ''})`
+                  : ''}
+                {!f.readable && f.error ? ` — 錯誤：${f.error}` : ''}
+              </div>
+              {onOpenMpv && side.files.length > 1 && f.readable && fileAnoms.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenMpv({
+                      path: f.path,
+                      anomalies: fileAnoms,
+                      duration_sec: f.duration_sec,
+                    })
+                  }
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }}
+                  title="以 MPV 開啟此分段並在進度條顯示斷點刻度"
+                >
+                  <Play aria-hidden="true" className="h-2.5 w-2.5" />
+                  MPV 帶斷點
+                </button>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       {side.anomalies.length > 0 && (
         <div
-          className="max-h-36 space-y-1 overflow-y-auto rounded-md border p-2 text-xs"
+          className="max-h-40 space-y-1 overflow-y-auto rounded-md border p-2 text-xs"
           style={{
             background: 'var(--danger-soft)',
             borderColor: 'var(--danger)',
             color: 'var(--danger)',
           }}
         >
-          <div className="flex items-center gap-1 font-semibold">
-            <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-            <span>異常時間點清單（共 {side.anomalies.length} 筆）</span>
-          </div>
-          {side.anomalies.map((a, idx) => (
-            <div key={`${a.at_sec}-${idx}`} className="font-mono-num text-[11px]">
-              [{a.at_hms}] {a.detail}
+          <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+            <div className="flex items-center gap-1">
+              <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+              <span>異常時間點清單（共 {side.anomalies.length} 筆）</span>
             </div>
-          ))}
+            {onOpenMpv && primaryFile && inVideoAnomalies.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenMpv({
+                    path: primaryFile.path,
+                    anomalies: inVideoAnomalies,
+                    duration_sec: primaryFile.duration_sec,
+                  })
+                }
+                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border px-2 text-[11px] font-medium transition-colors hover:opacity-85"
+                style={{
+                  background: 'var(--bg-surface)',
+                  borderColor: 'var(--danger)',
+                  color: 'var(--text-primary)',
+                }}
+                title="不改動影片、不留雜檔，透過暫存章節開啟 MPV 顯示所有斷點刻度"
+              >
+                <Play aria-hidden="true" className="h-3 w-3" />
+                用 MPV 帶斷點預覽
+              </button>
+            )}
+          </div>
+          {side.anomalies.map((a, idx) => {
+            const canJump = Boolean(onOpenMpv && primaryFile && a.kind !== 'duration_shortfall');
+            if (canJump && onOpenMpv && primaryFile) {
+              return (
+                <button
+                  key={`${a.at_sec}-${idx}`}
+                  type="button"
+                  onClick={() =>
+                    onOpenMpv({
+                      path: primaryFile.path,
+                      anomalies: inVideoAnomalies,
+                      start_sec: a.at_sec,
+                      duration_sec: primaryFile.duration_sec,
+                    })
+                  }
+                  className="block w-full cursor-pointer rounded px-1 py-0.5 text-left font-mono-num text-[11px] transition-colors hover:bg-black/15 hover:underline"
+                  title="點擊以 MPV 從此斷點前 5 秒開播（進度條含全部斷點刻度）"
+                >
+                  [{a.at_hms}] {a.detail}
+                </button>
+              );
+            }
+            return (
+              <div key={`${a.at_sec}-${idx}`} className="font-mono-num text-[11px]">
+                [{a.at_hms}] {a.detail}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -209,6 +311,7 @@ interface ComparisonResultCardProps {
   recycledSides: { left?: boolean; right?: boolean };
   recyclingSide: 'left' | 'right' | null;
   onRecycleSide: (side: 'left' | 'right', paths: string[], label: string) => void;
+  onOpenMpv?: (payload: MpvPreviewPayload) => void;
 }
 
 export function ComparisonResultCard({
@@ -216,6 +319,7 @@ export function ComparisonResultCard({
   recycledSides,
   recyclingSide,
   onRecycleSide,
+  onOpenMpv,
 }: ComparisonResultCardProps) {
   const diffAbs = Math.abs(result.duration_diff_sec);
   const bannerBg =
@@ -249,8 +353,17 @@ export function ComparisonResultCard({
               碼率：{formatBitrate(result.left.avg_bitrate_bps)} vs {formatBitrate(result.right.avg_bitrate_bps)}
             </span>
           ) : null}
-          <span>
-            時長差：{diffAbs < 0.01 ? '0.00 秒' : `${result.duration_diff_sec > 0 ? '+' : ''}${result.duration_diff_sec.toFixed(2)} 秒`}
+          <span
+            style={{
+              color:
+                diffAbs >= 300
+                  ? 'var(--danger)'
+                  : diffAbs > 20
+                    ? 'var(--warn)'
+                    : 'var(--text-secondary)',
+            }}
+          >
+            時長差：{formatDurationDiff(result.duration_diff_sec)}
           </span>
         </div>
       </div>
@@ -263,6 +376,7 @@ export function ComparisonResultCard({
           recycled={Boolean(recycledSides.left)}
           recycling={recyclingSide === 'left'}
           onRecycle={(paths, label) => onRecycleSide('left', paths, label)}
+          onOpenMpv={onOpenMpv}
         />
         <SideCard
           side={result.right}
@@ -271,6 +385,7 @@ export function ComparisonResultCard({
           recycled={Boolean(recycledSides.right)}
           recycling={recyclingSide === 'right'}
           onRecycle={(paths, label) => onRecycleSide('right', paths, label)}
+          onOpenMpv={onOpenMpv}
         />
       </div>
     </div>

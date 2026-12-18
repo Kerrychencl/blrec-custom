@@ -1,5 +1,7 @@
+import asyncio
 import os
-from typing import Any, Optional, Tuple
+import sys
+from typing import Any, Dict, Optional, Tuple
 
 from brotli_asgi import BrotliMiddleware
 from fastapi import Depends, FastAPI, Request, status
@@ -70,8 +72,32 @@ for _exc_cls, _code in (
     _register_error_handler(_exc_cls, _code)
 
 
+def _silence_win_connection_reset_noise() -> None:
+    if sys.platform != 'win32':
+        return
+    loop = asyncio.get_running_loop()
+    previous_handler = loop.get_exception_handler()
+
+    def _handler(target_loop: asyncio.AbstractEventLoop, context: Dict[str, Any]) -> None:
+        exc = context.get('exception')
+        message = context.get('message', '')
+        if (
+            isinstance(exc, ConnectionResetError)
+            and getattr(exc, 'winerror', None) == 10054
+            and '_ProactorBasePipeTransport._call_connection_lost' in message
+        ):
+            return
+        if previous_handler is not None:
+            previous_handler(target_loop, context)
+        else:
+            target_loop.default_exception_handler(context)
+
+    loop.set_exception_handler(_handler)
+
+
 @api.on_event('startup')
 async def on_startup() -> None:
+    _silence_win_connection_reset_noise()
     await app.launch()
 
 

@@ -33,17 +33,20 @@ def _format_ffmetadata(metadata: Dict[str, Any], comment: str, chapters: str) ->
 
 
 def _make_chapters(timestamps: Iterable[int], end_timestamp: int) -> str:
-    points = list(timestamps)
-    if not points:
+    end_ms = int(end_timestamp)
+    if end_ms <= 0:
         return ''
-    points = [0, *points, end_timestamp]
+    valid_points = sorted({int(t) for t in timestamps if 0 < int(t) < end_ms})
+    if not valid_points:
+        return ''
+    points = [0, *valid_points, end_ms]
     blocks = []
     for i in range(1, len(points)):
         start, end = points[i - 1], points[i]
-        if end < start:
-            logger.warning(f'Chapter end time {end} before start {start}')
-            end = start
-        blocks.append(f'[CHAPTER]\nTIMEBASE=1/1000\nSTART={start}\nEND={end}\ntitle=segment \\#{i}\n')
+        if end <= start:
+            continue
+        title = '開頭' if i == 1 else f'斷點 {i - 1} ({format_timestamp(start)})'
+        blocks.append(f'[CHAPTER]\nTIMEBASE=1/1000\nSTART={start}\nEND={end}\ntitle={title}\n')
     return ''.join(blocks)
 
 

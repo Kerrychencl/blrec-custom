@@ -68,7 +68,8 @@ CREATE TABLE IF NOT EXISTS recording_sessions (
     danmu_count INTEGER NOT NULL DEFAULT 0,
     sc_count INTEGER NOT NULL DEFAULT 0,
     guard_count INTEGER NOT NULL DEFAULT 0,
-    gift_count INTEGER NOT NULL DEFAULT 0
+    gift_count INTEGER NOT NULL DEFAULT 0,
+    live_start_time REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_recording_sessions_started_at
     ON recording_sessions (started_at DESC);
@@ -342,6 +343,7 @@ def _session_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     sc_count = max(0, int(_row_col(row, 'sc_count', 0) or 0))
     guard_count = max(0, int(_row_col(row, 'guard_count', 0) or 0))
     gift_count = max(0, int(_row_col(row, 'gift_count', 0) or 0))
+    live_start_raw = float(_row_col(row, 'live_start_time', 0.0) or 0.0)
     health_status, health_summary = _summarize_session_health(
         status=status,
         is_interrupted=is_interrupted,
@@ -388,6 +390,7 @@ def _session_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         'sc_count': sc_count,
         'guard_count': guard_count,
         'gift_count': gift_count,
+        'live_start_time': (live_start_raw if live_start_raw > 0.0 else None),
     }
 
 

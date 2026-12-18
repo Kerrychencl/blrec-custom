@@ -3,6 +3,8 @@ from .comparator import (
     PairedSession,
     SideSummary,
     compare_recordings,
+    find_mpv_binary,
+    launch_mpv_preview,
     move_files_to_recycle_bin,
     pair_recording_folders,
 )
@@ -20,8 +22,10 @@ __all__ = (
     'PairedSession',
     'SideSummary',
     'compare_recordings',
+    'find_mpv_binary',
     'format_hms',
     'inspect_media_file',
+    'launch_mpv_preview',
     'move_files_to_recycle_bin',
     'pair_recording_folders',
 )
