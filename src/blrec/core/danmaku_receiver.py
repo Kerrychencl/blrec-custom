@@ -39,30 +39,33 @@ class DanmakuReceiver(DanmakuListener, StoppableMixin):
         cmd: str = danmu.get('cmd', '')
         if not cmd:
             return
-        msg: DanmakuMsg
+        msgs = []
 
         try:
             if cmd.startswith(DanmakuCommand.DANMU_MSG.value):
-                msg = DanmuMsg.from_danmu(danmu)
+                msgs = [DanmuMsg.from_danmu(danmu)]
             elif cmd == DanmakuCommand.SEND_GIFT.value:
-                msg = GiftSendMsg.from_danmu(danmu)
+                msgs = [GiftSendMsg.from_danmu(danmu)]
+            elif cmd == DanmakuCommand.SEND_GIFT_V2.value:
+                msgs = GiftSendMsg.from_danmu_v2(danmu)
             elif cmd == DanmakuCommand.GUARD_BUY.value:
-                msg = GuardBuyMsg.from_danmu(danmu)
+                msgs = [GuardBuyMsg.from_danmu(danmu)]
             elif cmd == DanmakuCommand.SUPER_CHAT_MESSAGE.value:
-                msg = SuperChatMsg.from_danmu(danmu)
+                msgs = [SuperChatMsg.from_danmu(danmu)]
             elif cmd == DanmakuCommand.USER_TOAST_MSG.value:
-                msg = UserToastMsg.from_danmu(danmu)
+                msgs = [UserToastMsg.from_danmu(danmu)]
             else:
                 return
         except Exception as e:
             self._logger.debug(f'Failed to parse danmaku ({cmd}): {repr(e)}')
             return
 
-        try:
-            self._queue.put_nowait(msg)
-        except QueueFull:
-            self._queue.get_nowait()  # discard the first item
-            self._queue.put_nowait(msg)
+        for msg in msgs:
+            try:
+                self._queue.put_nowait(msg)
+            except QueueFull:
+                self._queue.get_nowait()  # discard the first item
+                self._queue.put_nowait(msg)
 
     def _clear_queue(self) -> None:
         self._queue = Queue(maxsize=self._MAX_QUEUE_SIZE)

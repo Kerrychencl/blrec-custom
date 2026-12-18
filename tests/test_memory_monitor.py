@@ -189,6 +189,40 @@ class TestMemoryMonitorTrendAndIdle(unittest.TestCase):
         self.assertFalse(idle)
         self.assertIn('not ready', reason)
 
+    def test_sample_info_log_throttled_hourly(self) -> None:
+        from unittest.mock import patch
+
+        clock = FakeClock()
+        app = SimpleNamespace(_exiting=False, _loading_task=None)
+        task_manager = SimpleNamespace(_tasks={101: _make_mock_task()})
+        config = MemoryMonitorConfig(
+            sample_interval_sec=300.0,
+            sample_log_interval_sec=3600.0,
+        )
+        monitor = MemoryMonitor(
+            app,
+            task_manager,
+            config=config,
+            clock=clock,
+            rss_reader=lambda: 200 * _MIB,
+            restart_trigger=MagicMock(),
+        )
+
+        with patch('blrec.memory_monitor.logger') as mock_logger:
+            monitor.collect_sample()
+            self.assertEqual(mock_logger.info.call_count, 1)
+            self.assertEqual(mock_logger.debug.call_count, 0)
+
+            clock.advance(1800.0)
+            monitor.collect_sample()
+            self.assertEqual(mock_logger.info.call_count, 1)
+            self.assertEqual(mock_logger.debug.call_count, 1)
+
+            clock.advance(1800.0)
+            monitor.collect_sample()
+            self.assertEqual(mock_logger.info.call_count, 2)
+            self.assertEqual(mock_logger.debug.call_count, 1)
+
 
 class TestMemoryMonitorAsyncFlow(unittest.IsolatedAsyncioTestCase):
     async def test_check_once_alert_cooldown_and_auto_restart_when_idle(self) -> None:
