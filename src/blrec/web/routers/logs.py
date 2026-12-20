@@ -31,6 +31,7 @@ _LEVEL_RANK = {
     'CRITICAL': 50,
 }
 _TAIL_READ_LIMIT = 2 * 1024 * 1024  # 2 MiB max tail window
+_MULTI_FILE_SCAN_LIMIT = 60
 
 
 def _resolve_log_dir() -> str:
@@ -142,6 +143,74 @@ def _read_and_parse_tail(path: str) -> Tuple[os.stat_result, List[Dict[str, Any]
     return st, entries
 
 
+def _filter_entries(
+    entries: List[Dict[str, Any]],
+    min_rank: Optional[int],
+    kw: str,
+) -> List[Dict[str, Any]]:
+    if min_rank is not None:
+        entries = [e for e in entries if _LEVEL_RANK.get(e['level'], 20) >= min_rank]
+    if kw:
+        entries = [e for e in entries if kw in e['raw'].lower()]
+    return entries
+
+
+def _collect_cross_file_tail(
+    log_dir: str,
+    files: List[Dict[str, Any]],
+    lines: int,
+    min_rank: Optional[int],
+    kw: str,
+) -> Dict[str, Any]:
+    blrec_files = [item for item in files if item['name'].startswith('blrec_')]
+    scan_pool = blrec_files if blrec_files else files
+
+    chunks: List[List[Dict[str, Any]]] = []
+    matched_files: List[str] = []
+    collected = 0
+    scanned = 0
+
+    for item in scan_pool[:_MULTI_FILE_SCAN_LIMIT]:
+        name = item['name']
+        path = os.path.join(log_dir, name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            text = _read_tail_text(path)
+        except OSError:
+            continue
+        scanned += 1
+        if kw and kw not in text.lower():
+            continue
+        entries = _filter_entries(_parse_entries(text), min_rank, kw)
+        if not entries:
+            continue
+        matched_files.append(name)
+        chunks.append(entries)
+        collected += len(entries)
+        if collected >= lines:
+            break
+
+    chunks.reverse()
+    merged: List[Dict[str, Any]] = []
+    for chunk in chunks:
+        merged.extend(chunk)
+    if len(merged) > lines:
+        merged = merged[-lines:]
+
+    newest = scan_pool[0]
+    return {
+        'file': matched_files[0] if matched_files else newest['name'],
+        'size': newest['size'],
+        'mtime': newest['mtime'],
+        'total_returned': len(merged),
+        'entries': merged,
+        'cross_file': True,
+        'files_scanned': scanned,
+        'matched_files': matched_files,
+    }
+
+
 @router.get('/files')
 async def get_log_files(limit: int = Query(30, ge=1, le=200)) -> Dict[str, Any]:
     log_dir = _resolve_log_dir()
@@ -165,20 +234,30 @@ async def get_log_tail(
     log_dir = _resolve_log_dir()
     files = _list_log_files(log_dir)
     if not files:
-        return {'file': '', 'size': 0, 'mtime': '', 'total_returned': 0, 'entries': []}
-
-    target_name = file.strip() if file else files[0]['name']
-    path = _safe_log_path(log_dir, target_name)
-    st, entries = await asyncio.to_thread(_read_and_parse_tail, path)
+        return {
+            'file': '',
+            'size': 0,
+            'mtime': '',
+            'total_returned': 0,
+            'entries': [],
+            'cross_file': not bool(file and file.strip()),
+            'files_scanned': 0,
+            'matched_files': [],
+        }
 
     lvl_upper = (level or 'ALL').strip().upper()
-    if lvl_upper != 'ALL' and lvl_upper in _LEVEL_RANK:
-        min_rank = _LEVEL_RANK[lvl_upper]
-        entries = [e for e in entries if _LEVEL_RANK.get(e['level'], 20) >= min_rank]
-
+    min_rank = _LEVEL_RANK[lvl_upper] if lvl_upper != 'ALL' and lvl_upper in _LEVEL_RANK else None
     kw = (q or '').strip().lower()
-    if kw:
-        entries = [e for e in entries if kw in e['raw'].lower()]
+
+    target_name = (file or '').strip()
+    if not target_name:
+        return await asyncio.to_thread(
+            _collect_cross_file_tail, log_dir, files, lines, min_rank, kw
+        )
+
+    path = _safe_log_path(log_dir, target_name)
+    st, entries = await asyncio.to_thread(_read_and_parse_tail, path)
+    entries = _filter_entries(entries, min_rank, kw)
 
     if len(entries) > lines:
         entries = entries[-lines:]
@@ -189,4 +268,7 @@ async def get_log_tail(
         'mtime': datetime.fromtimestamp(st.st_mtime).strftime('%Y-%m-%d %H:%M:%S'),
         'total_returned': len(entries),
         'entries': entries,
+        'cross_file': False,
+        'files_scanned': 1,
+        'matched_files': [target_name] if entries else [],
     }

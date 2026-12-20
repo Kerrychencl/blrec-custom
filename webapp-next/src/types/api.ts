@@ -187,6 +187,9 @@ export interface LogTailResponse {
   mtime: string;
   total_returned: number;
   entries: LogEntry[];
+  cross_file?: boolean;
+  files_scanned?: number;
+  matched_files?: string[];
 }
 
 export interface LogAlertsResponse {
@@ -240,9 +243,10 @@ export interface OutputSettings {
   pathTemplate: string;
   filesizeLimit: number;
   durationLimit: number;
+  mpvPath?: string;
 }
 
-export type OutputOptions = Nullable<Omit<OutputSettings, 'outDir'>>;
+export type OutputOptions = Nullable<Omit<OutputSettings, 'outDir' | 'mpvPath'>>;
 
 export interface LoggingSettings {
   logDir: string;
@@ -635,6 +639,7 @@ export interface InspectorFileReport {
   audio_bitrate_bps?: number;
   gap_count: number;
   total_gap_sec: number;
+  discontinuity_count?: number;
   backward_jump_count: number;
   dropout_sec_count: number;
   decode_error_count: number;
@@ -654,6 +659,7 @@ export interface InspectorSideSummary {
   avg_video_bitrate_bps?: number;
   gap_count: number;
   total_gap_sec: number;
+  discontinuity_count?: number;
   backward_jump_count: number;
   dropout_sec_count: number;
   max_av_diff_sec: number;
@@ -673,12 +679,23 @@ export interface InspectorCompareResult {
   right: InspectorSideSummary;
 }
 
+export type InspectorEndReason =
+  | 'streamer_ended'
+  | 'recorder_stopped'
+  | 'recorder_interrupted'
+  | 'recording'
+  | 'unknown';
+
 export interface InspectorReferenceBroadcast {
   start_ts: number;
   end_ts: number | null;
   duration_sec: number | null;
   start_source: 'official' | 'recorded';
   status: string;
+  end_reason?: InspectorEndReason;
+  had_recorder_stop?: boolean;
+  has_midstream_break?: boolean;
+  title?: string;
 }
 
 export interface InspectorPairedSession {
@@ -691,6 +708,7 @@ export interface InspectorPairedSession {
   right_paths: string[];
   left_size: number;
   right_size: number;
+  live_start_time?: number | null;
   reference_broadcast?: InspectorReferenceBroadcast | null;
 }
 

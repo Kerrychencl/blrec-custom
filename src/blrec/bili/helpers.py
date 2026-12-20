@@ -58,14 +58,14 @@ async def get_nav(cookie: str) -> ResponseData:
 def get_quality_name(qn: QualityNumber) -> str:
     QUALITY_MAPPING = {
         30000: '杜比',
-        25000: '原画真彩',
+        25000: '原畫真彩',
         20000: '4K',
-        10000: '原画',
-        401: '蓝光(杜比)',
-        400: '蓝光',
+        10000: '原畫',
+        401: '藍光(杜比)',
+        400: '藍光',
         250: '超清',
         150: '高清',
-        80: '流畅',
+        80: '流暢',
     }
     return QUALITY_MAPPING.get(qn, '')
 

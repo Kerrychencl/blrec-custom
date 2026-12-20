@@ -2,8 +2,6 @@ import { useCallback, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   FileImage,
   FileText,
   FileVideo,
@@ -13,6 +11,7 @@ import {
   Search,
   Users,
 } from 'lucide-react';
+import { HistoryPagination } from './HistoryPagination';
 import { api } from '../../api/client';
 import { RateTrendChart } from '../RateTrendChart';
 import {
@@ -271,7 +270,7 @@ export function StreamerSessionsList({
                   type="button"
                   onClick={() => toggleExpand(session.id)}
                   aria-expanded={isOpen}
-                  className="grid w-full grid-cols-1 items-center gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)] md:grid-cols-[136px_minmax(0,1fr)_96px_118px_124px_24px] md:gap-3"
+                  className="grid w-full grid-cols-1 items-center gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)] md:grid-cols-[136px_minmax(0,1fr)_96px_118px_minmax(148px,auto)_24px] md:gap-3"
                 >
                   {/* Start time */}
                   <div className="font-mono-num text-xs" style={{ color: 'var(--text-secondary)' }}>
@@ -371,18 +370,18 @@ export function StreamerSessionsList({
                     </div>
                   </div>
 
-                  {/* SC / Guard / Gift summary (matches Demo) */}
-                  <div className="font-mono-num text-xs md:text-right">
+                  {/* Guard / SC / Gift summary */}
+                  <div className="font-mono-num text-xs whitespace-nowrap md:text-right">
                     <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
-                      {session.interacting_users != null || (session.sc_count ?? 0) > 0
-                        ? `SC ${(session.sc_count ?? 0).toLocaleString()}`
+                      {session.interacting_users != null || (session.guard_count ?? 0) > 0
+                        ? `艦 ${(session.guard_count ?? 0).toLocaleString()}`
                         : '—'}
                     </div>
                     <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                       {session.interacting_users != null ||
-                      (session.guard_count ?? 0) > 0 ||
+                      (session.sc_count ?? 0) > 0 ||
                       (session.gift_count ?? 0) > 0
-                        ? `艦 ${(session.guard_count ?? 0).toLocaleString()} · 禮 ${(session.gift_count ?? 0).toLocaleString()}`
+                        ? `SC ${(session.sc_count ?? 0).toLocaleString()} · 禮 ${(session.gift_count ?? 0).toLocaleString()}`
                         : session.file_count > 0
                           ? `${session.file_count} 個檔案`
                           : '—'}
@@ -873,36 +872,17 @@ export function StreamerSessionsList({
 
       {/* Pagination */}
       {total > pageSize && (
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-          <span className="font-mono-num" style={{ color: 'var(--text-muted)' }}>
-            顯示第 {rangeStart}–{rangeEnd} 筆，共 {total} 場
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={page === 0 || loading}
-              onClick={() => onPageChange(Math.max(0, page - 1))}
-              className="flex h-8 items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
-              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-            >
-              <ChevronLeft aria-hidden="true" className="h-3.5 w-3.5" />
-              上一頁
-            </button>
-            <span className="font-mono-num" style={{ color: 'var(--text-secondary)' }}>
-              {page + 1} / {totalPages}
-            </span>
-            <button
-              type="button"
-              disabled={page + 1 >= totalPages || loading}
-              onClick={() => onPageChange(Math.min(totalPages - 1, page + 1))}
-              className="flex h-8 items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
-              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-            >
-              下一頁
-              <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
+        <HistoryPagination
+          page={page}
+          totalPages={totalPages}
+          total={total}
+          rangeStart={rangeStart}
+          rangeEnd={rangeEnd}
+          unitLabel="場"
+          loading={loading}
+          onPageChange={onPageChange}
+          className="pt-1"
+        />
       )}
     </div>
   );

@@ -27,6 +27,7 @@ from blrec.flv.utils import format_timestamp
 from blrec.hls import operators as hls_ops
 from blrec.setting.typing import RecordingMode
 from blrec.utils.mixins import AsyncCooperationMixin, AsyncStoppableMixin, bind_properties
+from blrec.utils.url import is_transcoded_stream_url
 
 from . import operators as core_ops
 from .metadata_provider import MetadataProvider
@@ -117,6 +118,7 @@ class StreamRecorderImpl(
         self._reconnect_count: int = 0
         self._stall_restart_count: int = 0
         self._lost_duration_sec: float = 0.0
+        self._is_transcoded: bool = False
         self._threads: List[Thread] = []
         self._files: List[str] = []
         self._stream_profile: StreamProfile = {}
@@ -171,6 +173,13 @@ class StreamRecorderImpl(
     @property
     def real_quality_number(self) -> Optional[QualityNumber]:
         return None if self.stopped else self._stream_param_holder.real_quality_number
+
+    @property
+    def is_transcoded(self) -> bool:
+        return self._is_transcoded
+
+    def _update_transcoded_from_urls(self, *urls: str) -> None:
+        self._is_transcoded = any(is_transcoded_stream_url(u) for u in urls if u)
 
     @property
     def filesize_limit(self) -> int:
@@ -249,15 +258,25 @@ class StreamRecorderImpl(
             'lost_duration_sec': round(max(0.0, float(self._lost_duration_sec)), 3),
         }
 
+    def reset_health_counters(self) -> None:
+        self._reconnect_count = 0
+        self._stall_restart_count = 0
+        self._lost_duration_sec = 0.0
+        self._is_transcoded = False
+        playlist_dumper = getattr(self, '_playlist_dumper', None)
+        if playlist_dumper is not None and hasattr(playlist_dumper, '_num_of_segments_lost'):
+            try:
+                playlist_dumper._num_of_segments_lost = 0
+            except Exception:
+                pass
+
     def _reset(self) -> None:
         self._files.clear()
         self._stream_profile = {}
         self._record_start_time = None
         self._completed = False
         if not self._restarting:
-            self._reconnect_count = 0
-            self._stall_restart_count = 0
-            self._lost_duration_sec = 0.0
+            self.reset_health_counters()
 
     def _get_stall_timeout(self) -> float:
         raw = os.environ.get('BLREC_STALL_TIMEOUT_SEC')

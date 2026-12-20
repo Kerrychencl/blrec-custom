@@ -369,6 +369,9 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
       const st = t.task_status;
       if (st.running_status === 'recording') {
         rec += 1;
+        if (Number.isFinite(st.rec_rate) && st.rec_rate > 0) {
+          rate += st.rec_rate;
+        }
       }
       if (
         st.running_status === 'remuxing' ||
@@ -377,9 +380,6 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
         st.postprocessor_status === 'injecting'
       ) {
         post += 1;
-      }
-      if (Number.isFinite(st.rec_rate) && st.rec_rate > 0) {
-        rate += st.rec_rate;
       }
     }
     return { recordingCount: rec, postprocessingCount: post, totalRecRate: rate };

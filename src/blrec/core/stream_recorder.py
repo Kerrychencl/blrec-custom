@@ -107,6 +107,9 @@ class StreamRecorder(
     def get_health_snapshot(self) -> Dict[str, Any]:
         return self._impl.get_health_snapshot()
 
+    def reset_health_counters(self) -> None:
+        self._impl.reset_health_counters()
+
     def update_progress_bar_info(self) -> None:
         self._impl.update_progress_bar_info()
 
@@ -214,7 +217,7 @@ bind_properties(
     '_impl',
     readonly=(
         'stream_url', 'stream_host', 'record_start_time', 'dl_total', 'dl_rate',
-        'rec_elapsed', 'rec_total', 'rec_rate', 'real_quality_number',
+        'rec_elapsed', 'rec_total', 'rec_rate', 'real_quality_number', 'is_transcoded',
         'recording_path', 'metadata', 'stream_profile',
     ),
     writable=(

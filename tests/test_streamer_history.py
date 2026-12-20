@@ -798,8 +798,7 @@ class TestTranscodedQualityAndGhostCleanup(unittest.TestCase):
                     rec_total = 4096
                     real_quality_number = 10000
                     stream_url = 'https://cdn.example/live-bvc/live_1_2_bluray/index.m3u8'
-                    is_transcoded = False  # verify fallback to is_transcoded_stream_url(stream_url)
-                    real_stream_format = 'fmp4'
+                    real_stream_format = 'fmp4'  # no is_transcoded attr -> fallback to stream_url when recording bytes > 0
 
                 class _FakeTaskData:
                     room_info = _FakeRoomInfo()

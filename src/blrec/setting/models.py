@@ -251,10 +251,15 @@ class OutputSettings(OutputOptions):
     path_template: str = '{roomid} - {uname}/blive_{roomid}_{year}-{month}-{day}-{hour}{minute}{second}'
     filesize_limit: int = 0
     duration_limit: int = 0
+    mpv_path: str = ''
 
     @validator('out_dir')
     def _validate_dir(cls, path: str) -> str:
         return _check_dir(path)
+
+    @validator('mpv_path')
+    def _normalize_mpv_path(cls, value: str) -> str:
+        return (value or '').strip().strip('"').strip("'")
 
 
 class TaskOptions(BaseModel):

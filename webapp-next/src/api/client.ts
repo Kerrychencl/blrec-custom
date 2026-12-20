@@ -286,7 +286,13 @@ export const api = {
   getCookieStatus: () => request<CookieStatus>('/api/v1/validation/cookie/status'),
 
   /* Inspector (Dual-file comparison) */
-  getInspectorDefaults: () => request<{ blrec_dir: string }>('/api/v1/inspector/defaults'),
+  getInspectorDefaults: () =>
+    request<{
+      blrec_dir: string;
+      mpv_path?: string;
+      mpv_resolved?: string;
+      mpv_source?: 'setting' | 'env' | 'path' | 'none';
+    }>('/api/v1/inspector/defaults'),
   scanInspectorPairs: (params: {
     left_dir: string;
     right_dir?: string;

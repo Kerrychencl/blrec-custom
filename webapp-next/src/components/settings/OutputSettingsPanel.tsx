@@ -21,6 +21,7 @@ interface OutputSettingsPanelProps {
   validatingDir: boolean;
   onValidateDir: (path: string) => void;
   onSave: (output: Settings['output']) => Promise<void>;
+  mpvInfo?: { resolved: string; source: 'setting' | 'env' | 'path' | 'none' } | null;
 }
 
 export function OutputSettingsPanel({
@@ -30,6 +31,7 @@ export function OutputSettingsPanel({
   validatingDir,
   onValidateDir,
   onSave,
+  mpvInfo,
 }: OutputSettingsPanelProps) {
   const [pathError, setPathError] = useState('');
 
@@ -186,6 +188,47 @@ export function OutputSettingsPanel({
             目前設定：{output.durationLimit > 0 ? formatDuration(output.durationLimit) : '不限制'}
           </p>
         </div>
+      </div>
+
+      <div className="border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
+        <label htmlFor="set-mpv-path" className="mb-1 block text-xs font-medium">
+          MPV 播放器路徑（選填，影片體檢點擊跳轉用）
+        </label>
+        <input
+          id="set-mpv-path"
+          type="text"
+          value={output.mpvPath ?? ''}
+          onChange={(e) => onChange({ ...output, mpvPath: e.target.value })}
+          placeholder="留空將自動偵測（依序檢查環境變數 BLREC_MPV_PATH 與系統 PATH）"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          className="font-mono-num w-full rounded-md border px-3 py-2 text-xs"
+          style={inputStyle}
+        />
+        <p
+          className="mt-1.5 text-xs"
+          style={{
+            color:
+              mpvInfo && mpvInfo.resolved
+                ? 'var(--ok)'
+                : mpvInfo
+                  ? 'var(--warn)'
+                  : 'var(--text-muted)',
+          }}
+        >
+          {!mpvInfo
+            ? '留空時會自動從系統環境偵測 mpv；若未安裝在系統路徑可在此填入 mpv.exe 完整路徑。'
+            : mpvInfo.resolved
+              ? `目前已偵測到：${mpvInfo.resolved}（來源：${
+                  mpvInfo.source === 'setting'
+                    ? '系統設定'
+                    : mpvInfo.source === 'env'
+                      ? '環境變數 BLREC_MPV_PATH'
+                      : '系統 PATH 自動偵測'
+                }）`
+              : '目前尚未偵測到可用的 mpv 執行檔；可將 mpv 加入系統 PATH 或在此填入 mpv.exe 完整路徑。'}
+        </p>
       </div>
 
       <div className="flex justify-end pt-2">

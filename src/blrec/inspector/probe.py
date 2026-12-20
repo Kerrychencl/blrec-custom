@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import statistics
 import subprocess
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from loguru import logger
@@ -91,6 +93,7 @@ class FileInspectionReport:
     audio_bitrate_bps: int = 0
     gap_count: int = 0
     total_gap_sec: float = 0.0
+    discontinuity_count: int = 0
     backward_jump_count: int = 0
     dropout_sec_count: int = 0
     decode_error_count: int = 0
@@ -103,19 +106,149 @@ class FileInspectionReport:
         return d
 
 
-def probe_media_duration_sec(path: str, *, timeout: float = 5.0) -> Optional[float]:
-    """Fast header-only duration probe via ffprobe (returns None on failure)."""
-    if not path or not os.path.isfile(path):
+_RE_HMS_TS = re.compile(r'(\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?')
+_RE_LIVE_START_COMMENT = re.compile(
+    r'开播时间[：:]\s*(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[+-]\d{2}:?\d{2})?)'
+)
+
+
+def _parse_iso_datetime_ts(raw: Any) -> Optional[float]:
+    if raw is None:
         return None
+    text = str(raw).strip()
+    if not text or text.upper() == 'NULL':
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace('Z', '+00:00'))
+        return dt.timestamp()
+    except ValueError:
+        return None
+
+
+def _parse_hms_to_sec(raw: str) -> Optional[float]:
+    m = _RE_HMS_TS.search(raw or '')
+    if not m:
+        return None
+    h = int(m.group(1))
+    mi = int(m.group(2))
+    s = int(m.group(3))
+    ms_str = m.group(4) or '0'
+    ms = int(ms_str.ljust(3, '0')[:3])
+    return round(h * 3600.0 + mi * 60.0 + s + ms / 1000.0, 3)
+
+
+def extract_live_start_time_from_tags(tags: Optional[Dict[str, Any]]) -> Optional[float]:
+    if not isinstance(tags, dict):
+        return None
+    desc = tags.get('description') or tags.get('Description')
+    if isinstance(desc, str) and 'LiveStartTime' in desc:
+        try:
+            parsed = json.loads(desc)
+            if isinstance(parsed, dict):
+                ts = _parse_iso_datetime_ts(parsed.get('LiveStartTime'))
+                if ts is not None and ts > 0:
+                    return ts
+        except (ValueError, TypeError):
+            pass
+    comment = tags.get('comment') or tags.get('Comment')
+    if isinstance(comment, str):
+        m = _RE_LIVE_START_COMMENT.search(comment)
+        if m:
+            ts = _parse_iso_datetime_ts(m.group(1))
+            if ts is not None and ts > 0:
+                return ts
+    return None
+
+
+def _extract_embedded_discontinuities(
+    header: Dict[str, Any],
+    existing_gap_times: Sequence[float],
+    max_duration_sec: float = 0.0,
+) -> List[AnomalyEvent]:
+    """Read blrec-recorded HLS discontinuity & non-seamless FLV joinpoint markers."""
+    found: List[Tuple[float, str]] = []
+    fmt = header.get('format') or {}
+    tags = fmt.get('tags') if isinstance(fmt, dict) else None
+    comment = ''
+    if isinstance(tags, dict):
+        comment = str(tags.get('comment') or tags.get('Comment') or '')
+
+    if comment:
+        lines = comment.splitlines()
+        in_hls_block = False
+        in_flv_block = False
+        for raw_ln in lines:
+            ln = raw_ln.strip()
+            if not ln:
+                in_hls_block = False
+                in_flv_block = False
+                continue
+            if 'HLS片段不连续位置' in ln or 'HLS片段不連續位置' in ln:
+                in_hls_block = True
+                in_flv_block = False
+                continue
+            if '流中断拼接详情' in ln or '流中斷拼接詳情' in ln:
+                in_flv_block = True
+                in_hls_block = False
+                continue
+            if in_hls_block and ('时间戳' in ln or '時間戳' in ln):
+                ts = _parse_hms_to_sec(ln)
+                if ts is not None and ts > 0.0:
+                    found.append((ts, 'HLS 片段不連續（錄製中途曾斷線重連，畫面可能跳幀）'))
+            elif in_flv_block and ('时间戳' in ln or '時間戳' in ln):
+                if '无缝拼接：否' in ln or '無縫拼接：否' in ln:
+                    ts = _parse_hms_to_sec(ln)
+                    if ts is not None and ts > 0.0:
+                        found.append((ts, 'FLV 非無縫拼接斷點（錄製中途曾斷線重連）'))
+
+    for ch in header.get('chapters') or []:
+        if not isinstance(ch, dict):
+            continue
+        ch_tags = ch.get('tags') or {}
+        title = str(ch_tags.get('title') or '').strip()
+        if not (title.startswith('斷點') or title.startswith('断点')):
+            continue
+        ts = _parse_float(ch.get('start_time'))
+        if ts is not None and ts > 0.0:
+            found.append((round(ts, 3), f'影片章節標記斷點（{title}）'))
+
+    if not found:
+        return []
+
+    found.sort(key=lambda item: item[0])
+    events: List[AnomalyEvent] = []
+    seen_ts: List[float] = list(existing_gap_times)
+    for ts, desc in found:
+        if max_duration_sec > 0.0 and ts >= max_duration_sec - 0.5:
+            continue
+        if any(abs(ts - prev) <= 3.0 for prev in seen_ts):
+            continue
+        seen_ts.append(ts)
+        events.append(
+            AnomalyEvent(
+                at_sec=round(ts, 3),
+                at_hms=format_hms(ts),
+                track='串流斷點',
+                kind='discontinuity',
+                duration_sec=0.0,
+                detail=f'第 {format_hms(ts)} 處標記為 {desc}',
+            )
+        )
+    return events
+
+
+def probe_media_info(path: str, *, timeout: float = 5.0) -> Tuple[Optional[float], Optional[float]]:
+    """Fast header-only probe returning (duration_sec, official_live_start_time_ts)."""
+    if not path or not os.path.isfile(path):
+        return None, None
     ffprobe = _find_binary('ffprobe')
     cmd = [
         ffprobe,
         '-v',
         'error',
-        '-show_entries',
-        'format=duration',
-        '-of',
-        'default=noprint_wrappers=1:nokey=1',
+        '-print_format',
+        'json',
+        '-show_format',
         path,
     ]
     try:
@@ -129,11 +262,26 @@ def probe_media_duration_sec(path: str, *, timeout: float = 5.0) -> Optional[flo
             creationflags=_CREATE_NO_WINDOW,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-        return None
+        return None, None
     if proc.returncode != 0:
-        return None
-    val = _parse_float(proc.stdout)
-    return val if (val is not None and val > 0.0) else None
+        return None, None
+    try:
+        data = json.loads(proc.stdout or '{}')
+    except json.JSONDecodeError:
+        return None, None
+    fmt = data.get('format') if isinstance(data, dict) else None
+    if not isinstance(fmt, dict):
+        return None, None
+    dur_val = _parse_float(fmt.get('duration'))
+    dur = dur_val if (dur_val is not None and dur_val > 0.0) else None
+    live_start = extract_live_start_time_from_tags(fmt.get('tags'))
+    return dur, live_start
+
+
+def probe_media_duration_sec(path: str, *, timeout: float = 5.0) -> Optional[float]:
+    """Fast header-only duration probe via ffprobe (returns None on failure)."""
+    dur, _live_start = probe_media_info(path, timeout=timeout)
+    return dur
 
 
 def _probe_header(path: str, ffprobe: str) -> Tuple[Optional[Dict[str, Any]], str]:
@@ -145,6 +293,7 @@ def _probe_header(path: str, ffprobe: str) -> Tuple[Optional[Dict[str, Any]], st
         'json',
         '-show_format',
         '-show_streams',
+        '-show_chapters',
         path,
     ]
     try:
@@ -533,6 +682,15 @@ def inspect_media_file(
     report.dropout_sec_count = int(pkt['dropout_sec_count'])
     report.anomalies = list(pkt['anomalies'])
 
+    disc_evs = _extract_embedded_discontinuities(
+        header,
+        [a.at_sec for a in report.anomalies if a.kind == 'gap'],
+        max_duration_sec=report.duration_sec,
+    )
+    report.discontinuity_count = len(disc_evs)
+    if disc_evs:
+        report.anomalies = sorted([*report.anomalies, *disc_evs], key=lambda e: e.at_sec)[:60]
+
     if deep_verify and report.anomalies:
         ffmpeg = _find_binary('ffmpeg')
         decode_evs = _verify_local_decode(
@@ -544,6 +702,7 @@ def inspect_media_file(
 
     if (
         report.gap_count == 0
+        and report.discontinuity_count == 0
         and report.backward_jump_count == 0
         and report.dropout_sec_count == 0
         and report.decode_error_count == 0
