@@ -19,6 +19,7 @@ from .probe import (
     format_hms,
     inspect_media_file,
     probe_media_duration_sec,
+    probe_media_info,
 )
 
 _VIDEO_EXTS = frozenset(('.mp4', '.flv', '.ts', '.m4s'))
@@ -57,6 +58,14 @@ _RE_ROOM_DIR = re.compile(r'^(\d{3,10})(?:\s*[-_]\s*(.+))?$')
 _RE_ROOM_IN_NAME = re.compile(r'(?:blrec[_-]|[录錄][制製]-|room[_-])(\d{3,10})')
 _RE_BRACKET_STREAMER = re.compile(r'^【([^】]{1,40})】')
 _RE_COMPRESSED_SUFFIX = re.compile(r'(?:\s+cmp|_cmp|-cmp|\[compressed\]|【compressed】)$', re.IGNORECASE)
+_RE_CLIP_SUFFIX = re.compile(
+    r'-\d{2}\.\d{2}\.\d{2}(?:\.\d{1,3})?-\d{2}\.\d{2}\.\d{2}(?:\.\d{1,3})?(?:-seg\d+)?$',
+    re.IGNORECASE,
+)
+_RE_XML_LIVE_START = re.compile(r'<live_start_time>\s*([^<\s][^<]*?)\s*</live_start_time>')
+
+_LIVE_START_SAME_TOLERANCE_SEC = 30.0
+_BOUNDARY_PRE_TOLERANCE_SEC = 20.0
 
 
 def _format_bitrate(bps: int) -> str:
@@ -92,6 +101,7 @@ class SideSummary:
     avg_video_bitrate_bps: int = 0
     gap_count: int = 0
     total_gap_sec: float = 0.0
+    discontinuity_count: int = 0
     backward_jump_count: int = 0
     dropout_sec_count: int = 0
     max_av_diff_sec: float = 0.0
@@ -112,6 +122,7 @@ class SideSummary:
             'avg_video_bitrate_bps': self.avg_video_bitrate_bps,
             'gap_count': self.gap_count,
             'total_gap_sec': self.total_gap_sec,
+            'discontinuity_count': self.discontinuity_count,
             'backward_jump_count': self.backward_jump_count,
             'dropout_sec_count': self.dropout_sec_count,
             'max_av_diff_sec': self.max_av_diff_sec,
@@ -170,6 +181,7 @@ def _aggregate_side(label: str, paths: Sequence[str], *, deep_verify: bool = Fal
 
     summary.gap_count = sum(r.gap_count for r in reports)
     summary.total_gap_sec = round(sum(r.total_gap_sec for r in reports), 3)
+    summary.discontinuity_count = sum(r.discontinuity_count for r in reports)
     summary.backward_jump_count = sum(r.backward_jump_count for r in reports)
     summary.dropout_sec_count = sum(r.dropout_sec_count for r in reports)
     summary.max_av_diff_sec = round(max((r.av_diff_sec for r in reports), default=0.0), 3)
@@ -184,6 +196,7 @@ def _aggregate_side(label: str, paths: Sequence[str], *, deep_verify: bool = Fal
         summary.all_readable
         and summary.segment_count == 1
         and summary.gap_count == 0
+        and summary.discontinuity_count == 0
         and summary.backward_jump_count == 0
         and summary.dropout_sec_count == 0
         and summary.decode_error_count == 0
@@ -210,9 +223,15 @@ def _describe_side_issues(side: SideSummary) -> str:
     if side.segment_count > 1:
         parts.append(f'被切為 {side.segment_count} 段')
     if side.gap_count > 0:
-        first_at = side.anomalies[0].at_hms if side.anomalies else ''
+        gap_evs = [a for a in side.anomalies if a.kind == 'gap']
+        first_at = gap_evs[0].at_hms if gap_evs else ''
         at_note = f'（首處於 {first_at}）' if first_at else ''
         parts.append(f'出現 {side.gap_count} 處缺口共約 {side.total_gap_sec:.2f} 秒{at_note}')
+    if side.discontinuity_count > 0:
+        disc_evs = [a for a in side.anomalies if a.kind == 'discontinuity']
+        first_at = disc_evs[0].at_hms if disc_evs else ''
+        at_note = f'（首處於 {first_at}）' if first_at else ''
+        parts.append(f'中途有 {side.discontinuity_count} 處串流斷點{at_note}')
     if side.backward_jump_count > 0:
         parts.append(f'時間軸倒退 {side.backward_jump_count} 次')
     if side.max_av_diff_sec > 0.35:
@@ -316,6 +335,7 @@ def compare_recordings(
         and shorter_side is not None
         and shorter_side.segment_count == 1
         and shorter_side.gap_count == 0
+        and shorter_side.discontinuity_count == 0
         and shorter_side.backward_jump_count == 0
         and shorter_side.dropout_sec_count == 0
         and shorter_side.decode_error_count == 0
@@ -350,6 +370,8 @@ def compare_recordings(
             round(left.total_gap_sec, 2),
             left.gap_count,
             max(0, left.segment_count - 1),
+            left.discontinuity_count,
+            round(left_sf, 2),
             left.backward_jump_count,
             round(left.max_av_diff_sec, 2),
             left.dropout_sec_count,
@@ -360,6 +382,8 @@ def compare_recordings(
             round(right.total_gap_sec, 2),
             right.gap_count,
             max(0, right.segment_count - 1),
+            right.discontinuity_count,
+            round(right_sf, 2),
             right.backward_jump_count,
             round(right.max_av_diff_sec, 2),
             right.dropout_sec_count,
@@ -441,6 +465,7 @@ class _ScannedFile:
     has_parsed_time: bool
     size: int
     mtime: float = 0.0
+    live_start_time: Optional[float] = None
 
 
 @dataclass
@@ -454,6 +479,7 @@ class PairedSession:
     right_paths: List[str]
     left_size: int
     right_size: int
+    live_start_time: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -474,6 +500,30 @@ def _normalize_title_hint(raw: str) -> str:
     text = re.sub(r'\s+', ' ', raw).strip(' -_　')
     text = _RE_COMPRESSED_SUFFIX.sub('', text).strip(' -_　')
     return text.lower()
+
+
+def _read_xml_live_start_time(video_path: str) -> Optional[float]:
+    """Fast head-only read of blrec sidecar XML <live_start_time> (returns None if absent)."""
+    stem, _ext = os.path.splitext(video_path)
+    xml_path = stem + '.xml'
+    if not os.path.isfile(xml_path):
+        return None
+    try:
+        with open(xml_path, 'r', encoding='utf-8', errors='replace') as fh:
+            head = fh.read(16384)
+    except OSError:
+        return None
+    m = _RE_XML_LIVE_START.search(head)
+    if not m:
+        return None
+    raw = m.group(1).strip()
+    if not raw:
+        return None
+    try:
+        ts = datetime.fromisoformat(raw.replace('Z', '+00:00')).timestamp()
+        return ts if ts > 0.0 else None
+    except ValueError:
+        return None
 
 
 def _extract_file_meta(path: str, root_dir: str = '') -> _ScannedFile:
@@ -573,8 +623,11 @@ def _extract_file_meta(path: str, root_dir: str = '') -> _ScannedFile:
     if start_ts is None:
         start_ts = float(st.st_mtime)
 
+    abs_path = os.path.abspath(path)
+    live_start_time = _read_xml_live_start_time(abs_path)
+
     return _ScannedFile(
-        path=os.path.abspath(path),
+        path=abs_path,
         room_id=room_id,
         streamer_hint=streamer_hint,
         title_hint=title_hint,
@@ -582,6 +635,7 @@ def _extract_file_meta(path: str, root_dir: str = '') -> _ScannedFile:
         has_parsed_time=has_parsed_time,
         size=int(st.st_size),
         mtime=float(st.st_mtime),
+        live_start_time=live_start_time,
     )
 
 
@@ -604,7 +658,7 @@ def _scan_video_files(
             norm_d = os.path.normcase(os.path.abspath(full_d))
             if any(norm_d == ex or _is_subpath(norm_d, ex) for ex in norm_excludes):
                 continue
-            if skip_compressed and 'compressed' in d.lower():
+            if skip_compressed and ('compressed' in d.lower() or '切片' in d):
                 continue
             kept_dirs.append(d)
         dirnames[:] = kept_dirs
@@ -619,7 +673,9 @@ def _scan_video_files(
             ext_l = ext.lower()
             if ext_l not in _VIDEO_EXTS:
                 continue
-            if skip_compressed and _RE_COMPRESSED_SUFFIX.search(stem_raw):
+            if skip_compressed and (
+                _RE_COMPRESSED_SUFFIX.search(stem_raw) or _RE_CLIP_SUFFIX.search(stem_raw)
+            ):
                 continue
             stem_key = os.path.normcase(stem_raw)
             prio = _VIDEO_EXT_PRIORITY.get(ext_l, 9)
@@ -633,14 +689,33 @@ def _scan_video_files(
     return results
 
 
+def _probe_and_cache_info(
+    f: _ScannedFile,
+    duration_cache: Dict[str, Optional[float]],
+    live_start_cache: Optional[Dict[str, Optional[float]]] = None,
+) -> Optional[float]:
+    if f.path not in duration_cache:
+        dur, embedded_live_start = probe_media_info(f.path)
+        duration_cache[f.path] = dur
+        if live_start_cache is not None:
+            live_start_cache[f.path] = embedded_live_start
+        if f.live_start_time is None and embedded_live_start is not None:
+            f.live_start_time = embedded_live_start
+    elif f.live_start_time is None and live_start_cache is not None:
+        cached_ls = live_start_cache.get(f.path)
+        if cached_ls is not None:
+            f.live_start_time = cached_ls
+    return duration_cache[f.path]
+
+
 def _estimate_file_end_ts(
-    f: _ScannedFile, duration_cache: Dict[str, Optional[float]]
+    f: _ScannedFile,
+    duration_cache: Dict[str, Optional[float]],
+    live_start_cache: Optional[Dict[str, Optional[float]]] = None,
 ) -> Optional[float]:
     if not f.has_parsed_time:
         return None
-    if f.path not in duration_cache:
-        duration_cache[f.path] = probe_media_duration_sec(f.path)
-    dur = duration_cache[f.path]
+    dur = _probe_and_cache_info(f, duration_cache, live_start_cache)
     if dur is not None and dur > 0.0:
         return f.start_ts + dur
     if f.start_ts <= f.mtime <= f.start_ts + _MAX_SEGMENT_DURATION_SEC:
@@ -648,28 +723,80 @@ def _estimate_file_end_ts(
     return None
 
 
+def _session_group_key(f: _ScannedFile) -> Tuple[Optional[int], str]:
+    return (f.room_id, '' if f.room_id is not None else f.streamer_hint.lower())
+
+
+def _crosses_known_boundary(
+    prev_start: float,
+    next_start: float,
+    boundaries: Sequence[float],
+) -> bool:
+    if not boundaries:
+        return False
+    lo = prev_start + _LIVE_START_SAME_TOLERANCE_SEC
+    hi = next_start + _BOUNDARY_PRE_TOLERANCE_SEC
+    for b in boundaries:
+        if lo < b <= hi:
+            return True
+    return False
+
+
+def _crosses_finished_history_session(
+    prev_start: float,
+    next_start: float,
+    room_sessions: Sequence[Dict[str, Any]],
+) -> bool:
+    """Return True if a finished (streamer-ended) history session ended cleanly between prev and next."""
+    if not room_sessions:
+        return False
+    for s in room_sessions:
+        if str(s.get('status') or '') != 'finished':
+            continue
+        s_start = float(s.get('started_at') or 0.0)
+        s_end = s.get('ended_at')
+        if s_end is None or s_start <= 0.0:
+            continue
+        s_end_f = float(s_end)
+        # prev belonged to this finished session (or earlier) and next started after it ended
+        if s_start - 120.0 <= prev_start <= s_end_f and s_end_f - 5.0 <= next_start:
+            # Confirm next is past the end of this finished broadcast (not an overlapping same-session split)
+            if next_start - prev_start > _LIVE_START_SAME_TOLERANCE_SEC:
+                return True
+    return False
+
+
 def _group_side_sessions(
     files: Sequence[_ScannedFile],
     gap_sec: int = 1800,
     *,
     duration_cache: Optional[Dict[str, Optional[float]]] = None,
+    live_start_cache: Optional[Dict[str, Optional[float]]] = None,
+    known_boundaries: Optional[Dict[Tuple[Optional[int], str], List[float]]] = None,
+    history_sessions_by_room: Optional[Dict[int, List[Dict[str, Any]]]] = None,
+    check_embedded_live_start: bool = False,
 ) -> List[List[_ScannedFile]]:
-    """Group multi-segment recordings from the same room & session using previous segment end time."""
+    """Group multi-segment recordings from the same broadcast while separating streamer restarts."""
     if duration_cache is None:
         duration_cache = {}
+    if live_start_cache is None:
+        live_start_cache = {}
 
     by_key: Dict[Tuple[Optional[int], str], List[_ScannedFile]] = {}
     for f in files:
-        key = (f.room_id, '' if f.room_id is not None else f.streamer_hint.lower())
-        by_key.setdefault(key, []).append(f)
+        by_key.setdefault(_session_group_key(f), []).append(f)
 
     sessions: List[List[_ScannedFile]] = []
-    for (room_id, streamer_key), group_files in by_key.items():
+    for key, group_files in by_key.items():
+        room_id, streamer_key = key
         group_files.sort(key=lambda x: (x.start_ts, os.path.normcase(x.path)))
         if room_id is None and not streamer_key:
             for rf in group_files:
                 sessions.append([rf])
             continue
+        boundaries = (known_boundaries or {}).get(key, ())
+        room_hist = (history_sessions_by_room or {}).get(room_id, ()) if room_id is not None else ()
+
         cur: List[_ScannedFile] = []
         cur_max_end: Optional[float] = None
         for rf in group_files:
@@ -680,11 +807,27 @@ def _group_side_sessions(
             prev = cur[-1]
             dt = rf.start_ts - prev.start_ts
             can_merge = False
+
             if prev.has_parsed_time and rf.has_parsed_time and dt >= 0.0:
-                if dt <= 180.0:
+                if check_embedded_live_start and dt <= _MAX_SEGMENT_DURATION_SEC:
+                    if prev.live_start_time is None:
+                        _probe_and_cache_info(prev, duration_cache, live_start_cache)
+                    if rf.live_start_time is None:
+                        _probe_and_cache_info(rf, duration_cache, live_start_cache)
+
+                # Tier 1 (authoritative): Bilibili official live_start_time
+                if prev.live_start_time is not None and rf.live_start_time is not None:
+                    can_merge = abs(rf.live_start_time - prev.live_start_time) <= _LIVE_START_SAME_TOLERANCE_SEC
+                # Tier 2: Hard boundaries from known blrec broadcasts or finished history sessions
+                elif _crosses_known_boundary(prev.start_ts, rf.start_ts, boundaries):
+                    can_merge = False
+                elif _crosses_finished_history_session(prev.start_ts, rf.start_ts, room_hist):
+                    can_merge = False
+                # Tier 3: Time-gap fallback for mid-stream disconnects
+                elif dt <= 180.0:
                     can_merge = True
                 elif dt <= _MAX_SEGMENT_DURATION_SEC:
-                    prev_end = _estimate_file_end_ts(prev, duration_cache)
+                    prev_end = _estimate_file_end_ts(prev, duration_cache, live_start_cache)
                     if prev_end is not None:
                         if cur_max_end is None or prev_end > cur_max_end:
                             cur_max_end = prev_end
@@ -727,12 +870,54 @@ def _sessions_compatible(l_sess: Sequence[_ScannedFile], r_sess: Sequence[_Scann
     return False
 
 
+def _build_known_boundaries(
+    right_sessions: Sequence[Sequence[_ScannedFile]],
+    history_sessions_by_room: Optional[Dict[int, List[Dict[str, Any]]]] = None,
+) -> Dict[Tuple[Optional[int], str], List[float]]:
+    """Collect authoritative broadcast start timestamps per room from blrec files & history DB."""
+    by_key: Dict[Tuple[Optional[int], str], List[float]] = {}
+    room_to_keys: Dict[int, set] = {}
+    for sess in right_sessions:
+        if not sess:
+            continue
+        key = _session_group_key(sess[0])
+        if key[0] is None and not key[1]:
+            continue
+        if key[0] is not None:
+            room_to_keys.setdefault(key[0], set()).add(key)
+        ls = next((f.live_start_time for f in sess if f.live_start_time is not None), None)
+        b_ts = ls if ls is not None else sess[0].start_ts
+        by_key.setdefault(key, []).append(b_ts)
+
+    if history_sessions_by_room:
+        for rid, h_list in history_sessions_by_room.items():
+            target_keys = room_to_keys.get(rid) or {(rid, '')}
+            for s in h_list:
+                # Only use a history session start as a broadcast boundary when it has official live_start_time
+                # or follows an earlier finished broadcast (do not split a mid-stream manual restart into 2 broadcasts)
+                s_live = float(s.get('live_start_time') or 0.0)
+                if s_live > 0.0:
+                    for key in target_keys:
+                        by_key.setdefault(key, []).append(s_live)
+
+    deduped: Dict[Tuple[Optional[int], str], List[float]] = {}
+    for key, vals in by_key.items():
+        vals.sort()
+        out: List[float] = []
+        for v in vals:
+            if not out or abs(v - out[-1]) > _LIVE_START_SAME_TOLERANCE_SEC:
+                out.append(v)
+        deduped[key] = out
+    return deduped
+
+
 def pair_recording_folders(
     left_dir: str,
     right_dir: str,
     *,
     max_start_diff_sec: int = 600,
     limit: int = 50,
+    history_sessions_by_room: Optional[Dict[int, List[Dict[str, Any]]]] = None,
 ) -> Dict[str, Any]:
     left_root = os.path.abspath(os.path.expanduser(left_dir.strip())) if left_dir.strip() else ''
     right_root = os.path.abspath(os.path.expanduser(right_dir.strip())) if right_dir.strip() else ''
@@ -748,13 +933,25 @@ def pair_recording_folders(
     right_excludes = [left_root] if _is_subpath(left_root, right_root) else []
 
     duration_cache: Dict[str, Optional[float]] = {}
-    left_sessions = _group_side_sessions(
-        _scan_video_files(left_root, exclude_dirs=left_excludes, skip_compressed=True),
-        duration_cache=duration_cache,
-    )
+    live_start_cache: Dict[str, Optional[float]] = {}
+
+    # Group blrec (right) first so its authoritative live_start_time & history boundaries
+    # prevent Source A from merging separate streamer-restarted broadcasts together.
     right_sessions = _group_side_sessions(
         _scan_video_files(right_root, exclude_dirs=right_excludes, skip_compressed=True),
         duration_cache=duration_cache,
+        live_start_cache=live_start_cache,
+        history_sessions_by_room=history_sessions_by_room,
+        check_embedded_live_start=True,
+    )
+    known_boundaries = _build_known_boundaries(right_sessions, history_sessions_by_room)
+    left_sessions = _group_side_sessions(
+        _scan_video_files(left_root, exclude_dirs=left_excludes, skip_compressed=True),
+        duration_cache=duration_cache,
+        live_start_cache=live_start_cache,
+        known_boundaries=known_boundaries,
+        history_sessions_by_room=history_sessions_by_room,
+        check_embedded_live_start=False,
     )
 
     used_left: set = set()
@@ -785,18 +982,28 @@ def pair_recording_folders(
             matched_raw.append((list(l_sess), list(right_sessions[best_idx]), best_diff))
 
     # Cross-side absorption: if one side disconnected for a long stretch and restarted while the
-    # opposite side kept recording continuously, attach those leftover segments to the paired broadcast.
+    # opposite side kept recording continuously, attach those leftover segments to the paired broadcast,
+    # strictly respecting known streamer-restart boundaries.
     for l_files, r_files, _diff in matched_raw:
         pair_start = min(l_files[0].start_ts, r_files[0].start_ts)
+        pair_live_start = next((f.live_start_time for f in r_files if f.live_start_time is not None), None)
+        pair_key = _session_group_key(r_files[0])
+        room_bounds = known_boundaries.get(pair_key, ())
+        next_boundary = next(
+            (b for b in room_bounds if b > pair_start + _LIVE_START_SAME_TOLERANCE_SEC),
+            None,
+        )
         end_candidates = [
             end_t
             for f in (*l_files, *r_files)
-            for end_t in (_estimate_file_end_ts(f, duration_cache),)
+            for end_t in (_estimate_file_end_ts(f, duration_cache, live_start_cache),)
             if end_t is not None
         ]
         if not end_candidates:
             continue
         pair_end = max(end_candidates)
+        if next_boundary is not None and pair_end > next_boundary:
+            pair_end = next_boundary
         if pair_end <= pair_start + 60.0:
             continue
 
@@ -808,13 +1015,15 @@ def pair_recording_folders(
                 continue
             if any(os.path.normcase(f.path) in r_norm_paths for f in cand):
                 continue
+            if next_boundary is not None and cand[0].start_ts >= next_boundary - _BOUNDARY_PRE_TOLERANCE_SEC:
+                continue
             if pair_start <= cand[0].start_ts <= pair_end - 15.0:
                 used_left.add(l_idx)
                 l_files.extend(cand)
                 for f in cand:
-                    end_t = _estimate_file_end_ts(f, duration_cache)
+                    end_t = _estimate_file_end_ts(f, duration_cache, live_start_cache)
                     if end_t is not None and end_t > pair_end:
-                        pair_end = end_t
+                        pair_end = min(end_t, next_boundary) if next_boundary is not None else end_t
         l_files.sort(key=lambda x: (x.start_ts, os.path.normcase(x.path)))
 
         l_norm_paths = {os.path.normcase(f.path) for f in l_files}
@@ -825,13 +1034,22 @@ def pair_recording_folders(
                 continue
             if any(os.path.normcase(f.path) in l_norm_paths for f in cand):
                 continue
+            cand_live = next((f.live_start_time for f in cand if f.live_start_time is not None), None)
+            if (
+                pair_live_start is not None
+                and cand_live is not None
+                and abs(cand_live - pair_live_start) > _LIVE_START_SAME_TOLERANCE_SEC
+            ):
+                continue
+            if next_boundary is not None and cand[0].start_ts >= next_boundary - _BOUNDARY_PRE_TOLERANCE_SEC:
+                continue
             if pair_start <= cand[0].start_ts <= pair_end - 15.0:
                 used_right.add(r_idx)
                 r_files.extend(cand)
                 for f in cand:
-                    end_t = _estimate_file_end_ts(f, duration_cache)
+                    end_t = _estimate_file_end_ts(f, duration_cache, live_start_cache)
                     if end_t is not None and end_t > pair_end:
-                        pair_end = end_t
+                        pair_end = min(end_t, next_boundary) if next_boundary is not None else end_t
         r_files.sort(key=lambda x: (x.start_ts, os.path.normcase(x.path)))
 
     used_pair_ids: set = set()
@@ -843,6 +1061,10 @@ def pair_recording_folders(
             '',
         )
         room_val = l_sess[0].room_id if l_sess[0].room_id is not None else r_sess[0].room_id
+        pair_live = next((f.live_start_time for f in r_sess if f.live_start_time is not None), None)
+        if pair_live is None and r_sess:
+            _probe_and_cache_info(r_sess[0], duration_cache, live_start_cache)
+            pair_live = r_sess[0].live_start_time
         base_id = f"{room_val or streamer or 'unknown'}_{int(min(l_start, r_sess[0].start_ts))}"
         pair_id = base_id
         seq = 2
@@ -861,6 +1083,7 @@ def pair_recording_folders(
                 right_paths=[f.path for f in r_sess],
                 left_size=sum(f.size for f in l_sess),
                 right_size=sum(f.size for f in r_sess),
+                live_start_time=pair_live,
             )
         )
 
@@ -975,18 +1198,13 @@ def move_files_to_recycle_bin(
     }
 
 
-_DEFAULT_MPV_CANDIDATES = (
-    r'D:\media tool\mpv-custom\mpv.exe',
-)
-
-
-def find_mpv_binary() -> Optional[str]:
-    env_path = (os.environ.get('BLREC_MPV_PATH') or '').strip().strip('"')
+def find_mpv_binary(preferred_path: Optional[str] = None) -> Optional[str]:
+    cfg_path = (preferred_path or '').strip().strip('"').strip("'")
+    if cfg_path and os.path.isfile(cfg_path):
+        return cfg_path
+    env_path = (os.environ.get('BLREC_MPV_PATH') or '').strip().strip('"').strip("'")
     if env_path and os.path.isfile(env_path):
         return env_path
-    for cand in _DEFAULT_MPV_CANDIDATES:
-        if os.path.isfile(cand):
-            return cand
     found = shutil.which('mpv')
     if found:
         return found
@@ -1072,6 +1290,7 @@ def launch_mpv_preview(
     anomalies: Sequence[Dict[str, Any]] = (),
     start_sec: Optional[float] = None,
     duration_sec: float = 0.0,
+    mpv_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     abs_path = os.path.abspath(os.path.expanduser(str(path or '').strip()))
     if not abs_path or not os.path.isfile(abs_path):
@@ -1080,10 +1299,10 @@ def launch_mpv_preview(
     if ext not in _VIDEO_EXTS:
         raise ValueError(f'僅支援開啟錄播影片檔案（{ext or "無副檔名"}）')
 
-    mpv_bin = find_mpv_binary()
+    mpv_bin = find_mpv_binary(preferred_path=mpv_path)
     if not mpv_bin:
         raise FileNotFoundError(
-            '找不到 MPV 播放器（預設檢查 D:\\media tool\\mpv-custom\\mpv.exe 或系統 PATH，也可設定環境變數 BLREC_MPV_PATH）'
+            '找不到 MPV 播放器：請至「系統設定 → 檔案輸出」指定 mpv.exe 路徑，或將 mpv 加入系統 PATH／設定環境變數 BLREC_MPV_PATH'
         )
 
     chapters_path, chapters_count = _write_temp_chapters_file(

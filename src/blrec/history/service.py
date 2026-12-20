@@ -257,6 +257,17 @@ class HistoryService:
                     return float(raw)
         return 0.0
 
+    @staticmethod
+    def _resolve_task_is_transcoded(task_status: Any) -> bool:
+        if hasattr(task_status, 'is_transcoded'):
+            return bool(getattr(task_status, 'is_transcoded', False))
+        stream_url = str(getattr(task_status, 'stream_url', '') or '')
+        rec_total = max(0, int(getattr(task_status, 'rec_total', 0) or 0))
+        rec_rate = max(0.0, float(getattr(task_status, 'rec_rate', 0.0) or 0.0))
+        if rec_total <= 0 and rec_rate <= 0.0:
+            return False
+        return is_transcoded_stream_url(stream_url)
+
     def _get_room_stream_meta(self, room_id: int) -> Tuple[int, bool, str]:
         quality_number = 0
         is_transcoded = False
@@ -269,10 +280,7 @@ class HistoryService:
                     quality_number = max(
                         0, int(getattr(task_status, 'real_quality_number', 0) or 0)
                     )
-                    stream_url = str(getattr(task_status, 'stream_url', '') or '')
-                    is_transcoded = bool(
-                        getattr(task_status, 'is_transcoded', False)
-                    ) or is_transcoded_stream_url(stream_url)
+                    is_transcoded = self._resolve_task_is_transcoded(task_status)
                     raw_fmt = getattr(task_status, 'real_stream_format', '')
                     stream_format = str(getattr(raw_fmt, 'value', raw_fmt) or '')
         return quality_number, is_transcoded, stream_format
@@ -657,10 +665,7 @@ class HistoryService:
                 area_name = str(getattr(room_info, 'area_name', '') or '')
 
                 qn = max(0, int(getattr(task_status, 'real_quality_number', 0) or 0))
-                stream_url = str(getattr(task_status, 'stream_url', '') or '')
-                transcoded = bool(
-                    getattr(task_status, 'is_transcoded', False)
-                ) or is_transcoded_stream_url(stream_url)
+                transcoded = self._resolve_task_is_transcoded(task_status)
                 raw_fmt = getattr(task_status, 'real_stream_format', '')
                 stream_format = str(getattr(raw_fmt, 'value', raw_fmt) or '')
 

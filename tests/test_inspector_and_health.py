@@ -240,7 +240,7 @@ class TestInspectorEngine(unittest.TestCase):
             os.utime(f_next_day, (datetime(2026, 12, 19, 23, 0, 0).timestamp(),) * 2)
             os.utime(f_blrec, (datetime(2026, 12, 19, 0, 20, 24).timestamp(),) * 2)
 
-            with patch('blrec.inspector.comparator.probe_media_duration_sec', return_value=None):
+            with patch('blrec.inspector.comparator.probe_media_info', return_value=(None, None)):
                 res = pair_recording_folders(str(tmp_path / 'bililive'), str(tmp_path / 'blrec'))
 
             self.assertEqual(res['total_pairs'], 1)
@@ -273,7 +273,10 @@ class TestInspectorEngine(unittest.TestCase):
                     return 2400.0  # 20:00 -> 20:40 (40m gap before 21:20)
                 return 2400.0
 
-            with patch('blrec.inspector.comparator.probe_media_duration_sec', side_effect=_fake_dur):
+            def _fake_info(path: str, *_a, **_kw):
+                return (_fake_dur(path), None)
+
+            with patch('blrec.inspector.comparator.probe_media_info', side_effect=_fake_info):
                 res = pair_recording_folders(str(tmp_path / 'bililive'), str(tmp_path / 'blrec'))
 
             self.assertEqual(res['total_pairs'], 1)
@@ -395,6 +398,23 @@ class TestInspectorEngine(unittest.TestCase):
             self.assertNotIn('duration_shortfall', text)
             self.assertIn('--start=2025.00', cmd)
             ch_path.unlink(missing_ok=True)
+
+    def test_find_mpv_binary_uses_env_then_path_without_hardcoded_default(self) -> None:
+        from unittest.mock import patch
+        from blrec.inspector import comparator
+        self.assertFalse(hasattr(comparator, '_DEFAULT_MPV_CANDIDATES'))
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / 'mpv.exe'
+            fake.write_bytes(b'')
+            with patch.dict(os.environ, {'BLREC_MPV_PATH': f'"{fake}"'}), \
+                 patch('blrec.inspector.comparator.shutil.which', return_value=None):
+                self.assertEqual(comparator.find_mpv_binary(), str(fake))
+            with patch.dict(os.environ, {'BLREC_MPV_PATH': ''}), \
+                 patch('blrec.inspector.comparator.shutil.which', return_value=None):
+                self.assertIsNone(comparator.find_mpv_binary())
+            with patch.dict(os.environ, {'BLREC_MPV_PATH': ''}), \
+                 patch('blrec.inspector.comparator.shutil.which', return_value=r'C:\tools\mpv.exe'):
+                self.assertEqual(comparator.find_mpv_binary(), r'C:\tools\mpv.exe')
 
     def test_recycle_bin_refuses_non_recording_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

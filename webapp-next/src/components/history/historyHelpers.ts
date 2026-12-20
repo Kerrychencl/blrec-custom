@@ -4,7 +4,7 @@ import type {
   HistorySessionStatus,
 } from '../../types/api';
 
-export const PAGE_SIZE = 30;
+export const PAGE_SIZE = 10;
 
 export const RANGE_OPTIONS: ReadonlyArray<{ label: string; hours: number }> = [
   { label: '1 小時', hours: 1 },

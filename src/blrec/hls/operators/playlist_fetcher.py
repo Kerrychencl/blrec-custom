@@ -105,6 +105,7 @@ class PlaylistFetcher(SupportDebugMixin):
                         if playlist_debug_file is not None:
                             playlist_debug_file.write(content + '\n')
                         playlist = m3u8.loads(content, uri=used_url)
+                        setattr(playlist, 'source_url', used_url)
                         if playlist.is_variant:
                             logger.debug('Playlist changed to variant playlist')
                             next_variant_url = self._get_best_quality_url(playlist)

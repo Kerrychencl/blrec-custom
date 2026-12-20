@@ -1,6 +1,7 @@
 from typing import Optional
 
 from loguru import logger
+from reactivex import operators as ops
 from reactivex.scheduler import NewThreadScheduler
 
 from blrec.bili.live import Live
@@ -100,6 +101,15 @@ class HLSStreamRecorderImpl(StreamRecorderImpl):
     def _on_stop(self) -> None:
         self._ff_metadata_dumper.disable()
 
+    def _on_segment_written(self, item: object) -> None:
+        if not isinstance(item, hls_ops.SegmentData) or len(item) <= 0:
+            return
+        seg = item.segment
+        seg_url = str(getattr(seg, 'absolute_uri', '') or getattr(seg, 'uri', '') or '')
+        playlist = (getattr(seg, 'custom_parser_values', None) or {}).get('playlist')
+        pl_url = str(getattr(playlist, 'source_url', '') or getattr(playlist, 'base_uri', '') or '')
+        self._update_transcoded_from_urls(seg_url, pl_url)
+
     def _run(self) -> None:
         with logger.contextualize(room_id=self._live.room_id):
             self._subscription = (
@@ -123,6 +133,7 @@ class HLSStreamRecorderImpl(StreamRecorderImpl):
                     self._cutter,
                     self._limiter,
                     self._segment_dumper,
+                    ops.do_action(on_next=self._on_segment_written),
                     self._rec_statistics,
                     self._progress_bar,
                     self._playlist_dumper,

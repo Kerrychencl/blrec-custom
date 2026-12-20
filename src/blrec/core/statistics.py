@@ -23,7 +23,7 @@ class Statistics:
     @property
     def rate(self) -> float:
         if self._frozen:
-            return self._rate
+            return 0.0
 
         curr_time = time.monotonic()
         time_delta = curr_time - self._last_time
@@ -44,6 +44,9 @@ class Statistics:
         return self._elapsed
 
     def freeze(self) -> None:
+        if not self._frozen and self._start_time > 0.0:
+            self._elapsed = time.monotonic() - self._start_time
+        self._rate = 0.0
         self._frozen = True
 
     def reset(self) -> None:

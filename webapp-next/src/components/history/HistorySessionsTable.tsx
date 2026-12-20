@@ -1,12 +1,11 @@
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
-  ChevronLeft,
-  ChevronRight,
   ExternalLink,
   RefreshCw,
   RotateCcw,
 } from 'lucide-react';
+import { HistoryPagination } from './HistoryPagination';
 import {
   formatBytes,
   formatDuration,
@@ -470,42 +469,16 @@ export function HistorySessionsTable({
 
       {/* Pagination */}
       {total > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-mono-num" style={{ color: 'var(--text-muted)' }}>
-            顯示第 {rangeStart}–{rangeEnd} 筆，共 {total} 筆紀錄
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={page === 0 || sessionsLoading}
-              onClick={() => onPageChange(Math.max(0, page - 1))}
-              className="flex h-8 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
-              style={{
-                borderColor: 'var(--border-strong)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <ChevronLeft aria-hidden="true" className="h-3.5 w-3.5" />
-              上一頁
-            </button>
-            <span className="font-mono-num" style={{ color: 'var(--text-secondary)' }}>
-              {page + 1} / {totalPages}
-            </span>
-            <button
-              type="button"
-              disabled={page + 1 >= totalPages || sessionsLoading}
-              onClick={() => onPageChange(Math.min(totalPages - 1, page + 1))}
-              className="flex h-8 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
-              style={{
-                borderColor: 'var(--border-strong)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              下一頁
-              <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
+        <HistoryPagination
+          page={page}
+          totalPages={totalPages}
+          total={total}
+          rangeStart={rangeStart}
+          rangeEnd={rangeEnd}
+          unitLabel="筆紀錄"
+          loading={sessionsLoading}
+          onPageChange={onPageChange}
+        />
       )}
     </section>
   );

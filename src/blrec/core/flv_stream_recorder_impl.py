@@ -1,6 +1,7 @@
 from typing import Optional
 
 from loguru import logger
+from reactivex import operators as ops
 from reactivex.scheduler import NewThreadScheduler
 
 from blrec.bili.live import Live
@@ -90,6 +91,16 @@ class FLVStreamRecorderImpl(StreamRecorderImpl, SupportDebugMixin):
     def _on_stop(self) -> None:
         self._metadata_dumper.disable()
 
+    def _on_flv_data_written(self, item: object) -> None:
+        if not item:
+            return
+        try:
+            if len(item) <= 0:  # type: ignore[arg-type]
+                return
+        except TypeError:
+            pass
+        self._update_transcoded_from_urls(self._stream_url_resolver.stream_url)
+
     def _run(self) -> None:
         with logger.contextualize(room_id=self._live.room_id):
             self._subscription = (
@@ -110,6 +121,7 @@ class FLVStreamRecorderImpl(StreamRecorderImpl, SupportDebugMixin):
                     self._injector,
                     self._analyser,
                     self._dumper,
+                    ops.do_action(on_next=self._on_flv_data_written),
                     self._rec_statistics,
                     self._progress_bar,
                     self._exception_handler,

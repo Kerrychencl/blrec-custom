@@ -20,7 +20,7 @@ type CategoryKey =
   | 'biliApi' | 'header' | 'logging' | 'notifications' | 'webhooks';
 
 const CATEGORIES: ReadonlyArray<{ key: CategoryKey; label: string; desc: string; icon: typeof FolderOutput }> = [
-  { key: 'output', label: '檔案輸出', desc: '輸出目錄、路徑範本與自動分段上限', icon: FolderOutput },
+  { key: 'output', label: '檔案輸出', desc: '輸出目錄、路徑範本、自動分段與 MPV 播放器路徑', icon: FolderOutput },
   { key: 'recorder', label: '錄製參數', desc: '串流格式、畫質、逾時與封面儲存', icon: Video },
   { key: 'danmaku', label: '彈幕設定', desc: '禮物、上艦、SC 與原始彈幕紀錄', icon: MessageSquare },
   { key: 'postprocessing', label: '檔案處理', desc: 'MP4 轉封裝、中繼資料與刪除策略', icon: Wrench },
@@ -41,7 +41,23 @@ export function SettingsPage() {
   const [validatingCookie, setValidatingCookie] = useState(false);
   const [cookieStatus, setCookieStatus] = useState<CookieStatus | null>(null);
   const [cookieStatusLoading, setCookieStatusLoading] = useState(false);
+  const [mpvInfo, setMpvInfo] = useState<{
+    resolved: string;
+    source: 'setting' | 'env' | 'path' | 'none';
+  } | null>(null);
   const { notify } = useToast();
+
+  const loadMpvStatus = useCallback(async () => {
+    try {
+      const res = await api.getInspectorDefaults();
+      setMpvInfo({
+        resolved: res.mpv_resolved || '',
+        source: res.mpv_source || 'none',
+      });
+    } catch {
+      // keep existing status on transient error
+    }
+  }, []);
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -66,6 +82,7 @@ export function SettingsPage() {
   }, []);
 
   useEffect(() => { void loadSettings(); }, [loadSettings]);
+  useEffect(() => { if (activeCat === 'output') void loadMpvStatus(); }, [activeCat, loadMpvStatus]);
   useEffect(() => { if (activeCat === 'header') void loadCookieStatus(); }, [activeCat, loadCookieStatus]);
 
   const saveSection = async (sectionKey: string, value: unknown, successMsg?: string) => {
@@ -74,6 +91,7 @@ export function SettingsPage() {
       const updated = await api.patchSettings({ [sectionKey]: value });
       setSettings((prev) => (prev ? { ...prev, ...updated } : prev));
       notify(successMsg ?? '設定已儲存並套用', 'success');
+      if (sectionKey === 'output') void loadMpvStatus();
       if (sectionKey === 'header') void loadCookieStatus();
     } catch (err) {
       notify(err instanceof Error ? err.message : '儲存設定失敗', 'error');
@@ -184,6 +202,7 @@ export function SettingsPage() {
               validatingDir={validatingDir === 'outDir'}
               onValidateDir={(path) => void handleValidateDir('outDir', path)}
               onSave={(output) => saveSection('output', output, '檔案輸出設定已儲存')}
+              mpvInfo={mpvInfo}
             />
           )}
           {activeCat === 'recorder' && (

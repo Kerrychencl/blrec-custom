@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Tuple
 from loguru import logger
 
 from blrec.bili.danmaku_client import DanmakuClient
-from blrec.bili.helpers import is_transcoded_stream_url
 from blrec.bili.live import Live
 from blrec.bili.live_monitor import LiveMonitor
 from blrec.core import Recorder
@@ -130,7 +129,7 @@ class RecordTask:
             postprocessor_status=p.status,
             postprocessing_path=p.postprocessing_path,
             postprocessing_progress=p.postprocessing_progress,
-            is_transcoded=is_transcoded_stream_url(r.stream_url),
+            is_transcoded=bool(getattr(r, 'is_transcoded', False)),
         )
 
     @property

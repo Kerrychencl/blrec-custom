@@ -59,19 +59,19 @@ class MetadataProvider:
             'Artist': self._live.user_info.name,
             'Date': str(live_start_time),
             'Comment': f'''\
-B站直播录像
+B站直播錄影
 主播：{self._live.user_info.name}
-标题：{self._live.room_info.title}
-分区：{self._live.room_info.parent_area_name} - {self._live.room_info.area_name}
-房间号：{self._live.room_info.room_id}
-开播时间：{live_start_time}
-开始推流时间: {stream_available_time}
-HLS流可用时间: {hls_stream_available_time}
-录播起始时间: {record_start_time}
-流主机: {self._stream_recorder.stream_host}
-流格式：{self._stream_recorder.stream_format}
-流画质：{stream_quality}
-录制程序：{__prog__} v{__version__} {__github__}''',
+標題：{self._live.room_info.title}
+分區：{self._live.room_info.parent_area_name} - {self._live.room_info.area_name}
+房間號：{self._live.room_info.room_id}
+開播時間：{live_start_time}
+開始推流時間：{stream_available_time}
+HLS 串流可用時間：{hls_stream_available_time}
+錄播起始時間：{record_start_time}
+串流主機：{self._stream_recorder.stream_host}
+串流格式：{self._stream_recorder.stream_format}
+串流畫質：{stream_quality}
+錄製程式：{__prog__} v{__version__} {__github__}''',
             'description': OrderedDict(
                 {
                     'UserId': str(self._live.user_info.uid),

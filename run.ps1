@@ -19,6 +19,7 @@ $env:BLREC_DEFAULT_OUT_DIR = "录播文件"
 # 常用選用環境變數範例（移除行首 # 即可啟用）
 # $env:BLREC_HLS_HEDGE_MS = "800"        # HLS 多線路備援競速延遲（毫秒，預設 500）
 # $env:BLREC_MEMORY_AUTO_RESTART = "0"   # 記憶體達門檻且閒置時自動重啟（0 關閉、1 開啟）
+# $env:BLREC_MPV_PATH = "C:\mpv\mpv.exe"   # 影片體檢 MPV 斷點預覽用的播放器位置（未設定時自動尋找系統 PATH）
 
 # 輕量看門狗：結束碼 75（RESTART_EXIT_CODE）代表程式請求自動重啟，等候 3 秒後重新啟動；
 # 其他結束碼（正常結束或手動關閉）則跳出迴圈並暫停視窗。

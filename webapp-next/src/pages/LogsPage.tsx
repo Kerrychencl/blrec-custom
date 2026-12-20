@@ -36,17 +36,24 @@ export function LogsPage() {
     size: number;
     total: number;
     updatedAt: string;
+    crossFile: boolean;
+    filesScanned: number;
+    matchedFiles: string[];
   }>({
     file: '',
     size: 0,
     total: 0,
     updatedAt: '',
+    crossFile: false,
+    filesScanned: 0,
+    matchedFiles: [],
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const boxRef = useRef<HTMLDivElement>(null);
   const lastKeyRef = useRef('');
+  const reqSeqRef = useRef(0);
 
   useEffect(() => {
     const qParam = searchParams.get('q') ?? '';
@@ -54,7 +61,7 @@ export function LogsPage() {
     const fParam = searchParams.get('file') ?? '';
     setQuery(qParam);
     setLevel(LEVEL_BUTTONS.some((b) => b.key === lParam) ? lParam : 'INFO');
-    if (fParam) setSelectedFile(fParam);
+    setSelectedFile(fParam);
   }, [searchParams]);
 
   const loadFiles = useCallback(async () => {
@@ -62,8 +69,9 @@ export function LogsPage() {
       const res = await api.getLogFiles(30);
       setFiles(res.files);
       setSelectedFile((prev) => {
-        if (prev && res.files.some((f) => f.name === prev)) return prev;
-        return res.files[0]?.name ?? '';
+        if (!prev) return '';
+        if (res.files.some((f) => f.name === prev)) return prev;
+        return '';
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : '讀取日誌清單失敗');
@@ -72,6 +80,7 @@ export function LogsPage() {
 
   const fetchTail = useCallback(
     async (forceRender = false) => {
+      const seq = ++reqSeqRef.current;
       try {
         const res = await api.getLogTail({
           file: selectedFile || undefined,
@@ -79,8 +88,9 @@ export function LogsPage() {
           level,
           q: query.trim() || undefined,
         });
+        if (seq !== reqSeqRef.current) return;
         const list = res.entries ?? [];
-        const key = `${res.file}|${res.size}|${list.length}|${list.length ? list[list.length - 1].ts : ''}`;
+        const key = `${res.cross_file ? 'auto' : res.file}|${res.size}|${list.length}|${list.length ? list[0].ts : ''}|${list.length ? list[list.length - 1].ts : ''}`;
         if (forceRender || key !== lastKeyRef.current) {
           lastKeyRef.current = key;
           setEntries(list);
@@ -90,15 +100,18 @@ export function LogsPage() {
           size: res.size || 0,
           total: res.total_returned || list.length,
           updatedAt: new Date().toLocaleTimeString('zh-TW', { hour12: false }),
+          crossFile: Boolean(res.cross_file),
+          filesScanned: res.files_scanned ?? 0,
+          matchedFiles: res.matched_files ?? [],
         });
-        if (!selectedFile && res.file) {
-          setSelectedFile(res.file);
-        }
         setError('');
       } catch (err) {
+        if (seq !== reqSeqRef.current) return;
         setError(err instanceof Error ? err.message : '無法載入日誌');
       } finally {
-        setLoading(false);
+        if (seq === reqSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [selectedFile, lines, level, query]
@@ -191,15 +204,12 @@ export function LogsPage() {
           className="font-mono-num h-8 max-w-[14rem] min-w-[9.5rem] rounded border px-2 text-[13px]"
           style={controlStyle}
         >
-          {files.length === 0 ? (
-            <option value="">尚無日誌檔</option>
-          ) : (
-            files.map((f, idx) => (
-              <option key={f.name} value={f.name}>
-                {f.name} ({formatBytes(f.size)}){idx === 0 ? ' [最新]' : ''}
-              </option>
-            ))
-          )}
+          <option value="">自動跨檔（最近 {lines} 筆）</option>
+          {files.map((f, idx) => (
+            <option key={f.name} value={f.name}>
+              {f.name} ({formatBytes(f.size)}){idx === 0 ? ' [最新]' : ''}
+            </option>
+          ))}
         </select>
 
         {/* Segmented Level Filter */}
@@ -381,9 +391,11 @@ export function LogsPage() {
         <span className="font-mono-num">
           {error
             ? `讀取失敗：${error}`
-            : meta.file
-              ? `檔案：${meta.file}（${formatBytes(meta.size)}）｜顯示 ${meta.total} 筆`
-              : '準備就緒'}
+            : meta.crossFile
+              ? `跨檔搜尋（掃描 ${meta.filesScanned} 檔${meta.matchedFiles.length > 0 ? `，命中 ${meta.matchedFiles.length} 檔：${meta.matchedFiles[0]}${meta.matchedFiles.length > 1 ? ' 等' : ''}` : ''}）｜顯示 ${meta.total} 筆`
+              : meta.file
+                ? `檔案：${meta.file}（${formatBytes(meta.size)}）｜顯示 ${meta.total} 筆`
+                : '準備就緒'}
         </span>
         <span className="font-mono-num">
           {meta.updatedAt ? `最後更新：${meta.updatedAt}` : ''}

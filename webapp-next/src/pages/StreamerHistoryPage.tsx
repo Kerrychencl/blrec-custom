@@ -22,7 +22,7 @@ import type {
   StreamerHistoryResponse,
 } from '../types/api';
 
-const STREAMER_PAGE_SIZE = 50;
+const STREAMER_PAGE_SIZE = 10;
 
 const TIME_RANGE_OPTIONS: ReadonlyArray<{ label: string; days: number | undefined }> = [
   { label: '全部', days: undefined },
@@ -247,7 +247,7 @@ export function StreamerHistoryPage() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <Link
-            to="/history"
+            to="/tasks"
             className="inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 font-medium no-underline transition-colors hover:bg-[var(--bg-hover)]"
             style={{
               background: 'var(--bg-surface)',
@@ -256,7 +256,7 @@ export function StreamerHistoryPage() {
             }}
           >
             <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
-            返回全站錄製歷史
+            返回盯台總覽
           </Link>
 
           <nav aria-label="麵包屑導覽" className="hidden items-center gap-1.5 sm:flex">

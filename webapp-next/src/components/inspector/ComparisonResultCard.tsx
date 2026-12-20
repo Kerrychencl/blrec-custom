@@ -1,9 +1,11 @@
-import { AlertTriangle, CheckCircle2, Play, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, Play, Trash2 } from 'lucide-react';
 import { basename, formatBytes, formatDuration } from '../../lib/format';
 import type {
   InspectorAnomalyEvent,
   InspectorCompareResult,
+  InspectorEndReason,
   InspectorHealth,
+  InspectorReferenceBroadcast,
   InspectorSideSummary,
 } from '../../types/api';
 
@@ -49,6 +51,63 @@ function formatDurationDiff(diffSec: number): string {
     return `${sign}${formatDuration(abs)} (${sign}${abs.toFixed(1)} 秒)`;
   }
   return `${sign}${abs.toFixed(2)} 秒`;
+}
+
+function formatClock(ts: number): string {
+  const d = new Date(ts * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+export function getEndReasonBadge(reason?: InspectorEndReason, status?: string) {
+  const effective =
+    reason ||
+    (status === 'finished'
+      ? 'streamer_ended'
+      : status === 'cancelled'
+        ? 'recorder_stopped'
+        : status === 'interrupted'
+          ? 'recorder_interrupted'
+          : status === 'recording'
+            ? 'recording'
+            : 'unknown');
+  if (effective === 'streamer_ended') {
+    return { label: '主播正常下播', bg: 'var(--success-soft)', color: 'var(--success)' };
+  }
+  if (effective === 'recorder_stopped') {
+    return { label: '錄製中手動停錄', bg: 'var(--warn-soft)', color: 'var(--warn)' };
+  }
+  if (effective === 'recorder_interrupted') {
+    return { label: '錄製中異常中斷', bg: 'var(--danger-soft)', color: 'var(--danger)' };
+  }
+  if (effective === 'recording') {
+    return { label: '直播錄製中', bg: 'var(--accent-soft)', color: 'var(--accent)' };
+  }
+  return { label: '無本機下播紀錄', bg: 'var(--bg-subtle)', color: 'var(--text-muted)' };
+}
+
+function formatVsReference(actualSec: number, refSec: number | null): { text: string; color: string } | null {
+  if (refSec == null || refSec <= 0 || actualSec <= 0) return null;
+  const diff = actualSec - refSec;
+  const abs = Math.abs(diff);
+  if (abs <= 20) {
+    return {
+      text: `與參考差 ${diff >= 0 ? '+' : '-'}${abs.toFixed(0)} 秒（吻合）`,
+      color: 'var(--success)',
+    };
+  }
+  if (diff < 0) {
+    const label = abs >= 60 ? formatDuration(abs) : `${abs.toFixed(0)} 秒`;
+    return {
+      text: `比參考短少 ${label}`,
+      color: abs >= 120 ? 'var(--danger)' : 'var(--warn)',
+    };
+  }
+  const label = abs >= 60 ? formatDuration(abs) : `${abs.toFixed(0)} 秒`;
+  return {
+    text: `比參考多 ${label}`,
+    color: 'var(--text-secondary)',
+  };
 }
 
 interface MpvPreviewPayload {
@@ -114,7 +173,7 @@ function SideCard({
       <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
         <div style={{ color: 'var(--text-muted)' }}>
           總時長：
-          <span className="font-mono-num font-semibold" style={{ color: 'var(--text-primary)' }}>
+          <span className="font-mono-num text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
             {formatPreciseDuration(side.total_duration_sec)}
           </span>
         </div>
@@ -169,6 +228,17 @@ function SideCard({
             }}
           >
             {side.backward_jump_count} / {side.decode_error_count}
+          </span>
+        </div>
+        <div style={{ color: 'var(--text-muted)' }}>
+          串流斷點紀錄：
+          <span
+            className="font-mono-num font-semibold"
+            style={{
+              color: (side.discontinuity_count ?? 0) > 0 ? 'var(--warn)' : 'var(--success)',
+            }}
+          >
+            {side.discontinuity_count ?? 0} 處
           </span>
         </div>
       </div>
@@ -308,6 +378,7 @@ function SideCard({
 
 interface ComparisonResultCardProps {
   result: InspectorCompareResult;
+  referenceBroadcast?: InspectorReferenceBroadcast | null;
   recycledSides: { left?: boolean; right?: boolean };
   recyclingSide: 'left' | 'right' | null;
   onRecycleSide: (side: 'left' | 'right', paths: string[], label: string) => void;
@@ -316,6 +387,7 @@ interface ComparisonResultCardProps {
 
 export function ComparisonResultCard({
   result,
+  referenceBroadcast,
   recycledSides,
   recyclingSide,
   onRecycleSide,
@@ -326,6 +398,12 @@ export function ComparisonResultCard({
     result.winner === 'tie' ? 'var(--bg-subtle)' : 'var(--success-soft)';
   const bannerColor =
     result.winner === 'tie' ? 'var(--text-primary)' : 'var(--success)';
+  const refDur = referenceBroadcast?.duration_sec ?? null;
+  const endBadge = referenceBroadcast
+    ? getEndReasonBadge(referenceBroadcast.end_reason, referenceBroadcast.status)
+    : null;
+  const leftVsRef = formatVsReference(result.left.total_duration_sec, refDur);
+  const rightVsRef = formatVsReference(result.right.total_duration_sec, refDur);
 
   return (
     <div
@@ -365,6 +443,69 @@ export function ComparisonResultCard({
           >
             時長差：{formatDurationDiff(result.duration_diff_sec)}
           </span>
+        </div>
+      </div>
+
+      <div
+        className={`grid gap-2.5 rounded-md border p-3 ${referenceBroadcast ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}
+        style={{
+          background: 'var(--bg-subtle)',
+          borderColor: 'var(--border-strong)',
+        }}
+      >
+        {referenceBroadcast && (
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+              <Clock aria-hidden="true" className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+              <span>參考直播時長</span>
+              {endBadge && (
+                <span
+                  className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                  style={{ background: endBadge.bg, color: endBadge.color }}
+                >
+                  {endBadge.label}
+                </span>
+              )}
+            </div>
+            <div className="font-mono-num text-lg font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+              {refDur != null ? formatDuration(refDur) : '進行中 / 未知'}
+            </div>
+            <div className="font-mono-num text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {referenceBroadcast.start_source === 'official' ? '官方開播' : '開錄'}{' '}
+              {formatClock(referenceBroadcast.start_ts)}
+              {referenceBroadcast.end_ts != null
+                ? ` → ${referenceBroadcast.end_reason === 'streamer_ended' ? '下播' : '停錄'} ${formatClock(referenceBroadcast.end_ts)}`
+                : ' → 進行中'}
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-1">
+          <div className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+            {result.left.label} 總時長
+          </div>
+          <div className="font-mono-num text-lg font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            {formatPreciseDuration(result.left.total_duration_sec)}
+          </div>
+          {leftVsRef && (
+            <div className="font-mono-num text-[11px] font-medium" style={{ color: leftVsRef.color }}>
+              {leftVsRef.text}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-1">
+          <div className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+            {result.right.label} 總時長
+          </div>
+          <div className="font-mono-num text-lg font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            {formatPreciseDuration(result.right.total_duration_sec)}
+          </div>
+          {rightVsRef && (
+            <div className="font-mono-num text-[11px] font-medium" style={{ color: rightVsRef.color }}>
+              {rightVsRef.text}
+            </div>
+          )}
         </div>
       </div>
 

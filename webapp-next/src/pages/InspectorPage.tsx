@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, FileSearch, FolderSearch, Loader2, Play, Scale } from 'lucide-react';
+import { ArrowLeft, Clock, FileSearch, FolderSearch, Loader2, Play, Scale } from 'lucide-react';
 import { api } from '../api/client';
-import { ComparisonResultCard } from '../components/inspector/ComparisonResultCard';
+import { ComparisonResultCard, getEndReasonBadge } from '../components/inspector/ComparisonResultCard';
 import { Modal } from '../components/Modal';
 import { useToast } from '../context/ToastContext';
 import { basename, formatBytes, formatDuration, formatTimestamp } from '../lib/format';
@@ -407,33 +407,63 @@ export function InspectorPage() {
                                 {formatBytes(pair.right_size)}）
                               </span>
                             </div>
-                            {pair.reference_broadcast && (
-                              <div
-                                className="font-mono-num text-[11px]"
-                                style={{ color: 'var(--text-secondary)' }}
-                              >
-                                參考直播時長：
-                                {pair.reference_broadcast.duration_sec != null ? (
-                                  <strong>{formatDuration(pair.reference_broadcast.duration_sec)}</strong>
-                                ) : (
-                                  <span>進行中</span>
-                                )}
-                                {'（'}
-                                {pair.reference_broadcast.start_source === 'official'
-                                  ? '官方開播'
-                                  : '開錄'}{' '}
-                                {formatClock(pair.reference_broadcast.start_ts)}
-                                {pair.reference_broadcast.end_ts != null
-                                  ? ` → 下播 ${formatClock(pair.reference_broadcast.end_ts)}`
-                                  : ' → 直播中'}
-                                {pair.reference_broadcast.status &&
-                                pair.reference_broadcast.status !== 'finished' &&
-                                pair.reference_broadcast.status !== 'recording'
-                                  ? '，未正常下播僅供參考'
-                                  : ''}
-                                {'）'}
-                              </div>
-                            )}
+                            {pair.reference_broadcast && (() => {
+                              const rb = pair.reference_broadcast;
+                              const endBadge = getEndReasonBadge(rb.end_reason, rb.status);
+                              const endLabel =
+                                rb.end_reason === 'streamer_ended'
+                                  ? '下播'
+                                  : rb.end_reason === 'recorder_stopped'
+                                    ? '停錄'
+                                    : rb.end_reason === 'recorder_interrupted'
+                                      ? '中斷'
+                                      : '結束';
+                              return (
+                                <div
+                                  className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border px-3 py-1.5"
+                                  style={{
+                                    background: 'var(--bg-subtle)',
+                                    borderColor: 'var(--border-strong)',
+                                  }}
+                                >
+                                  <span
+                                    className="inline-flex items-center gap-1.5 text-xs font-semibold"
+                                    style={{ color: 'var(--text-primary)' }}
+                                  >
+                                    <Clock aria-hidden="true" className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                                    <span>參考直播時長</span>
+                                    <span className="font-mono-num text-sm font-bold" style={{ color: 'var(--accent)' }}>
+                                      {rb.duration_sec != null ? formatDuration(rb.duration_sec) : '進行中'}
+                                    </span>
+                                  </span>
+
+                                  <span
+                                    className="rounded px-2 py-0.5 text-[11px] font-semibold"
+                                    style={{ background: endBadge.bg, color: endBadge.color }}
+                                  >
+                                    {endBadge.label}
+                                  </span>
+
+                                  {rb.has_midstream_break && (
+                                    <span
+                                      className="rounded px-2 py-0.5 text-[11px] font-semibold"
+                                      style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}
+                                    >
+                                      {rb.had_recorder_stop ? '中途曾停錄／重連' : '中途曾斷線／分段'}
+                                    </span>
+                                  )}
+
+                                  <span
+                                    className="font-mono-num text-xs"
+                                    style={{ color: 'var(--text-secondary)' }}
+                                  >
+                                    {rb.start_source === 'official' ? '官方開播' : '開錄'}{' '}
+                                    {formatClock(rb.start_ts)}
+                                    {rb.end_ts != null ? ` → ${endLabel} ${formatClock(rb.end_ts)}` : ' → 直播中'}
+                                  </span>
+                                </div>
+                              );
+                            })()}
                           </div>
 
                           <button
@@ -455,6 +485,7 @@ export function InspectorPage() {
                         {result && (
                           <ComparisonResultCard
                             result={result}
+                            referenceBroadcast={pair.reference_broadcast}
                             recycledSides={recycledByPair[pair.pair_id] || {}}
                             recyclingSide={
                               recyclingKey === `${pair.pair_id}:left`

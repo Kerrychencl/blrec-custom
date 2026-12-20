@@ -234,6 +234,7 @@ class Recorder(
             self._raw_danmaku_receiver.start()
         self._danmaku_dumper.enable()
         self._danmaku_receiver.start()
+        self._stream_recorder.reset_health_counters()
         self._stream_recorder.add_listener(self)
         self._cover_downloader.enable()
 
@@ -263,6 +264,7 @@ class Recorder(
         else:
             self._logger.info('Recording Finished')
             await self._emit('recording_finished', self)
+        self._stream_recorder.reset_health_counters()
 
     async def _prepare(self) -> None:
         self._danmaku_dumper.set_live_start_time(self._live.room_info.live_start_time)
@@ -303,7 +305,7 @@ bind_properties(
     Recorder,
     '_stream_recorder',
     readonly=(
-        'real_stream_format', 'real_quality_number', 'stream_url', 'stream_host',
+        'real_stream_format', 'real_quality_number', 'stream_url', 'stream_host', 'is_transcoded',
         'dl_total', 'dl_rate', 'rec_elapsed', 'rec_total', 'rec_rate',
         'recording_path', 'metadata', 'stream_profile',
     ),
