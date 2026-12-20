@@ -6,12 +6,13 @@
 
 ## 畫面預覽
 
-<img width="49%" alt="image" src="https://github.com/user-attachments/assets/b8411c08-73ad-46c2-842b-2653df05f87b" />
-<img width="49%" alt="image" src="https://github.com/user-attachments/assets/3f056740-2c64-46f0-9b66-08feef574854" />
+<img width="32%" alt="image" src="https://github.com/user-attachments/assets/b8411c08-73ad-46c2-842b-2653df05f87b" />
+<img width="32%" alt="image" src="https://github.com/user-attachments/assets/3f056740-2c64-46f0-9b66-08feef574854" />
+<img width="32%" alt="image" src="https://github.com/user-attachments/assets/7f917e28-5d7a-423c-b073-b01b88a9a7d3" />
 
-<img width="49%" alt="image" src="https://github.com/user-attachments/assets/7f917e28-5d7a-423c-b073-b01b88a9a7d3" />
-<img width="49%" alt="image" src="https://github.com/user-attachments/assets/db8c3a20-936e-415f-aa49-c90611f090bc" />
-<img width="49%" alt="image" src="https://github.com/user-attachments/assets/7949f8b9-cb27-48f1-8c1d-41d00390d5f7" />
+<img width="32%" alt="image" src="https://github.com/user-attachments/assets/db8c3a20-936e-415f-aa49-c90611f090bc" />
+<img width="32%" alt="image" src="https://github.com/user-attachments/assets/371a3ac0-85a7-41bf-acf1-5b6435a3714f" />
+<img width="32%" alt="image" src="https://github.com/user-attachments/assets/7949f8b9-cb27-48f1-8c1d-41d00390d5f7" />
 
 
 
