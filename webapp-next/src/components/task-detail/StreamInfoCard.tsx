@@ -84,16 +84,16 @@ export function StreamInfoCard({
                 <div className="mb-1.5 font-semibold" style={{ color: 'var(--accent)' }}>
                   視訊軌
                 </div>
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+                <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-x-4 sm:gap-y-1.5">
                   <div>
                     <dt style={{ color: 'var(--text-muted)' }}>編碼</dt>
-                    <dd className="font-mono-num m-0 font-medium">
+                    <dd className="font-mono-num m-0 break-all font-medium sm:truncate">
                       {videoStream.codec_name || '—'} {videoStream.profile ? `(${videoStream.profile})` : ''}
                     </dd>
                   </div>
                   <div>
                     <dt style={{ color: 'var(--text-muted)' }}>解析度</dt>
-                    <dd className="font-mono-num m-0 font-medium">
+                    <dd className="font-mono-num m-0 break-all font-medium sm:truncate">
                       {videoStream.width && videoStream.height
                         ? `${videoStream.width} × ${videoStream.height}`
                         : '—'}
@@ -101,13 +101,13 @@ export function StreamInfoCard({
                   </div>
                   <div>
                     <dt style={{ color: 'var(--text-muted)' }}>影格率</dt>
-                    <dd className="font-mono-num m-0 font-medium">
+                    <dd className="font-mono-num m-0 break-all font-medium sm:truncate">
                       {formatFps(videoStream.avg_frame_rate || videoStream.r_frame_rate)}
                     </dd>
                   </div>
                   <div>
                     <dt style={{ color: 'var(--text-muted)' }}>像素格式</dt>
-                    <dd className="font-mono-num m-0 font-medium">{videoStream.pix_fmt || '—'}</dd>
+                    <dd className="font-mono-num m-0 break-all font-medium sm:truncate">{videoStream.pix_fmt || '—'}</dd>
                   </div>
                 </dl>
               </div>
@@ -118,16 +118,16 @@ export function StreamInfoCard({
                 <div className="mb-1.5 font-semibold" style={{ color: 'var(--ok)' }}>
                   音訊軌
                 </div>
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+                <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-x-4 sm:gap-y-1.5">
                   <div>
                     <dt style={{ color: 'var(--text-muted)' }}>編碼</dt>
-                    <dd className="font-mono-num m-0 font-medium">
+                    <dd className="font-mono-num m-0 break-all font-medium sm:truncate">
                       {audioStream.codec_name || '—'} {audioStream.profile ? `(${audioStream.profile})` : ''}
                     </dd>
                   </div>
                   <div>
                     <dt style={{ color: 'var(--text-muted)' }}>取樣率 / 聲道</dt>
-                    <dd className="font-mono-num m-0 font-medium">
+                    <dd className="font-mono-num m-0 break-all font-medium sm:truncate">
                       {audioStream.sample_rate ? `${audioStream.sample_rate} Hz` : '—'}
                       {audioStream.channel_layout ? ` / ${audioStream.channel_layout}` : ''}
                     </dd>
@@ -160,7 +160,7 @@ export function StreamInfoCard({
             目前尚無串流中繼資料。
           </p>
         ) : (
-          <dl className="grid grid-cols-2 gap-2 text-xs">
+          <dl className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
             {metadataEntries.map(([k, v]) => (
               <div
                 key={k}
@@ -170,7 +170,7 @@ export function StreamInfoCard({
                 <dt className="truncate text-xs" style={{ color: 'var(--text-muted)' }}>
                   {k}
                 </dt>
-                <dd className="font-mono-num m-0 truncate font-medium" title={String(v)}>
+                <dd className="font-mono-num m-0 break-all font-medium sm:truncate" title={String(v)}>
                   {typeof v === 'object' ? JSON.stringify(v) : String(v)}
                 </dd>
               </div>
@@ -193,12 +193,12 @@ export function EffectiveParamCard({ param, onEditOverrides }: EffectiveParamCar
       className="rounded-xl border p-4"
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
     >
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="text-sm font-semibold">目前生效參數（已合併全域與單房覆寫）</h2>
         <button
           type="button"
           onClick={onEditOverrides}
-          className="text-xs font-medium underline"
+          className="min-h-[36px] self-start text-xs font-medium underline sm:min-h-0 sm:self-auto"
           style={{ color: 'var(--accent)' }}
         >
           編輯單房覆寫

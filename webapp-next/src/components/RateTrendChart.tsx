@@ -12,7 +12,7 @@ export interface RateTrendChartProps {
 }
 
 const CHART_HEIGHT = 260;
-const PAD = { top: 26, right: 20, bottom: 32, left: 78 };
+// Padding adapts dynamically for compact mobile widths inside RateTrendChart
 
 function computeNiceMax(rawMax: number): number {
   if (!Number.isFinite(rawMax) || rawMax <= 0) {
@@ -55,13 +55,24 @@ export function RateTrendChart({
   const svgRef = useRef<SVGSVGElement>(null);
   const [width, setWidth] = useState(760);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const isCompact = width < 440;
+  const PAD = useMemo(
+    () => ({
+      top: 26,
+      right: isCompact ? 12 : 20,
+      bottom: 32,
+      left: isCompact ? 58 : 78,
+    }),
+    [isCompact]
+  );
+  const axisFontSize = isCompact ? 10 : 12;
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const update = () => {
       const w = el.clientWidth;
-      if (w > 0) setWidth(Math.max(320, Math.floor(w)));
+      if (w > 0) setWidth(Math.max(240, Math.floor(w)));
     };
     update();
     if (typeof ResizeObserver === 'undefined') return;
@@ -129,10 +140,10 @@ export function RateTrendChart({
       value: niceMax * ratio,
       y: PAD.top + innerH - innerH * ratio,
     }));
-  }, [niceMax, innerH]);
+  }, [niceMax, innerH, PAD]);
 
   const xTicks = useMemo(() => {
-    const count = width < 520 ? 4 : 6;
+    const count = width < 440 ? 3 : width < 520 ? 4 : 6;
     const ticks: Array<{ ts: number; x: number; label: string }> = [];
     for (let i = 0; i < count; i++) {
       const ratio = i / (count - 1);
@@ -144,7 +155,7 @@ export function RateTrendChart({
       });
     }
     return ticks;
-  }, [minTs, spanSec, innerW, width]);
+  }, [minTs, spanSec, innerW, width, PAD]);
 
   const { dlLine, recLine, dlArea, recArea } = useMemo(() => {
     if (sorted.length === 0) {
@@ -165,7 +176,7 @@ export function RateTrendChart({
       dlArea: sorted.length >= 2 ? `${dlPath} L ${lastX},${baseY} L ${firstX},${baseY} Z` : '',
       recArea: sorted.length >= 2 ? `${recPath} L ${lastX},${baseY} L ${firstX},${baseY} Z` : '',
     };
-  }, [sorted, minTs, spanSec, innerW, innerH, niceMax]);
+  }, [sorted, minTs, spanSec, innerW, innerH, niceMax, PAD]);
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (sorted.length === 0 || !svgRef.current) return;
@@ -284,7 +295,7 @@ export function RateTrendChart({
               viewBox={`0 0 ${width} ${CHART_HEIGHT}`}
               role="img"
               aria-label="網路下載與硬碟寫入速率趨勢曲線"
-              className="block w-full touch-none"
+              className="block w-full touch-pan-y"
               onPointerMove={handlePointerMove}
               onPointerLeave={handlePointerLeave}
             >
@@ -304,7 +315,7 @@ export function RateTrendChart({
                     x={PAD.left - 8}
                     y={tick.y + 4}
                     textAnchor="end"
-                    fontSize={12}
+                    fontSize={axisFontSize}
                     fill="var(--text-muted)"
                     className="font-mono-num"
                   >
@@ -331,7 +342,7 @@ export function RateTrendChart({
                       x={tick.x}
                       y={CHART_HEIGHT - 10}
                       textAnchor={anchor}
-                      fontSize={12}
+                      fontSize={axisFontSize}
                       fill="var(--text-muted)"
                       className="font-mono-num"
                     >
@@ -402,7 +413,7 @@ export function RateTrendChart({
                     x={interruptedX}
                     y={PAD.top - 7}
                     textAnchor={interruptedAnchor}
-                    fontSize={12}
+                    fontSize={axisFontSize}
                     fontWeight={600}
                     fill="var(--danger)"
                   >
@@ -443,10 +454,77 @@ export function RateTrendChart({
               )}
             </svg>
 
+            {hoverPoint && width < 480 && (
+              <div
+                className="w-full rounded-b-md border-t p-2.5 text-xs"
+                style={{
+                  background: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div
+                  className="mb-1.5 flex items-center justify-between gap-2 border-b pb-1"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <span
+                    className="font-mono-num font-semibold"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    {formatTimestamp(hoverPoint.ts)}
+                  </span>
+                  <span
+                    className="shrink-0 rounded px-1.5 py-0.5 text-xs"
+                    style={{
+                      background: 'var(--bg-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {formatResolutionLabel(hoverPoint.resolution)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="inline-flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
+                      <span
+                        className="inline-block h-2 w-2 rounded-sm"
+                        style={{ background: 'var(--accent-strong)' }}
+                      />
+                      網路下載
+                    </div>
+                    <div className="font-mono-num mt-0.5 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      {formatRate(hoverPoint.dl_rate)}
+                    </div>
+                    {showDlPeak && (
+                      <div className="font-mono-num text-xs" style={{ color: 'var(--text-muted)' }}>
+                        峰值 {formatRate(hoverPoint.max_dl_rate)}
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <div className="inline-flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
+                      <span
+                        className="inline-block h-2 w-2 rounded-sm"
+                        style={{ background: 'var(--ok)' }}
+                      />
+                      硬碟寫入
+                    </div>
+                    <div className="font-mono-num mt-0.5 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      {formatRate(hoverPoint.rec_rate)}
+                    </div>
+                    {showRecPeak && (
+                      <div className="font-mono-num text-xs" style={{ color: 'var(--text-muted)' }}>
+                        峰值 {formatRate(hoverPoint.max_rec_rate)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Floating Hover Tooltip */}
             {hoverPoint && (
               <div
-                className="pointer-events-none absolute top-3 z-10 w-64 rounded-md border p-2.5 text-xs"
+                className={`pointer-events-none absolute top-3 z-10 w-64 rounded-md border p-2.5 text-xs ${width < 480 ? 'hidden' : ''}`}
                 style={{
                   background: 'var(--bg-elevated)',
                   borderColor: 'var(--border-strong)',

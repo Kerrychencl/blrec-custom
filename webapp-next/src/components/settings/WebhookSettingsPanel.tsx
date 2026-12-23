@@ -94,7 +94,7 @@ export function WebhookSettingsPanel({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
           事件發生時以 HTTP POST JSON 推送至指定端點（最多 50 組）。
         </p>
@@ -102,7 +102,7 @@ export function WebhookSettingsPanel({
           type="button"
           disabled={saving || webhooks.length >= 50}
           onClick={openAdd}
-          className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+          className="inline-flex min-h-10 w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50 sm:min-h-0 sm:w-auto"
           style={{ background: 'var(--accent-strong)' }}
         >
           <Plus aria-hidden="true" className="h-3.5 w-3.5" />
@@ -133,12 +133,12 @@ export function WebhookSettingsPanel({
                     已訂閱 {enabledCount} / {WEBHOOK_EVENT_LABELS.length} 項事件
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex w-full items-center justify-end gap-1.5 sm:w-auto">
                   <button
                     type="button"
                     disabled={saving}
                     onClick={() => openEdit(idx)}
-                    className="flex h-8 items-center gap-1 rounded-md border px-2.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
+                    className="flex h-9 items-center gap-1 rounded-md border px-2.5 text-xs font-medium hover:bg-[var(--bg-hover)] sm:h-8"
                     style={{ borderColor: 'var(--border-strong)' }}
                   >
                     <Pencil aria-hidden="true" className="h-3.5 w-3.5" />
@@ -148,7 +148,7 @@ export function WebhookSettingsPanel({
                     type="button"
                     disabled={saving}
                     onClick={() => void handleDelete(idx)}
-                    className="flex h-8 items-center gap-1 rounded-md border px-2.5 text-xs font-medium hover:bg-[var(--danger-soft)]"
+                    className="flex h-9 items-center gap-1 rounded-md border px-2.5 text-xs font-medium hover:bg-[var(--danger-soft)] sm:h-8"
                     style={{ borderColor: 'var(--border-strong)', color: 'var(--danger)' }}
                   >
                     <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
@@ -172,7 +172,7 @@ export function WebhookSettingsPanel({
               type="button"
               disabled={saving}
               onClick={closeModal}
-              className="rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-[var(--bg-hover)]"
+              className="min-h-10 flex-1 rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-[var(--bg-hover)] sm:min-h-0 sm:flex-none"
               style={{ borderColor: 'var(--border-strong)' }}
             >
               取消
@@ -181,7 +181,7 @@ export function WebhookSettingsPanel({
               type="submit"
               form="webhook-edit-form"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-md px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-60"
+              className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-md px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-60 sm:min-h-0 sm:flex-none"
               style={{ background: 'var(--accent-strong)' }}
             >
               <Save aria-hidden="true" className="h-4 w-4" />
@@ -228,7 +228,7 @@ export function WebhookSettingsPanel({
               <button
                 type="button"
                 onClick={() => setAllEvents(true)}
-                className="underline"
+                className="px-2 py-1.5 underline sm:px-1 sm:py-0"
                 style={{ color: 'var(--accent)' }}
               >
                 全選
@@ -236,7 +236,7 @@ export function WebhookSettingsPanel({
               <button
                 type="button"
                 onClick={() => setAllEvents(false)}
-                className="underline"
+                className="px-2 py-1.5 underline sm:px-1 sm:py-0"
                 style={{ color: 'var(--text-muted)' }}
               >
                 全不選

@@ -24,6 +24,14 @@ interface TaskSettingsModalProps {
   onRemove?: () => void;
 }
 
+const MOBILE_TABS: ReadonlyArray<{ key: SectionKey; label: string }> = [
+  { key: 'output', label: '輸出' },
+  { key: 'recorder', label: '錄製' },
+  { key: 'danmaku', label: '彈幕' },
+  { key: 'postprocessing', label: '後處理' },
+  { key: 'header', label: 'Cookie' },
+];
+
 function isCustomValue(val: unknown): boolean {
   return val !== null && val !== undefined;
 }
@@ -42,6 +50,7 @@ export function TaskSettingsModal({
   const [initialOptions, setInitialOptions] = useState<TaskOptions | null>(null);
   const [draft, setDraft] = useState<TaskOptions | null>(null);
   const [pathError, setPathError] = useState('');
+  const [activeTab, setActiveTab] = useState<SectionKey>('output');
   const { notify } = useToast();
   const onCloseRef = useRef(onClose);
   const notifyRef = useRef(notify);
@@ -53,6 +62,7 @@ export function TaskSettingsModal({
       setDraft(null);
       setInitialOptions(null);
       setPathError('');
+      setActiveTab('output');
       return;
     }
 
@@ -149,6 +159,7 @@ export function TaskSettingsModal({
     const customTpl = draft.output.pathTemplate;
     if (isCustomValue(customTpl) && !PATH_TEMPLATE_PATTERN.test(String(customTpl))) {
       setPathError('路徑範本格式無效，必須包含至少一個合法變數且不可含非法字元。');
+      setActiveTab('output');
       return;
     }
     setPathError('');
@@ -198,14 +209,14 @@ export function TaskSettingsModal({
       subtitle="繼承全域的項目預設為唯讀；點擊「自訂」解鎖編輯，或點擊「恢復全域」清除覆寫"
       size="lg"
       footer={
-        <div className="flex w-full items-center justify-between gap-2">
+        <div className="flex w-full flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
             {onRemove && (
               <button
                 type="button"
                 disabled={saving}
                 onClick={onRemove}
-                className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-[var(--danger-soft)] disabled:opacity-50"
+                className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-[var(--danger-soft)] disabled:opacity-50 sm:min-h-0 sm:w-auto"
                 style={{ borderColor: 'var(--border-strong)', color: 'var(--danger)' }}
               >
                 <Trash2 aria-hidden="true" className="h-4 w-4" />
@@ -213,12 +224,12 @@ export function TaskSettingsModal({
               </button>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex w-full items-center gap-2 sm:w-auto">
             <button
               type="button"
               disabled={saving}
               onClick={onClose}
-              className="rounded-md border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              className="min-h-[42px] flex-1 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-[var(--bg-hover)] sm:min-h-0 sm:flex-none"
               style={{ borderColor: 'var(--border-strong)' }}
             >
               取消
@@ -227,7 +238,7 @@ export function TaskSettingsModal({
               type="submit"
               form="task-override-form"
               disabled={loading || saving || !draft}
-              className="inline-flex items-center gap-1.5 rounded-md px-4 py-1.5 text-sm font-semibold text-white transition-opacity disabled:opacity-60"
+              className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-md px-4 py-1.5 text-sm font-semibold text-white transition-opacity disabled:opacity-60 sm:min-h-0 sm:flex-none"
               style={{ background: 'var(--accent-strong)' }}
             >
               <CheckCircle2 aria-hidden="true" className="h-4 w-4" />
@@ -242,7 +253,34 @@ export function TaskSettingsModal({
           載入單房設定中...
         </div>
       ) : (
-        <form id="task-override-form" onSubmit={handleSubmit} className="space-y-6">
+        <form id="task-override-form" onSubmit={handleSubmit} className="space-y-4 md:space-y-6">
+          <div
+            role="tablist"
+            aria-label="單房設定分頁"
+            className="no-scrollbar mb-3 flex gap-1.5 overflow-x-auto border-b pb-2 md:hidden"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            {MOBILE_TABS.map((tab) => {
+              const active = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveTab(tab.key)}
+                  className="min-h-[36px] shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors"
+                  style={{
+                    background: active ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                    color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                  }}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className={activeTab === 'output' ? 'block' : 'hidden md:block'}>
           <TaskOutputTab
             draft={draft}
             globalSettings={globalSettings}
@@ -252,6 +290,8 @@ export function TaskSettingsModal({
             pathError={pathError}
             onClearPathError={() => setPathError('')}
           />
+          </div>
+          <div className={activeTab === 'recorder' ? 'block' : 'hidden md:block'}>
           <TaskRecorderTab
             draft={draft}
             globalSettings={globalSettings}
@@ -259,6 +299,8 @@ export function TaskSettingsModal({
             enableCustom={enableCustom}
             isInherited={isInherited}
           />
+          </div>
+          <div className={activeTab === 'danmaku' ? 'block' : 'hidden md:block'}>
           <TaskDanmakuTab
             draft={draft}
             globalSettings={globalSettings}
@@ -266,6 +308,8 @@ export function TaskSettingsModal({
             enableCustom={enableCustom}
             isInherited={isInherited}
           />
+          </div>
+          <div className={activeTab === 'postprocessing' ? 'block' : 'hidden md:block'}>
           <TaskPostprocessTab
             draft={draft}
             globalSettings={globalSettings}
@@ -273,6 +317,8 @@ export function TaskSettingsModal({
             enableCustom={enableCustom}
             isInherited={isInherited}
           />
+          </div>
+          <div className={activeTab === 'header' ? 'block' : 'hidden md:block'}>
           <TaskHeaderTab
             draft={draft}
             globalSettings={globalSettings}
@@ -282,6 +328,7 @@ export function TaskSettingsModal({
             testingCookie={testingCookie}
             onTestCookie={() => void handleTestCookie()}
           />
+          </div>
         </form>
       )}
     </Modal>

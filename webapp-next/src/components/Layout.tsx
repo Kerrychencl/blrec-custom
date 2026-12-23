@@ -22,11 +22,11 @@ import { formatPercent, formatRate } from '../lib/format';
 import { Modal } from './Modal';
 
 const NAV_ITEMS = [
-  { to: '/tasks', label: '盯台總覽', icon: Radio },
-  { to: '/history', label: '錄製歷史', icon: History },
-  { to: '/logs', label: '即時日誌', icon: ScrollText },
-  { to: '/settings', label: '系統設定', icon: Settings },
-  { to: '/about', label: '關於', icon: Info },
+  { to: '/tasks', label: '盯台總覽', shortLabel: '總覽', icon: Radio },
+  { to: '/history', label: '錄製歷史', shortLabel: '歷史', icon: History },
+  { to: '/logs', label: '即時日誌', shortLabel: '日誌', icon: ScrollText },
+  { to: '/settings', label: '系統設定', shortLabel: '設定', icon: Settings },
+  { to: '/about', label: '關於', shortLabel: '關於', icon: Info },
 ] as const;
 
 export function Layout() {
@@ -61,7 +61,7 @@ export function Layout() {
 
   useEffect(() => {
     if (!menuOpen && !alertOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
+    const onPointerDown = (e: PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
       }
@@ -75,10 +75,10 @@ export function Layout() {
         setAlertOpen(false);
       }
     };
-    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [menuOpen, alertOpen]);
@@ -159,18 +159,18 @@ export function Layout() {
       </a>
 
       <header
-        className="sticky top-0 z-30 border-b"
+        className="sticky top-0 z-30 border-b pt-[var(--safe-top)]"
         style={{
           borderColor: 'var(--border-subtle)',
           background: 'var(--bg-surface)',
         }}
       >
-        <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2">
+        <div className="mx-auto flex max-w-[1680px] items-center justify-between gap-2 px-3 py-1.5 md:flex-wrap md:gap-x-4 md:gap-y-2 md:px-4 md:py-2">
           {/* Left: Brand + Navigation */}
-          <div className="flex items-center gap-5">
+          <div className="flex min-w-0 items-center gap-2.5 md:gap-5">
             <NavLink
               to="/tasks"
-              className="flex items-center gap-2 text-[17px] font-bold tracking-tight no-underline"
+              className="flex shrink-0 items-center gap-2 text-[17px] font-bold tracking-tight no-underline"
               style={{ color: 'var(--text-primary)' }}
             >
               <span
@@ -182,7 +182,7 @@ export function Layout() {
               <span>blrec</span>
             </NavLink>
 
-            <nav aria-label="主導覽" className="flex items-center gap-1">
+            <nav aria-label="主導覽" className="hidden items-center gap-1 md:flex">
               {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
                 <NavLink
                   key={to}
@@ -204,20 +204,22 @@ export function Layout() {
           </div>
 
           {/* Right: Clean Telemetry Numbers + Alerts Popover + Theme + App Menu */}
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5 md:flex-wrap md:gap-3">
             {!connected && (
               <span
                 role="status"
-                className="flex items-center gap-1 text-[13px] font-semibold"
+                title="連線中斷"
+                aria-label="連線中斷"
+                className="flex shrink-0 items-center gap-1 text-xs font-semibold md:text-[13px]"
                 style={{ color: 'var(--danger)' }}
               >
                 <WifiOff aria-hidden="true" className="h-3.5 w-3.5" />
-                連線中斷
+                <span className="hidden sm:inline">連線中斷</span>
               </span>
             )}
 
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
-              <div className="flex items-center gap-1.5" title="錄製中台數 / 總房間數">
+            <div className="flex items-center gap-x-2.5 text-xs sm:gap-x-3 md:flex-wrap md:gap-x-4 md:gap-y-1 md:text-[13px]">
+              <div className="flex items-center gap-1 sm:gap-1.5" title="錄製中台數 / 總房間數">
                 <span style={{ color: 'var(--text-muted)' }}>錄製</span>
                 <span
                   className="font-mono-num font-semibold"
@@ -229,7 +231,7 @@ export function Layout() {
                 </span>
               </div>
 
-              <div className="flex items-center gap-1.5" title="後處理中台數">
+              <div className="hidden items-center gap-1.5 sm:flex" title="後處理中台數">
                 <span style={{ color: 'var(--text-muted)' }}>後處理</span>
                 <span
                   className="font-mono-num font-semibold"
@@ -265,7 +267,7 @@ export function Layout() {
               </div>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-0.5 md:gap-1">
               {/* Subtle Recent Warnings/Errors Trigger (replaces obstructive top banner) */}
               <div ref={alertRef} className="relative">
                 <button
@@ -284,7 +286,7 @@ export function Layout() {
                       : '查看近期警告與錯誤（目前無未讀項目）'
                   }
                   onClick={handleToggleAlertPopover}
-                  className="flex h-8 items-center gap-1 rounded-md px-2 text-[13px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  className="flex h-10 items-center justify-center gap-1 rounded-md px-2.5 text-[13px] font-medium transition-colors hover:bg-[var(--bg-hover)] md:h-8 md:px-2"
                   style={{
                     color:
                       unreadAlertCount === 0
@@ -302,10 +304,17 @@ export function Layout() {
 
                 {alertOpen && (
                   <div
+                    aria-hidden="true"
+                    onClick={() => setAlertOpen(false)}
+                    className="fixed inset-0 z-30 bg-black/35 md:hidden"
+                  />
+                )}
+                {alertOpen && (
+                  <div
                     id={alertMenuId}
                     role="dialog"
                     aria-label="近期警告與錯誤"
-                    className="absolute right-0 mt-1.5 w-[min(92vw,28rem)] rounded-lg border p-2.5"
+                    className="fixed inset-x-3 top-[calc(var(--safe-top)+3.75rem)] z-40 flex max-h-[68dvh] flex-col overflow-hidden rounded-lg border p-2.5 md:absolute md:inset-x-auto md:top-auto md:right-0 md:mt-1.5 md:max-h-none md:w-[min(92vw,28rem)]"
                     style={{
                       background: 'var(--bg-elevated)',
                       borderColor: 'var(--border-strong)',
@@ -313,7 +322,7 @@ export function Layout() {
                     }}
                   >
                     <div
-                      className="mb-2 flex items-center justify-between border-b pb-2"
+                      className="mb-2 flex shrink-0 items-center justify-between border-b pb-2"
                       style={{ borderColor: 'var(--border-subtle)' }}
                     >
                       <span className="text-xs font-semibold">
@@ -352,7 +361,7 @@ export function Layout() {
                         目前沒有未處理的警告或錯誤紀錄。
                       </div>
                     ) : (
-                      <ul className="scroller m-0 max-h-72 list-none space-y-1 overflow-y-auto p-0">
+                      <ul className="scroller m-0 min-h-0 flex-1 list-none space-y-1 overflow-y-auto p-0 md:max-h-72">
                         {alerts.map((item) => {
                           const err = item.level === 'ERROR' || item.level === 'CRITICAL';
                           const isFresh = openedUnreadIds.has(item.id);
@@ -407,7 +416,7 @@ export function Layout() {
                 onClick={toggleTheme}
                 aria-label={theme === 'dark' ? '切換至淺色主題' : '切換至深色主題'}
                 title={theme === 'dark' ? '切換至淺色主題' : '切換至深色主題'}
-                className="flex h-8 w-8 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+                className="flex h-10 w-10 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] md:h-8 md:w-8"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 {theme === 'dark' ? (
@@ -429,7 +438,7 @@ export function Layout() {
                     setMenuOpen((v) => !v);
                     setAlertOpen(false);
                   }}
-                  className="flex h-8 w-8 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+                  className="flex h-10 w-10 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] md:h-8 md:w-8"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   <MoreVertical aria-hidden="true" className="h-4 w-4" />
@@ -439,7 +448,7 @@ export function Layout() {
                   <div
                     id={menuId}
                     role="menu"
-                    className="absolute right-0 mt-1.5 w-48 rounded-lg border p-1.5"
+                    className="absolute right-0 z-40 mt-1.5 w-48 max-w-[calc(100vw-1.5rem)] rounded-lg border p-1.5"
                     style={{
                       background: 'var(--bg-elevated)',
                       borderColor: 'var(--border-strong)',
@@ -469,7 +478,7 @@ export function Layout() {
                         setMenuOpen(false);
                         setConfirmAction('restart');
                       }}
-                      className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-sm transition-colors hover:bg-[var(--bg-hover)]"
+                      className="flex min-h-[44px] w-full items-center gap-2 rounded px-2.5 py-2 text-left text-sm transition-colors hover:bg-[var(--bg-hover)] md:min-h-0"
                     >
                       <RotateCw aria-hidden="true" className="h-4 w-4" style={{ color: 'var(--warn)' }} />
                       重新啟動程式
@@ -481,7 +490,7 @@ export function Layout() {
                         setMenuOpen(false);
                         setConfirmAction('exit');
                       }}
-                      className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-sm transition-colors hover:bg-[var(--danger-soft)]"
+                      className="flex min-h-[44px] w-full items-center gap-2 rounded px-2.5 py-2 text-left text-sm transition-colors hover:bg-[var(--danger-soft)] md:min-h-0"
                       style={{ color: 'var(--danger)' }}
                     >
                       <Power aria-hidden="true" className="h-4 w-4" />
@@ -495,9 +504,31 @@ export function Layout() {
         </div>
       </header>
 
-      <main id="main-content" className="mx-auto w-full max-w-[1680px] flex-1 px-4 py-4">
+      <main id="main-content" className="mx-auto w-full max-w-[1680px] flex-1 px-3 py-3 pb-[calc(var(--mobile-nav-height)+var(--safe-bottom)+1rem)] md:px-4 md:py-4 md:pb-4">
         <Outlet />
       </main>
+
+      <nav
+        aria-label="行動版主導覽"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t pb-[var(--safe-bottom)] md:hidden"
+        style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+      >
+        {NAV_ITEMS.map(({ to, label, shortLabel, icon: Icon }) => (
+          <NavLink
+            key={to}
+            to={to}
+            aria-label={label}
+            className={({ isActive }) =>
+              `flex min-h-[var(--mobile-nav-height)] flex-col items-center justify-center gap-0.5 text-[11px] font-medium no-underline transition-colors ${
+                isActive ? 'text-[var(--accent-strong)]' : 'text-[var(--text-muted)]'
+              }`
+            }
+          >
+            <Icon aria-hidden="true" className="h-5 w-5 shrink-0" />
+            <span>{shortLabel}</span>
+          </NavLink>
+        ))}
+      </nav>
 
       <Modal
         open={confirmAction !== null}
@@ -510,7 +541,7 @@ export function Layout() {
               type="button"
               disabled={actionBusy}
               onClick={() => setConfirmAction(null)}
-              className="rounded-md border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              className="min-h-[44px] flex-1 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-[var(--bg-hover)] md:min-h-0 md:flex-none"
               style={{ borderColor: 'var(--border-strong)' }}
             >
               取消
@@ -519,7 +550,7 @@ export function Layout() {
               type="button"
               disabled={actionBusy}
               onClick={handleConfirmAppAction}
-              className="rounded-md px-3.5 py-1.5 text-sm font-semibold text-white transition-opacity disabled:opacity-60"
+              className="min-h-[44px] flex-1 rounded-md px-3.5 py-1.5 text-sm font-semibold text-white transition-opacity disabled:opacity-60 md:min-h-0 md:flex-none"
               style={{
                 background: confirmAction === 'exit' ? 'var(--danger)' : 'var(--warn)',
               }}

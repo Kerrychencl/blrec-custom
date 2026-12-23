@@ -105,14 +105,14 @@ export function HistorySummaryCards({
           {isSingleSessionMode ? '單場速率（平均／峰值）' : '曲線速率（平均／峰值）'}
         </div>
         <div className="mt-1.5 space-y-1 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <span style={{ color: 'var(--text-secondary)' }}>網路下載</span>
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+            <span className="shrink-0" style={{ color: 'var(--text-secondary)' }}>網路下載</span>
             <span className="font-mono-num font-semibold" style={{ color: 'var(--text-primary)' }}>
               {formatRate(activeStats.avgDl)} / {formatRate(activeStats.peakDl)}
             </span>
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <span style={{ color: 'var(--text-secondary)' }}>硬碟寫入</span>
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+            <span className="shrink-0" style={{ color: 'var(--text-secondary)' }}>硬碟寫入</span>
             <span className="font-mono-num font-semibold" style={{ color: 'var(--text-primary)' }}>
               {formatRate(activeStats.avgRec)} / {formatRate(activeStats.peakRec)}
             </span>

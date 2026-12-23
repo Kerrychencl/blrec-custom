@@ -97,7 +97,7 @@ export function BiliApiSettingsPanel({
         <button
           type="submit"
           disabled={saving}
-          className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 sm:min-h-0 sm:w-auto"
           style={{ background: 'var(--accent-strong)' }}
         >
           <Save aria-hidden="true" className="h-4 w-4" />
@@ -210,7 +210,7 @@ export function HeaderSettingsPanel({
                 type="button"
                 disabled={cookieStatusLoading}
                 onClick={onRefreshCookieStatus}
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-md border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 sm:h-7 sm:px-2.5"
                 style={{
                   borderColor: 'var(--border-strong)',
                   background: 'var(--bg-surface)',
@@ -226,7 +226,7 @@ export function HeaderSettingsPanel({
             </div>
             {st && (
               <div
-                className="font-mono-num mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs"
+                className="font-mono-num mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs sm:gap-x-5"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 <span>
@@ -302,7 +302,7 @@ export function HeaderSettingsPanel({
             type="button"
             disabled={validatingCookie}
             onClick={() => onValidateCookie(header.cookie)}
-            className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50 sm:min-h-0"
             style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
           >
             <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5" />
@@ -315,7 +315,7 @@ export function HeaderSettingsPanel({
         <button
           type="submit"
           disabled={saving}
-          className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 sm:min-h-0 sm:w-auto"
           style={{ background: 'var(--accent-strong)' }}
         >
           <CheckCircle2 aria-hidden="true" className="h-4 w-4" />

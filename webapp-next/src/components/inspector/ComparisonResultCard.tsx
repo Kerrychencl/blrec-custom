@@ -141,7 +141,7 @@ function SideCard({
   const primaryFile = side.files.length === 1 && side.files[0].readable ? side.files[0] : null;
   return (
     <div
-      className="flex flex-col gap-3 rounded-lg border p-3.5"
+      className="flex flex-col gap-3 rounded-lg border p-2.5 sm:p-3.5"
       style={{
         background: 'var(--bg-canvas)',
         borderColor: isWinner ? 'var(--success)' : 'var(--border-subtle)',
@@ -170,26 +170,26 @@ function SideCard({
         </span>
       </div>
 
-      <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
-        <div style={{ color: 'var(--text-muted)' }}>
+      <div className="grid grid-cols-1 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-2">
+        <div className="flex items-baseline justify-between gap-2 sm:block" style={{ color: 'var(--text-muted)' }}>
           總時長：
           <span className="font-mono-num text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
             {formatPreciseDuration(side.total_duration_sec)}
           </span>
         </div>
-        <div style={{ color: 'var(--text-muted)' }}>
+        <div className="flex items-baseline justify-between gap-2 sm:block" style={{ color: 'var(--text-muted)' }}>
           總大小：
           <span className="font-mono-num font-semibold" style={{ color: 'var(--text-primary)' }}>
             {formatBytes(side.total_size)}
           </span>
         </div>
-        <div style={{ color: 'var(--text-muted)' }}>
+        <div className="flex items-baseline justify-between gap-2 sm:block" style={{ color: 'var(--text-muted)' }}>
           平均碼率：
           <span className="font-mono-num font-semibold" style={{ color: 'var(--text-primary)' }}>
             {formatBitrate(side.avg_bitrate_bps)}
           </span>
         </div>
-        <div style={{ color: 'var(--text-muted)' }}>
+        <div className="flex items-baseline justify-between gap-2 sm:block" style={{ color: 'var(--text-muted)' }}>
           分段數：
           <span
             className="font-mono-num font-semibold"
@@ -198,7 +198,7 @@ function SideCard({
             {side.segment_count} 支
           </span>
         </div>
-        <div style={{ color: 'var(--text-muted)' }}>
+        <div className="flex items-baseline justify-between gap-2 sm:block" style={{ color: 'var(--text-muted)' }}>
           音畫長度差：
           <span
             className="font-mono-num font-semibold"
@@ -207,7 +207,7 @@ function SideCard({
             {side.max_av_diff_sec.toFixed(2)} 秒
           </span>
         </div>
-        <div style={{ color: 'var(--text-muted)' }}>
+        <div className="flex items-baseline justify-between gap-2 sm:block" style={{ color: 'var(--text-muted)' }}>
           時間軸缺口：
           <span
             className="font-mono-num font-semibold"
@@ -216,7 +216,7 @@ function SideCard({
             {side.gap_count} 處（共 {side.total_gap_sec.toFixed(2)} 秒）
           </span>
         </div>
-        <div style={{ color: 'var(--text-muted)' }}>
+        <div className="flex items-baseline justify-between gap-2 sm:block" style={{ color: 'var(--text-muted)' }}>
           倒退 / 解碼錯：
           <span
             className="font-mono-num font-semibold"
@@ -230,7 +230,7 @@ function SideCard({
             {side.backward_jump_count} / {side.decode_error_count}
           </span>
         </div>
-        <div style={{ color: 'var(--text-muted)' }}>
+        <div className="flex items-baseline justify-between gap-2 sm:block" style={{ color: 'var(--text-muted)' }}>
           串流斷點紀錄：
           <span
             className="font-mono-num font-semibold"
@@ -247,8 +247,8 @@ function SideCard({
         {side.files.map((f) => {
           const fileAnoms = f.anomalies.filter((a) => a.kind !== 'duration_shortfall');
           return (
-            <div key={f.path} className="flex items-center justify-between gap-2">
-              <div className="min-w-0 flex-1 truncate font-mono-num" title={f.path}>
+            <div key={f.path} className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-mono-num min-w-0 flex-1 break-all sm:truncate" title={f.path}>
                 {basename(f.path)}
                 {f.width > 0
                   ? ` (${f.width}x${f.height}${f.fps ? ` ${f.fps.toFixed(0)}fps` : ''}${f.overall_bitrate_bps ? ` · ${formatBitrate(f.overall_bitrate_bps)}` : ''})`
@@ -333,7 +333,7 @@ function SideCard({
                       duration_sec: primaryFile.duration_sec,
                     })
                   }
-                  className="block w-full cursor-pointer rounded px-1 py-0.5 text-left font-mono-num text-[11px] transition-colors hover:bg-black/15 hover:underline"
+                  className="block w-full cursor-pointer rounded px-1 py-0.5 text-left font-mono-num text-[11px] break-words transition-colors hover:bg-black/15 hover:underline"
                   title="點擊以 MPV 從此斷點前 5 秒開播（進度條含全部斷點刻度）"
                 >
                   [{a.at_hms}] {a.detail}
@@ -341,7 +341,7 @@ function SideCard({
               );
             }
             return (
-              <div key={`${a.at_sec}-${idx}`} className="font-mono-num text-[11px]">
+              <div key={`${a.at_sec}-${idx}`} className="font-mono-num text-[11px] break-words">
                 [{a.at_hms}] {a.detail}
               </div>
             );
@@ -360,7 +360,7 @@ function SideCard({
               type="button"
               disabled={recycling}
               onClick={() => onRecycle(side.paths, side.label)}
-              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              className="inline-flex h-7 min-h-[40px] w-full cursor-pointer items-center justify-center gap-1 rounded border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 sm:min-h-0 sm:w-auto"
               style={{
                 borderColor: isLoser ? 'var(--danger)' : 'var(--border-strong)',
                 color: isLoser ? 'var(--danger)' : 'var(--text-secondary)',
@@ -407,7 +407,7 @@ export function ComparisonResultCard({
 
   return (
     <div
-      className="space-y-3 rounded-lg border p-4"
+      className="space-y-3 rounded-lg border p-3 sm:p-4"
       style={{
         background: 'var(--bg-surface)',
         borderColor: 'var(--border-subtle)',
@@ -425,7 +425,7 @@ export function ComparisonResultCard({
           <div className="text-sm font-bold">裁決建議：{result.winner_label}</div>
           <div style={{ color: 'var(--text-primary)' }}>{result.reason}</div>
         </div>
-        <div className="font-mono-num flex flex-wrap gap-x-3 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+        <div className="font-mono-num flex flex-wrap gap-x-3 gap-y-0.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
           {typeof result.bitrate_diff_bps === 'number' && (result.left.avg_bitrate_bps || result.right.avg_bitrate_bps) ? (
             <span>
               碼率：{formatBitrate(result.left.avg_bitrate_bps)} vs {formatBitrate(result.right.avg_bitrate_bps)}

@@ -97,7 +97,7 @@ export function StreamerAudiencePanel({ roomId, streamerName }: StreamerAudience
     <div className="space-y-4">
       {/* Search form */}
       <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[240px] flex-1 sm:max-w-md">
+        <div className="relative min-w-0 w-full flex-1 sm:min-w-[240px] sm:max-w-md">
           <Search
             aria-hidden="true"
             className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2"
@@ -132,7 +132,7 @@ export function StreamerAudiencePanel({ roomId, streamerName }: StreamerAudience
         <button
           type="submit"
           disabled={loading || !queryInput.trim()}
-          className="inline-flex h-9 items-center gap-1.5 rounded-md px-4 text-sm font-semibold transition-opacity disabled:opacity-50"
+          className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-md px-4 text-sm font-semibold transition-opacity disabled:opacity-50 sm:h-9 sm:min-h-0 sm:w-auto"
           style={{
             background: 'var(--primary-btn)',
             color: 'var(--primary-btn-text)',
@@ -236,7 +236,7 @@ export function StreamerAudiencePanel({ roomId, streamerName }: StreamerAudience
                       <button
                         type="button"
                         onClick={() => setSelectedUid(null)}
-                        className="rounded-full border px-2.5 py-1 text-xs font-medium transition-colors"
+                        className="max-w-full rounded-full border px-2.5 py-1 text-left text-xs font-medium transition-colors"
                         style={{
                           background: selectedUid === null ? 'var(--primary-btn)' : 'var(--bg-subtle)',
                           color: selectedUid === null ? 'var(--primary-btn-text)' : 'var(--text-secondary)',
@@ -254,14 +254,14 @@ export function StreamerAudiencePanel({ roomId, streamerName }: StreamerAudience
                           key={`${u.uid}-${u.user}`}
                           type="button"
                           onClick={() => setSelectedUid(active ? null : u.uid)}
-                          className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                          className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full border px-2.5 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
                           style={{
                             background: active ? 'var(--primary-btn)' : 'var(--bg-surface)',
                             color: active ? 'var(--primary-btn-text)' : 'var(--text-primary)',
                             borderColor: active ? 'var(--primary-btn)' : 'var(--border-strong)',
                           }}
                         >
-                          <span className="font-semibold">{u.user || '未知觀眾'}</span>
+                          <span className="break-words font-semibold">{u.user || '未知觀眾'}</span>
                           {u.uid && (
                             <span
                               className="font-mono-num text-[11px] opacity-75"
@@ -359,7 +359,7 @@ export function StreamerAudiencePanel({ roomId, streamerName }: StreamerAudience
                               {badge.label}
                             </span>
 
-                            <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                            <span className="min-w-0 break-words font-semibold" style={{ color: 'var(--text-primary)' }}>
                               {msg.user || '匿名'}
                               {msg.uid && (
                                 <span
@@ -372,7 +372,7 @@ export function StreamerAudiencePanel({ roomId, streamerName }: StreamerAudience
                             </span>
 
                             <span
-                              className="min-w-0 flex-1 break-words"
+                              className="min-w-0 flex-1 basis-full break-words sm:basis-auto"
                               style={{ color: 'var(--text-primary)' }}
                             >
                               {msg.text || (msg.extra ? '' : '（無文字內容）')}
@@ -380,7 +380,7 @@ export function StreamerAudiencePanel({ roomId, streamerName }: StreamerAudience
 
                             {msg.extra && (
                               <span
-                                className="font-mono-num shrink-0 rounded px-1.5 py-0.5 text-[11px]"
+                                className="font-mono-num max-w-full break-words rounded px-1.5 py-0.5 text-[11px] sm:shrink-0"
                                 style={{
                                   background: 'var(--bg-subtle)',
                                   color: 'var(--text-secondary)',

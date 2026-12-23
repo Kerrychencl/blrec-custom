@@ -161,8 +161,8 @@ export function StreamerSessionsList({
     <div className="space-y-3">
       {/* Toolbar: title search + status filter */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <div className="relative w-full sm:w-auto">
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2"
@@ -174,7 +174,7 @@ export function StreamerSessionsList({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="搜尋本頁標題（含中途改過的標題）..."
               aria-label="搜尋場次標題"
-              className="h-8 w-64 max-w-full rounded-md border pr-2.5 pl-8 text-xs"
+              className="min-h-[38px] w-full max-w-full rounded-md border pr-2.5 pl-8 text-xs sm:h-8 sm:min-h-0 sm:w-64"
               style={{
                 background: 'var(--bg-elevated)',
                 borderColor: 'var(--border-strong)',
@@ -273,14 +273,21 @@ export function StreamerSessionsList({
                   className="grid w-full grid-cols-1 items-center gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)] md:grid-cols-[136px_minmax(0,1fr)_96px_118px_minmax(148px,auto)_24px] md:gap-3"
                 >
                   {/* Start time */}
-                  <div className="font-mono-num text-xs" style={{ color: 'var(--text-secondary)' }}>
-                    {formatShortDateTime(session.started_at)}
+                  <div className="flex items-center justify-between gap-2 md:block">
+                    <div className="font-mono-num text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      {formatShortDateTime(session.started_at)}
+                    </div>
+                    <ChevronDown
+                      aria-hidden="true"
+                      className={`h-4 w-4 shrink-0 transition-transform duration-150 md:hidden ${isOpen ? 'rotate-180' : ''}`}
+                      style={{ color: 'var(--text-muted)' }}
+                    />
                   </div>
 
                   {/* Title & badges */}
                   <div className="min-w-0">
                     <div
-                      className="truncate text-sm font-semibold"
+                      className="line-clamp-2 text-sm font-semibold md:line-clamp-none md:truncate"
                       style={{ color: 'var(--text-primary)' }}
                       title={session.title || '（無標題）'}
                     >
@@ -325,7 +332,7 @@ export function StreamerSessionsList({
 
                       {!st.interrupted && session.health_summary && (
                         <span
-                          className="max-w-[16rem] truncate rounded px-1.5 py-0.5 text-[11px] font-medium"
+                          className="max-w-full truncate rounded px-1.5 py-0.5 text-[11px] font-medium md:max-w-[16rem]"
                           style={{
                             background:
                               session.health_status === 'error'
@@ -342,7 +349,9 @@ export function StreamerSessionsList({
                     </div>
                   </div>
 
-                  {/* Duration + Size */}
+                  {/* Mobile tier 3 metrics row; unwrapped into grid cols 3-5 on md+ */}
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 md:contents">
+                    {/* Duration + Size */}
                   <div className="font-mono-num text-xs md:text-right">
                     <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
                       {formatDuration(session.duration_sec)}
@@ -371,7 +380,7 @@ export function StreamerSessionsList({
                   </div>
 
                   {/* Guard / SC / Gift summary */}
-                  <div className="font-mono-num text-xs whitespace-nowrap md:text-right">
+                  <div className="font-mono-num text-xs md:whitespace-nowrap md:text-right">
                     <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
                       {session.interacting_users != null || (session.guard_count ?? 0) > 0
                         ? `艦 ${(session.guard_count ?? 0).toLocaleString()}`
@@ -386,6 +395,8 @@ export function StreamerSessionsList({
                           ? `${session.file_count} 個檔案`
                           : '—'}
                     </div>
+                  </div>
+
                   </div>
 
                   {/* Chevron */}
@@ -563,44 +574,44 @@ export function StreamerSessionsList({
                         <div className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
                           <div className="flex items-center justify-between gap-2">
                             <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>開始時間</span>
-                            <span className="font-mono-num" style={{ color: 'var(--text-primary)' }}>
+                            <span className="font-mono-num min-w-0 break-words text-right" style={{ color: 'var(--text-primary)' }}>
                               {formatTimestamp(session.started_at)}
                             </span>
                           </div>
                           <div className="flex items-center justify-between gap-2">
                             <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>結束時間</span>
-                            <span className="font-mono-num" style={{ color: 'var(--text-primary)' }}>
+                            <span className="font-mono-num min-w-0 break-words text-right" style={{ color: 'var(--text-primary)' }}>
                               {formatTimestamp(session.ended_at ?? session.last_heartbeat_at)}
                             </span>
                           </div>
                           <div className="flex items-center justify-between gap-2">
                             <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>下載速率（均／峰）</span>
-                            <span className="font-mono-num font-medium" style={{ color: 'var(--text-primary)' }}>
+                            <span className="font-mono-num min-w-0 break-words text-right font-medium" style={{ color: 'var(--text-primary)' }}>
                               {formatRate(session.avg_dl_rate)} / {formatRate(session.peak_dl_rate)}
                             </span>
                           </div>
                           <div className="flex items-center justify-between gap-2">
                             <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>寫入速率（均／峰）</span>
-                            <span className="font-mono-num font-medium" style={{ color: 'var(--text-primary)' }}>
+                            <span className="font-mono-num min-w-0 break-words text-right font-medium" style={{ color: 'var(--text-primary)' }}>
                               {formatRate(session.avg_rec_rate)} / {formatRate(session.peak_rec_rate)}
                             </span>
                           </div>
                           <div className="flex items-center justify-between gap-2">
                             <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>重連／假死重啟</span>
-                            <span className="font-mono-num" style={{ color: 'var(--text-primary)' }}>
+                            <span className="font-mono-num min-w-0 break-words text-right" style={{ color: 'var(--text-primary)' }}>
                               {session.reconnect_count ?? 0} 次 / {session.stall_restart_count ?? 0} 次
                             </span>
                           </div>
                           <div className="flex items-center justify-between gap-2">
                             <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>漏片／遺失時長</span>
-                            <span className="font-mono-num" style={{ color: 'var(--text-primary)' }}>
+                            <span className="font-mono-num min-w-0 break-words text-right" style={{ color: 'var(--text-primary)' }}>
                               {session.lost_segments ?? 0} 個 / {(session.lost_duration_sec ?? 0).toFixed(1)} 秒
                             </span>
                           </div>
                           <div className="flex items-center justify-between gap-2">
                             <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>轉檔狀態</span>
                             <span
-                              className="rounded px-1.5 py-0.5 font-medium"
+                              className="min-w-0 break-words rounded px-1.5 py-0.5 text-right font-medium"
                               style={{ background: pp.bg, color: pp.color }}
                             >
                               {pp.label}
@@ -609,7 +620,7 @@ export function StreamerSessionsList({
                           <div className="flex items-center justify-between gap-2">
                             <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>串流畫質／格式</span>
                             {session.quality_number || session.stream_format ? (
-                              <span className="inline-flex items-center gap-1.5">
+                              <span className="inline-flex min-w-0 flex-wrap items-center justify-end gap-1.5 break-words text-right">
                                 {session.quality_number && (
                                   <span
                                     className="rounded px-1.5 py-0.5 font-semibold"
@@ -638,7 +649,7 @@ export function StreamerSessionsList({
                                 )}
                               </span>
                             ) : (
-                              <span className="font-mono-num" style={{ color: 'var(--text-muted)' }}>—</span>
+                              <span className="font-mono-num min-w-0 break-words text-right" style={{ color: 'var(--text-muted)' }}>—</span>
                             )}
                           </div>
                         </div>
@@ -818,7 +829,7 @@ export function StreamerSessionsList({
                                   )}
                                 </div>
 
-                                <div className="flex shrink-0 items-center gap-2.5">
+                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 sm:shrink-0">
                                   <span
                                     className="font-mono-num"
                                     style={{ color: 'var(--text-secondary)' }}

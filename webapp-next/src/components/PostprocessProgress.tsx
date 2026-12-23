@@ -29,8 +29,8 @@ export function PostprocessProgress({ status, compact = false }: PostprocessProg
 
   return (
     <div className={compact ? 'min-w-[8rem] space-y-1' : 'space-y-1'}>
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="truncate font-medium" style={{ color: 'var(--warn)' }} title={fileLabel || stageLabel}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-xs">
+        <span className="min-w-0 truncate font-medium" style={{ color: 'var(--warn)' }} title={fileLabel || stageLabel}>
           {stageLabel}
           {!compact && fileLabel ? `：${fileLabel}` : ''}
         </span>
