@@ -141,7 +141,7 @@ export function TaskCard({
               onClick={() => onViewLogs(room.room_id)}
               title="查看該房日誌"
               aria-label={`查看 ${user.name} 日誌`}
-              className="flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)]"
+              className="flex h-9 w-9 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)] sm:h-7 sm:w-7"
               style={{ color: 'var(--text-secondary)' }}
             >
               <ScrollText aria-hidden="true" className="h-4 w-4" />
@@ -150,7 +150,7 @@ export function TaskCard({
               to={`/history/streamer/${room.room_id}`}
               title="查看該主播歷史紀錄"
               aria-label={`查看 ${user.name} 歷史紀錄`}
-              className="flex h-7 w-7 items-center justify-center rounded no-underline transition-colors hover:bg-[var(--bg-hover)]"
+              className="flex h-9 w-9 items-center justify-center rounded no-underline transition-colors hover:bg-[var(--bg-hover)] sm:h-7 sm:w-7"
               style={{ color: 'var(--text-secondary)' }}
             >
               <History aria-hidden="true" className="h-4 w-4" />
@@ -184,10 +184,10 @@ export function TaskCard({
       }}
     >
       {/* Top Row: Cover + Identity (no badge blocking cover, enlarged title > streamer name, no CDN host) */}
-      <div className="flex gap-3 p-3.5 pb-3">
+      <div className="flex gap-3 p-3 sm:p-3.5 sm:pb-3">
         <Link
           to={`/tasks/${room.room_id}`}
-          className="relative aspect-video w-32 shrink-0 overflow-hidden rounded sm:w-36"
+          className="relative aspect-video w-24 shrink-0 overflow-hidden rounded sm:w-36"
           style={{ background: 'var(--bg-subtle)' }}
         >
           <BiliImage
@@ -220,7 +220,7 @@ export function TaskCard({
                 rel="noopener noreferrer"
                 title="前往 Bilibili 直播間"
                 aria-label={`開啟 ${user.name} 的 Bilibili 直播間`}
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)]"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)] sm:h-6 sm:w-6"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 <ExternalLink aria-hidden="true" className="h-4 w-4" />
@@ -265,7 +265,7 @@ export function TaskCard({
 
       {/* Telemetry Row */}
       <div
-        className="grid grid-cols-4 gap-2 border-t px-3.5 py-2.5 text-center"
+        className="grid grid-cols-2 gap-x-3 gap-y-2 border-t px-3 py-2.5 text-center sm:grid-cols-4 sm:gap-2 sm:px-3.5"
         style={{ borderColor: 'var(--border-subtle)' }}
       >
         <div>
@@ -304,14 +304,14 @@ export function TaskCard({
 
       {/* Real Postprocessing Progress */}
       {isPostprocessing && (
-        <div className="border-t px-3.5 py-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
+        <div className="border-t px-3 py-2.5 sm:px-3.5" style={{ borderColor: 'var(--border-subtle)' }}>
           <PostprocessProgress status={st} />
         </div>
       )}
 
       {/* Action Footer */}
       <div
-        className="flex flex-wrap items-center justify-between gap-2 border-t px-3.5 py-2"
+        className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 sm:px-3.5"
         style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
       >
         <div className="flex items-center gap-3">
@@ -339,7 +339,7 @@ export function TaskCard({
               disabled={busy}
               onClick={() => onCut(task)}
               title="手動立即分段"
-              className="flex h-7 items-center gap-1 rounded border px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              className="flex h-9 items-center gap-1 rounded border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 sm:h-7 sm:px-2"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
             >
               <Scissors aria-hidden="true" className="h-3.5 w-3.5" />
@@ -354,7 +354,7 @@ export function TaskCard({
             onClick={() => onViewLogs(room.room_id)}
             title="查看該房即時日誌"
             aria-label={`查看 ${user.name} 日誌`}
-            className="flex h-7 items-center gap-1 rounded px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            className="flex h-9 items-center gap-1 rounded px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] sm:h-7"
             style={{ color: 'var(--text-secondary)' }}
           >
             <ScrollText aria-hidden="true" className="h-3.5 w-3.5" />
@@ -364,7 +364,7 @@ export function TaskCard({
             to={`/history/streamer/${room.room_id}`}
             title={`查看 ${user.name} 專屬歷史紀錄`}
             aria-label={`查看 ${user.name} 歷史紀錄`}
-            className="flex h-7 items-center gap-1 rounded px-2 text-xs font-medium no-underline transition-colors hover:bg-[var(--bg-hover)]"
+            className="flex h-9 items-center gap-1 rounded px-2 text-xs font-medium no-underline transition-colors hover:bg-[var(--bg-hover)] sm:h-7"
             style={{ color: 'var(--text-secondary)' }}
           >
             <History aria-hidden="true" className="h-3.5 w-3.5" />
@@ -372,7 +372,7 @@ export function TaskCard({
           </Link>
           <Link
             to={`/tasks/${room.room_id}`}
-            className="flex h-7 items-center rounded px-2 text-xs font-medium no-underline transition-colors hover:bg-[var(--bg-hover)]"
+            className="flex h-9 items-center rounded px-2 text-xs font-medium no-underline transition-colors hover:bg-[var(--bg-hover)] sm:h-7"
             style={{ color: 'var(--text-primary)' }}
           >
             詳情

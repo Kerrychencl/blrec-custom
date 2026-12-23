@@ -46,17 +46,17 @@ export function HistoryPagination({
   };
 
   return (
-    <div className={`flex flex-wrap items-center justify-between gap-2 text-xs ${className}`}>
-      <span className="font-mono-num" style={{ color: 'var(--text-muted)' }}>
+    <div className={`flex flex-col items-stretch gap-2 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between ${className}`}>
+      <span className="font-mono-num text-center sm:text-left" style={{ color: 'var(--text-muted)' }}>
         顯示第 {rangeStart}–{rangeEnd} 筆，共 {total} {unitLabel}
       </span>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
         <button
           type="button"
           disabled={page === 0 || loading}
           onClick={() => onPageChange(Math.max(0, page - 1))}
-          className="flex h-8 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+          className="flex h-8 min-h-[36px] cursor-pointer items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0"
           style={{
             borderColor: 'var(--border-strong)',
             color: 'var(--text-primary)',
@@ -78,7 +78,7 @@ export function HistoryPagination({
             onBlur={() => {
               if (!jumpInput.trim()) setJumpInput(String(page + 1));
             }}
-            className="font-mono-num h-8 w-12 rounded-md border px-1.5 text-center text-xs disabled:opacity-50"
+            className="font-mono-num h-8 w-11 rounded-md border px-1.5 text-center text-xs disabled:opacity-50 sm:w-12"
             style={{
               background: 'var(--bg-elevated)',
               borderColor: 'var(--border-strong)',
@@ -92,7 +92,7 @@ export function HistoryPagination({
             <button
               type="submit"
               disabled={loading}
-              className="h-8 cursor-pointer rounded-md border px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+              className="h-8 min-h-[36px] cursor-pointer rounded-md border px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0"
               style={{
                 borderColor: 'var(--border-strong)',
                 color: 'var(--text-primary)',
@@ -107,7 +107,7 @@ export function HistoryPagination({
           type="button"
           disabled={page + 1 >= totalPages || loading}
           onClick={() => onPageChange(Math.min(totalPages - 1, page + 1))}
-          className="flex h-8 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+          className="flex h-8 min-h-[36px] cursor-pointer items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0"
           style={{
             borderColor: 'var(--border-strong)',
             color: 'var(--text-primary)',

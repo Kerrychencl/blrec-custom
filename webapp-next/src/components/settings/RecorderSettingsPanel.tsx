@@ -40,7 +40,7 @@ export function RecorderSettingsPanel({
     >
       <div className="space-y-2.5">
         <div
-          className="flex flex-col gap-2 rounded-lg border px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-col gap-2 rounded-lg border px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:py-3"
           style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
         >
           <label htmlFor="set-stream-fmt" className="text-sm font-medium">
@@ -55,7 +55,7 @@ export function RecorderSettingsPanel({
                 streamFormat: e.target.value as Settings['recorder']['streamFormat'],
               })
             }
-            className="w-full rounded-md border px-3 py-1.5 text-sm sm:w-64"
+            className="min-h-10 w-full rounded-md border px-3 py-1.5 text-sm sm:min-h-0 sm:w-64"
             style={inputStyle}
           >
             {STREAM_FORMAT_OPTIONS.map((o) => (
@@ -67,7 +67,7 @@ export function RecorderSettingsPanel({
         </div>
 
         <div
-          className="flex flex-col gap-2 rounded-lg border px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-col gap-2 rounded-lg border px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:py-3"
           style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
         >
           <label htmlFor="set-rec-mode" className="text-sm font-medium">
@@ -82,7 +82,7 @@ export function RecorderSettingsPanel({
                 recordingMode: e.target.value as Settings['recorder']['recordingMode'],
               })
             }
-            className="w-full rounded-md border px-3 py-1.5 text-sm sm:w-64"
+            className="min-h-10 w-full rounded-md border px-3 py-1.5 text-sm sm:min-h-0 sm:w-64"
             style={inputStyle}
           >
             {RECORDING_MODE_OPTIONS.map((o) => (
@@ -94,7 +94,7 @@ export function RecorderSettingsPanel({
         </div>
 
         <div
-          className="flex flex-col gap-2 rounded-lg border px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-col gap-2 rounded-lg border px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:py-3"
           style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
         >
           <label htmlFor="set-quality" className="text-sm font-medium">
@@ -109,7 +109,7 @@ export function RecorderSettingsPanel({
                 qualityNumber: Number(e.target.value) as Settings['recorder']['qualityNumber'],
               })
             }
-            className="w-full rounded-md border px-3 py-1.5 text-sm sm:w-64"
+            className="min-h-10 w-full rounded-md border px-3 py-1.5 text-sm sm:min-h-0 sm:w-64"
             style={inputStyle}
           >
             {QUALITY_OPTIONS.map((o) => (
@@ -121,7 +121,7 @@ export function RecorderSettingsPanel({
         </div>
 
         <div
-          className="flex flex-col gap-2 rounded-lg border px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-col gap-2 rounded-lg border px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:py-3"
           style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
         >
           <label htmlFor="set-fmp4-to" className="text-sm font-medium">
@@ -133,7 +133,7 @@ export function RecorderSettingsPanel({
             onChange={(e) =>
               onChange({ ...recorder, fmp4StreamTimeout: Number(e.target.value) })
             }
-            className="w-full rounded-md border px-3 py-1.5 text-sm sm:w-64"
+            className="min-h-10 w-full rounded-md border px-3 py-1.5 text-sm sm:min-h-0 sm:w-64"
             style={inputStyle}
           >
             {TIMEOUT_OPTIONS.map((o) => (
@@ -145,7 +145,7 @@ export function RecorderSettingsPanel({
         </div>
 
         <div
-          className="flex flex-col gap-2 rounded-lg border px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-col gap-2 rounded-lg border px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:py-3"
           style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
         >
           <label htmlFor="set-read-to" className="text-sm font-medium">
@@ -157,7 +157,7 @@ export function RecorderSettingsPanel({
             onChange={(e) =>
               onChange({ ...recorder, readTimeout: Number(e.target.value) })
             }
-            className="w-full rounded-md border px-3 py-1.5 text-sm sm:w-64"
+            className="min-h-10 w-full rounded-md border px-3 py-1.5 text-sm sm:min-h-0 sm:w-64"
             style={inputStyle}
           >
             {TIMEOUT_OPTIONS.map((o) => (
@@ -169,7 +169,7 @@ export function RecorderSettingsPanel({
         </div>
 
         <div
-          className="flex flex-col gap-2 rounded-lg border px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-col gap-2 rounded-lg border px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:py-3"
           style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
         >
           <label htmlFor="set-disconn-to" className="text-sm font-medium">
@@ -184,7 +184,7 @@ export function RecorderSettingsPanel({
                 disconnectionTimeout: Number(e.target.value),
               })
             }
-            className="w-full rounded-md border px-3 py-1.5 text-sm sm:w-64"
+            className="min-h-10 w-full rounded-md border px-3 py-1.5 text-sm sm:min-h-0 sm:w-64"
             style={inputStyle}
           >
             {DISCONNECTION_TIMEOUT_OPTIONS.map((o) => (
@@ -196,7 +196,7 @@ export function RecorderSettingsPanel({
         </div>
 
         <div
-          className="flex flex-col gap-2 rounded-lg border px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-col gap-2 rounded-lg border px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:py-3"
           style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
         >
           <label htmlFor="set-buffer" className="text-sm font-medium">
@@ -208,7 +208,7 @@ export function RecorderSettingsPanel({
             onChange={(e) =>
               onChange({ ...recorder, bufferSize: Number(e.target.value) })
             }
-            className="w-full rounded-md border px-3 py-1.5 text-sm sm:w-64"
+            className="min-h-10 w-full rounded-md border px-3 py-1.5 text-sm sm:min-h-0 sm:w-64"
             style={inputStyle}
           >
             {BUFFER_OPTIONS.map((o) => (
@@ -220,7 +220,7 @@ export function RecorderSettingsPanel({
         </div>
 
         <div
-          className="flex flex-col gap-2 rounded-lg border px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-col gap-2 rounded-lg border px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:py-3"
           style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
         >
           <label htmlFor="set-cover-strat" className="text-sm font-medium">
@@ -235,7 +235,7 @@ export function RecorderSettingsPanel({
                 coverSaveStrategy: e.target.value as Settings['recorder']['coverSaveStrategy'],
               })
             }
-            className="w-full rounded-md border px-3 py-1.5 text-sm sm:w-64"
+            className="min-h-10 w-full rounded-md border px-3 py-1.5 text-sm sm:min-h-0 sm:w-64"
             style={inputStyle}
           >
             {COVER_SAVE_STRATEGY_OPTIONS.map((o) => (
@@ -247,7 +247,7 @@ export function RecorderSettingsPanel({
         </div>
 
         <div
-          className="rounded-lg border px-4 py-3"
+          className="rounded-lg border px-3 py-2.5 sm:px-4 sm:py-3"
           style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
         >
           <div className="flex items-center justify-between gap-4">
@@ -266,7 +266,7 @@ export function RecorderSettingsPanel({
 
           {recorder.saveCover && (
             <div
-              className="mt-3 flex items-center justify-between gap-4 border-t pt-3 pl-3"
+              className="mt-3 flex items-center justify-between gap-3 border-t pt-3 pl-2 sm:gap-4 sm:pl-3"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               <div className="min-w-0">
@@ -301,7 +301,7 @@ export function RecorderSettingsPanel({
         <button
           type="submit"
           disabled={saving}
-          className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 sm:min-h-0 sm:w-auto"
           style={{ background: 'var(--accent-strong)' }}
         >
           <Save aria-hidden="true" className="h-4 w-4" />

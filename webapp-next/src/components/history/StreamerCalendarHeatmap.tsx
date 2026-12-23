@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { StreamerCalendarDay } from '../../types/api';
 
 interface StreamerCalendarHeatmapProps {
@@ -70,7 +70,27 @@ export function StreamerCalendarHeatmap({
   calendar,
   activeDays365,
 }: StreamerCalendarHeatmapProps) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
   const [hoveredCell, setHoveredCell] = useState<GridCell | null>(null);
+  const [selectedCell, setSelectedCell] = useState<GridCell | null>(null);
+
+  useEffect(() => {
+    setHoveredCell(null);
+    setSelectedCell(null);
+    const scrollToLatest = () => {
+      const el = scrollerRef.current;
+      if (el && el.scrollWidth > el.clientWidth) {
+        el.scrollLeft = el.scrollWidth - el.clientWidth;
+      }
+    };
+    scrollToLatest();
+    const rafId = window.requestAnimationFrame(scrollToLatest);
+    const timerId = window.setTimeout(scrollToLatest, 80);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+    };
+  }, [calendar]);
 
   const { weeks, monthMarkers } = useMemo(() => {
     const byDate = new Map<string, StreamerCalendarDay>();
@@ -123,9 +143,10 @@ export function StreamerCalendarHeatmap({
     return { weeks: builtWeeks, monthMarkers: markers };
   }, [calendar]);
 
-  const hoverSummary = hoveredCell
-    ? formatCellTooltip(hoveredCell)
-    : '滑鼠移到任一日期方格可查看當日錄播統計';
+  const activeCell = hoveredCell ?? selectedCell;
+  const hoverSummary = activeCell
+    ? formatCellTooltip(activeCell)
+    : '移至或點擊任一日期方格可查看當日錄播統計';
 
   return (
     <section
@@ -143,7 +164,7 @@ export function StreamerCalendarHeatmap({
             錄製日曆（近 52 週開播頻率）
           </h2>
           <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-            純總覽熱力圖，滑鼠停在日期方格上可預覽當日場次、時長與彈幕數
+            純總覽熱力圖，移至或點擊日期方格可預覽當日場次、時長與彈幕數
           </p>
         </div>
         <span
@@ -154,10 +175,10 @@ export function StreamerCalendarHeatmap({
         </span>
       </div>
 
-      <div className="scroller overflow-x-auto pb-1">
+      <div ref={scrollerRef} className="scroller overflow-x-auto pb-1">
         <div className="inline-flex flex-col gap-1">
           {/* Month labels aligned to week columns */}
-          <div className="flex items-end pl-6">
+          <div className="flex items-end pl-[22px]">
             <div
               className="relative h-4"
               style={{ width: `${weeks.length * 15 - 3}px` }}
@@ -215,18 +236,23 @@ export function StreamerCalendarHeatmap({
                       );
                     }
                     const lv = Math.max(0, Math.min(4, cell.data?.level ?? 0));
-                    const isHovered = hoveredCell?.dateKey === cell.dateKey;
+                    const isActive = activeCell?.dateKey === cell.dateKey;
                     const tooltip = formatCellTooltip(cell);
                     return (
                       <div
                         key={cell.dateKey}
                         title={tooltip}
                         onMouseEnter={() => setHoveredCell(cell)}
-                        className="h-3 w-3 cursor-default rounded-[2px] transition-opacity"
+                        onClick={() =>
+                          setSelectedCell((prev) =>
+                            prev?.dateKey === cell.dateKey ? null : cell
+                          )
+                        }
+                        className="h-3 w-3 cursor-pointer rounded-[2px] transition-opacity"
                         style={{
                           background: LEVEL_COLORS[lv],
-                          outline: isHovered ? '1.5px solid var(--text-primary)' : undefined,
-                          outlineOffset: isHovered ? '1px' : undefined,
+                          outline: isActive ? '1.5px solid var(--text-primary)' : undefined,
+                          outlineOffset: isActive ? '1px' : undefined,
                         }}
                       />
                     );
@@ -245,12 +271,14 @@ export function StreamerCalendarHeatmap({
       >
         <span
           className="font-mono-num"
-          style={{ color: hoveredCell ? 'var(--text-primary)' : 'var(--text-muted)' }}
+          style={{ color: activeCell ? 'var(--text-primary)' : 'var(--text-muted)' }}
         >
           {hoverSummary}
         </span>
 
-        <div className="flex items-center gap-1.5 select-none">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 select-none">
+          <span className="text-[11px] opacity-70 md:hidden">可左右滑動檢視近 52 週</span>
+          <div className="flex items-center gap-1.5">
           <span>無錄播</span>
           {LEVEL_COLORS.map((color, idx) => (
             <span
@@ -260,7 +288,8 @@ export function StreamerCalendarHeatmap({
               style={{ background: color }}
             />
           ))}
-          <span>4h+</span>
+            <span>4h+</span>
+          </div>
         </div>
       </div>
     </section>

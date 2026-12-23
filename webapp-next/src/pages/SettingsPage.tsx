@@ -155,10 +155,10 @@ export function SettingsPage() {
         </p>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[15rem_1fr]">
-        <nav aria-label="設定分類">
+      <div className="grid min-w-0 gap-3 sm:gap-4 lg:grid-cols-[15rem_1fr]">
+        <nav aria-label="設定分類" className="min-w-0">
           <ul
-            className="m-0 flex list-none gap-1 overflow-x-auto rounded-xl border p-2 lg:flex-col"
+            className="no-scrollbar m-0 flex snap-x snap-mandatory list-none gap-1 overflow-x-auto rounded-xl border p-1.5 lg:flex-col lg:p-2"
             style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
           >
             {CATEGORIES.map((cat) => {
@@ -170,7 +170,7 @@ export function SettingsPage() {
                     type="button"
                     aria-current={active ? 'page' : undefined}
                     onClick={() => setActiveCat(cat.key)}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors sm:text-sm"
+                    className="flex w-full shrink-0 snap-start items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2.5 text-left text-xs font-medium transition-colors sm:text-sm lg:py-2"
                     style={{
                       background: active ? 'var(--accent-soft)' : 'transparent',
                       color: active ? 'var(--accent)' : 'var(--text-secondary)',
@@ -186,7 +186,7 @@ export function SettingsPage() {
         </nav>
 
         <section
-          className="rounded-xl border p-5"
+          className="min-w-0 rounded-xl border p-3.5 sm:p-5"
           style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
         >
           <div className="mb-5 border-b pb-3" style={{ borderColor: 'var(--border-subtle)' }}>

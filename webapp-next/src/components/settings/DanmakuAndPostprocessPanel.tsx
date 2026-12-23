@@ -43,7 +43,7 @@ export function DanmakuSettingsPanel({
         ).map(([key, title, desc]) => (
           <div
             key={key}
-            className="flex items-center justify-between gap-3 rounded-lg border p-3.5"
+            className="flex items-center justify-between gap-3 rounded-lg border p-3 sm:p-3.5"
             style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
           >
             <div className="min-w-0">
@@ -70,7 +70,7 @@ export function DanmakuSettingsPanel({
         <button
           type="submit"
           disabled={saving}
-          className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 sm:min-h-0 sm:w-auto"
           style={{ background: 'var(--accent-strong)' }}
         >
           <Save aria-hidden="true" className="h-4 w-4" />
@@ -104,7 +104,7 @@ export function PostprocessingSettingsPanel({
     >
       <div className="flex flex-col gap-2.5">
         <div
-          className="flex items-center justify-between gap-3 rounded-lg border p-3.5"
+          className="flex items-center justify-between gap-3 rounded-lg border p-3 sm:p-3.5"
           style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
         >
           <div className="min-w-0">
@@ -131,7 +131,7 @@ export function PostprocessingSettingsPanel({
         </div>
 
         <div
-          className="flex items-center justify-between gap-3 rounded-lg border p-3.5"
+          className="flex items-center justify-between gap-3 rounded-lg border p-3 sm:p-3.5"
           style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
         >
           <div className="min-w-0">
@@ -186,7 +186,7 @@ export function PostprocessingSettingsPanel({
         <button
           type="submit"
           disabled={saving}
-          className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 sm:min-h-0 sm:w-auto"
           style={{ background: 'var(--accent-strong)' }}
         >
           <Save aria-hidden="true" className="h-4 w-4" />

@@ -135,7 +135,7 @@ export function NotificationSettingsPanel({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-1.5">
+      <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
         {NOTIFIER_SPECS.map((item) => {
           const enabled = Boolean((drafts[item.key] as Record<string, unknown>).enabled);
           const active = item.key === activeKey;
@@ -145,7 +145,7 @@ export function NotificationSettingsPanel({
               type="button"
               aria-pressed={active}
               onClick={() => setActiveKey(item.key)}
-              className="flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors"
+              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-2 text-xs font-medium transition-colors sm:py-1.5"
               style={{
                 borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
                 background: active ? 'var(--accent-soft)' : 'var(--bg-subtle)',
@@ -275,7 +275,7 @@ export function NotificationSettingsPanel({
                         id={`tpl-${activeKey}-${typeKey}`}
                         value={String(current[typeKey] ?? spec.messageTypes[0])}
                         onChange={(e) => updateField(typeKey, e.target.value)}
-                        className="rounded border px-2 py-1 text-xs"
+                        className="min-h-9 rounded border px-2 py-1 text-xs sm:min-h-0"
                         style={inputStyle}
                       >
                         {spec.messageTypes.map((mt) => (
@@ -314,7 +314,7 @@ export function NotificationSettingsPanel({
           <button
             type="submit"
             disabled={isSaving}
-            className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white transition-opacity disabled:opacity-60"
+            className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white transition-opacity disabled:opacity-60 sm:min-h-0 sm:w-auto"
             style={{ background: 'var(--accent-strong)' }}
           >
             <Save aria-hidden="true" className="h-4 w-4" />

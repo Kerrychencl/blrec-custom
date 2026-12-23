@@ -56,8 +56,8 @@ export function HistorySessionDetailPanel({
         boxShadow: 'var(--shadow-card)',
       }}
     >
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0 flex-1">
+      <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="min-w-0 sm:flex-1">
           {isSingleSessionMode ? (
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -78,7 +78,7 @@ export function HistorySessionDetailPanel({
                     {sessionDetail.user_name || '未知主播'}
                   </span>
                   <span
-                    className="truncate text-sm"
+                    className="max-w-full min-w-0 line-clamp-2 text-sm sm:truncate"
                     style={{ color: 'var(--text-secondary)' }}
                     title={sessionDetail.title}
                   >
@@ -220,7 +220,7 @@ export function HistorySessionDetailPanel({
           )}
 
           <div
-            className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs"
+            className="grid grid-cols-1 gap-1.5 text-xs sm:flex sm:flex-wrap sm:gap-x-5"
             style={{ color: 'var(--text-secondary)' }}
           >
             <span>
@@ -304,7 +304,7 @@ export function HistorySessionDetailPanel({
                       <span className="font-mono-num shrink-0" style={{ color: 'var(--text-muted)' }}>
                         ({formatTimestamp(entry.ts)})
                       </span>
-                      <span style={{ color: 'var(--text-primary)' }}>{entry.title}</span>
+                      <span className="min-w-0 break-words" style={{ color: 'var(--text-primary)' }}>{entry.title}</span>
                     </li>
                   );
                 })}
@@ -374,7 +374,7 @@ export function HistorySessionDetailPanel({
                         )}
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 sm:shrink-0">
                         <span
                           className="font-mono-num"
                           style={{ color: 'var(--text-secondary)' }}
@@ -392,7 +392,7 @@ export function HistorySessionDetailPanel({
                             type="button"
                             disabled={isFileRetrying}
                             onClick={() => void onRetryFile(matchedFailed)}
-                            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex h-6 min-h-[36px] cursor-pointer items-center gap-1 rounded border px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-0"
                             style={{
                               borderColor: 'var(--border-strong)',
                               color: 'var(--text-primary)',

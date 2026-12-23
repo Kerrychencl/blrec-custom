@@ -159,7 +159,7 @@ export function TaskDetailPage() {
   return (
     <div className="space-y-4">
       {/* Breadcrumb & Quick Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
         <Link
           to="/tasks"
           className="inline-flex items-center gap-1.5 text-sm font-medium no-underline hover:underline"
@@ -169,7 +169,7 @@ export function TaskDetailPage() {
           返回盯台總覽
         </Link>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <button
             type="button"
             disabled={busy}
@@ -179,7 +179,7 @@ export function TaskDetailPage() {
                 st.monitor_enabled ? '已停止監控' : '已啟動監控'
               )
             }
-            className="flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 sm:h-8 sm:min-h-0"
             style={{ borderColor: 'var(--border-strong)' }}
           >
             {st.monitor_enabled ? (
@@ -208,7 +208,7 @@ export function TaskDetailPage() {
                 st.recorder_enabled ? '已關閉自動錄製' : '已開啟自動錄製'
               )
             }
-            className="flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 sm:h-8 sm:min-h-0"
             style={{
               borderColor: 'var(--border-strong)',
               color: st.recorder_enabled ? 'var(--live)' : 'var(--ok)',
@@ -233,7 +233,7 @@ export function TaskDetailPage() {
             onClick={() =>
               runAction(() => api.cutStream(roomId).then(() => {}), '已觸發手動分段')
             }
-            className="flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
+            className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40 sm:h-8 sm:min-h-0"
             style={{ borderColor: 'var(--border-strong)', color: 'var(--accent)' }}
           >
             <Scissors aria-hidden="true" className="h-3.5 w-3.5" />
@@ -246,7 +246,7 @@ export function TaskDetailPage() {
             onClick={() =>
               runAction(() => api.updateTaskInfo(roomId).then(() => {}), '已更新房間資訊')
             }
-            className="flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 sm:h-8 sm:min-h-0"
             style={{ borderColor: 'var(--border-strong)' }}
           >
             <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
@@ -256,7 +256,7 @@ export function TaskDetailPage() {
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] sm:h-8 sm:min-h-0"
             style={{ borderColor: 'var(--border-strong)' }}
           >
             <Settings2 aria-hidden="true" className="h-3.5 w-3.5" />
@@ -266,7 +266,7 @@ export function TaskDetailPage() {
           <button
             type="button"
             onClick={() => navigate(`/history/streamer/${roomId}`)}
-            className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            className="flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] sm:h-8 sm:min-h-0"
             style={{ borderColor: 'var(--border-strong)' }}
           >
             <History aria-hidden="true" className="h-3.5 w-3.5" />
@@ -276,7 +276,7 @@ export function TaskDetailPage() {
           <button
             type="button"
             onClick={() => navigate(`/logs?q=${roomId}`)}
-            className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-white"
+            className="col-span-2 flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-white sm:col-span-1 sm:h-8 sm:min-h-0"
             style={{ background: 'var(--accent-strong)' }}
           >
             <ScrollText aria-hidden="true" className="h-3.5 w-3.5" />
@@ -388,7 +388,7 @@ export function TaskDetailPage() {
       </section>
 
       {/* Live Numeric Telemetry Cards (replaces heavy ECharts) */}
-      <section aria-label="即時錄製數據" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
+      <section aria-label="即時錄製數據" className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4 xl:grid-cols-6">
         {[
           { label: '錄製時長', value: formatDuration(st.rec_elapsed), sub: '目前分段累積' },
           {
@@ -424,14 +424,14 @@ export function TaskDetailPage() {
         ].map((card) => (
           <div
             key={card.label}
-            className="rounded-xl border p-3.5"
+            className={`rounded-xl border p-3.5 ${card.monoSmall ? 'col-span-2 sm:col-span-1' : ''}`}
             style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
           >
             <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
               {card.label}
             </div>
             <div
-              className={`font-mono-num mt-1 truncate font-bold ${
+              className={`font-mono-num mt-1 font-bold ${card.monoSmall ? 'break-all sm:truncate' : 'truncate'} ${
                 card.monoSmall ? 'text-xs' : 'text-base'
               }`}
               style={{
@@ -459,7 +459,7 @@ export function TaskDetailPage() {
       <div
         role="tablist"
         aria-label="房間詳細分頁"
-        className="flex flex-wrap gap-1 border-b"
+        className="no-scrollbar flex flex-nowrap gap-1 overflow-x-auto border-b sm:flex-wrap sm:overflow-visible"
         style={{ borderColor: 'var(--border-subtle)' }}
       >
         {(
@@ -477,7 +477,7 @@ export function TaskDetailPage() {
               role="tab"
               aria-selected={active}
               onClick={() => setActiveTab(key)}
-              className="border-b-2 px-4 py-2 text-sm font-medium transition-colors"
+              className="min-h-[42px] shrink-0 whitespace-nowrap border-b-2 px-4 py-2 text-sm font-medium transition-colors sm:min-h-0"
               style={{
                 borderColor: active ? 'var(--accent)' : 'transparent',
                 color: active ? 'var(--accent)' : 'var(--text-secondary)',
@@ -528,7 +528,7 @@ export function TaskDetailPage() {
             style={{ background: 'var(--bg-canvas)' }}
           >
             {recentLogs.map((entry, i) => (
-              <div key={`${entry.ts}-${i}`} className="flex gap-2 break-all">
+              <div key={`${entry.ts}-${i}`} className="flex flex-wrap gap-x-2 gap-y-0.5 break-all sm:flex-nowrap">
                 <span className="shrink-0 opacity-60">{entry.ts.slice(11, 19)}</span>
                 <span
                   className="shrink-0 font-bold"

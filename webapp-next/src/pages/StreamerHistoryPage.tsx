@@ -278,7 +278,7 @@ export function StreamerHistoryPage() {
         </div>
 
         {/* Streamer Switcher + Time Range Filter + Refresh */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">
           <select
             aria-label="切換主播歷史頁"
             value={roomId}
@@ -290,7 +290,7 @@ export function StreamerHistoryPage() {
                 navigate(`/history/streamer/${nextId}`);
               }
             }}
-            className="h-8 cursor-pointer rounded-md border px-2.5 text-xs"
+            className="min-h-[36px] min-w-0 max-w-full flex-1 cursor-pointer rounded-md border px-2.5 text-xs sm:h-8 sm:min-h-0 sm:max-w-[260px] sm:flex-none"
             style={{
               background: 'var(--bg-elevated)',
               borderColor: 'var(--border-strong)',
@@ -308,7 +308,7 @@ export function StreamerHistoryPage() {
           <div
             role="group"
             aria-label="時間範圍篩選"
-            className="flex flex-wrap items-center gap-0.5 rounded-md border p-0.5"
+            className="flex w-full flex-wrap items-center justify-between gap-0.5 rounded-md border p-0.5 sm:w-auto sm:justify-start"
             style={{
               borderColor: 'var(--border-subtle)',
               background: 'var(--bg-surface)',
@@ -321,7 +321,7 @@ export function StreamerHistoryPage() {
                   key={opt.label}
                   type="button"
                   onClick={() => handleDaysChange(opt.days)}
-                  className="h-7 rounded px-2.5 text-xs font-medium transition-colors"
+                  className="min-h-[36px] flex-1 rounded px-2.5 text-xs font-medium transition-colors sm:h-7 sm:min-h-0 sm:flex-none"
                   style={{
                     background: active ? 'var(--bg-hover)' : 'transparent',
                     color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -337,7 +337,7 @@ export function StreamerHistoryPage() {
             type="button"
             disabled={loading}
             onClick={handleRefreshAll}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 sm:h-8 sm:min-h-0"
             style={{
               background: 'var(--bg-surface)',
               borderColor: 'var(--border-strong)',
@@ -416,10 +416,10 @@ export function StreamerHistoryPage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex w-full flex-wrap items-center gap-2 text-xs sm:w-auto">
             <Link
               to={`/tasks/${roomId}`}
-              className="inline-flex h-8 items-center rounded-md border px-3 font-medium no-underline transition-colors hover:bg-[var(--bg-hover)]"
+              className="inline-flex min-h-[36px] flex-1 items-center justify-center rounded-md border px-3 font-medium no-underline transition-colors hover:bg-[var(--bg-hover)] sm:h-8 sm:min-h-0 sm:flex-none"
               style={{
                 borderColor: 'var(--border-strong)',
                 color: 'var(--text-primary)',
@@ -431,7 +431,7 @@ export function StreamerHistoryPage() {
               href={`https://live.bilibili.com/${roomId}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex h-8 items-center gap-1 rounded-md border px-3 font-medium no-underline transition-colors hover:bg-[var(--bg-hover)]"
+              className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1 rounded-md border px-3 font-medium no-underline transition-colors hover:bg-[var(--bg-hover)] sm:h-8 sm:min-h-0 sm:flex-none"
               style={{
                 borderColor: 'var(--border-subtle)',
                 color: 'var(--text-secondary)',
@@ -580,7 +580,7 @@ export function StreamerHistoryPage() {
         <div
           role="tablist"
           aria-label="主播歷史分頁"
-          className="mb-4 flex items-center gap-1 border-b"
+          className="no-scrollbar mb-4 flex items-center gap-1 overflow-x-auto border-b"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           <button
@@ -588,7 +588,7 @@ export function StreamerHistoryPage() {
             role="tab"
             aria-selected={activeTab === 'sessions'}
             onClick={() => setActiveTab('sessions')}
-            className="-mb-px inline-flex items-center gap-1.5 border-b-2 px-3.5 py-2 text-sm font-semibold transition-colors"
+            className="-mb-px inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3.5 py-2 text-sm font-semibold transition-colors sm:min-h-0"
             style={{
               borderBottomColor: activeTab === 'sessions' ? 'var(--accent-strong)' : 'transparent',
               color: activeTab === 'sessions' ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -609,7 +609,7 @@ export function StreamerHistoryPage() {
             role="tab"
             aria-selected={activeTab === 'audience'}
             onClick={() => setActiveTab('audience')}
-            className="-mb-px inline-flex items-center gap-1.5 border-b-2 px-3.5 py-2 text-sm font-semibold transition-colors"
+            className="-mb-px inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3.5 py-2 text-sm font-semibold transition-colors sm:min-h-0"
             style={{
               borderBottomColor: activeTab === 'audience' ? 'var(--accent-strong)' : 'transparent',
               color: activeTab === 'audience' ? 'var(--text-primary)' : 'var(--text-secondary)',

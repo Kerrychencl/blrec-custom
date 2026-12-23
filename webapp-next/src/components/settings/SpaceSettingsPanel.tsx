@@ -55,7 +55,7 @@ export function SpaceSettingsPanel({
             id="set-space-interval"
             value={space.checkInterval}
             onChange={(e) => onChange({ ...space, checkInterval: Number(e.target.value) })}
-            className="w-full rounded-md border px-3 py-2 text-sm"
+            className="min-h-10 w-full rounded-md border px-3 py-2 text-sm sm:min-h-0"
             style={inputStyle}
           >
             {SPACE_CHECK_INTERVAL_OPTIONS.map((o) => (
@@ -74,7 +74,7 @@ export function SpaceSettingsPanel({
             id="set-space-threshold"
             value={space.spaceThreshold}
             onChange={(e) => onChange({ ...space, spaceThreshold: Number(e.target.value) })}
-            className="w-full rounded-md border px-3 py-2 text-sm"
+            className="min-h-10 w-full rounded-md border px-3 py-2 text-sm sm:min-h-0"
             style={inputStyle}
           >
             {SPACE_THRESHOLD_OPTIONS.map((o) => (
@@ -87,7 +87,7 @@ export function SpaceSettingsPanel({
       </div>
 
       <div
-        className="flex items-center justify-between gap-4 rounded-lg border p-3.5"
+        className="flex items-center justify-between gap-3 rounded-lg border p-3 sm:gap-4 sm:p-4"
         style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
       >
         <div className="min-w-0">
@@ -109,7 +109,7 @@ export function SpaceSettingsPanel({
       </div>
 
       <div
-        className="space-y-3.5 rounded-lg border p-4"
+        className="space-y-3.5 rounded-lg border p-3 sm:p-4"
         style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
       >
         <div className="flex items-center gap-2">
@@ -133,7 +133,7 @@ export function SpaceSettingsPanel({
               placeholder="例如：D:\blrec-overflow"
               value={overflowDir}
               onChange={(e) => onChange({ ...space, overflowDir: e.target.value })}
-              className="w-full rounded-md border px-3 py-2 text-sm"
+              className="font-mono-num min-h-10 w-full rounded-md border px-3 py-2 text-sm sm:min-h-0"
               style={{
                 background: 'var(--bg-surface)',
                 borderColor: 'var(--border-strong)',
@@ -154,7 +154,7 @@ export function SpaceSettingsPanel({
               value={overflowReserve}
               disabled={!overflowEnabled}
               onChange={(e) => onChange({ ...space, overflowReserve: Number(e.target.value) })}
-              className="w-full rounded-md border px-3 py-2 text-sm disabled:opacity-50"
+              className="min-h-10 w-full rounded-md border px-3 py-2 text-sm disabled:opacity-50 sm:min-h-0"
               style={{
                 background: 'var(--bg-surface)',
                 borderColor: 'var(--border-strong)',
@@ -171,7 +171,7 @@ export function SpaceSettingsPanel({
         </div>
 
         <div
-          className="flex items-center justify-between gap-4 rounded-md border px-3 py-2.5"
+          className="flex items-center justify-between gap-3 rounded-md border px-3 py-2.5 sm:gap-4"
           style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-surface)' }}
         >
           <div className="min-w-0">
@@ -197,7 +197,7 @@ export function SpaceSettingsPanel({
       </div>
 
       <div
-        className="flex items-center justify-between gap-4 rounded-lg border p-3.5"
+        className="flex items-center justify-between gap-3 rounded-lg border p-3 sm:gap-4 sm:p-4"
         style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
       >
         <div className="min-w-0">
@@ -222,7 +222,7 @@ export function SpaceSettingsPanel({
         <button
           type="submit"
           disabled={saving}
-          className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 sm:min-h-0 sm:w-auto"
           style={{ background: 'var(--accent-strong)' }}
         >
           <Save aria-hidden="true" className="h-4 w-4" />

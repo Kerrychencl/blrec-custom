@@ -236,13 +236,13 @@ export function InspectorPage() {
         <div
           role="group"
           aria-label="驗片模式"
-          className="flex items-center gap-1 rounded-lg border p-1"
+          className="flex w-full items-center gap-1 rounded-lg border p-1 sm:w-auto"
           style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
         >
           <button
             type="button"
             onClick={() => setMode('folder')}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium"
+            className="inline-flex h-8 min-h-[38px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium whitespace-nowrap sm:min-h-0 sm:flex-none"
             style={{
               background: mode === 'folder' ? 'var(--accent-soft)' : 'transparent',
               color: mode === 'folder' ? 'var(--accent)' : 'var(--text-secondary)',
@@ -254,7 +254,7 @@ export function InspectorPage() {
           <button
             type="button"
             onClick={() => setMode('manual')}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium"
+            className="inline-flex h-8 min-h-[38px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium whitespace-nowrap sm:min-h-0 sm:flex-none"
             style={{
               background: mode === 'manual' ? 'var(--accent-soft)' : 'transparent',
               color: mode === 'manual' ? 'var(--accent)' : 'var(--text-secondary)',
@@ -315,13 +315,13 @@ export function InspectorPage() {
               </span>
             </label>
 
-            <div className="flex items-center gap-2">
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
               {scanData && scanData.pairs.length > 0 && (
                 <button
                   type="button"
                   disabled={batchRunning}
                   onClick={() => void handleBatchCompare()}
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                  className="inline-flex h-9 min-h-[40px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 sm:min-h-0 sm:flex-none"
                   style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
                 >
                   {batchRunning ? (
@@ -336,7 +336,7 @@ export function InspectorPage() {
                 type="button"
                 disabled={scanning}
                 onClick={() => void handleScanPairs()}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white disabled:opacity-60"
+                className="inline-flex h-9 min-h-[40px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white disabled:opacity-60 sm:min-h-0 sm:flex-none"
                 style={{ background: 'var(--accent-strong)' }}
               >
                 {scanning ? (
@@ -393,15 +393,15 @@ export function InspectorPage() {
                               </span>
                             </div>
                             <div
-                              className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs"
+                              className="flex flex-col gap-0.5 text-xs sm:flex-row sm:flex-wrap sm:gap-x-4"
                               style={{ color: 'var(--text-muted)' }}
                             >
-                              <span className="truncate">
+                              <span className="block max-w-full min-w-0 break-all sm:truncate">
                                 來源 A：{basename(pair.left_paths[0])}
                                 {pair.left_paths.length > 1 ? ` 等 ${pair.left_paths.length} 段` : ''}（
                                 {formatBytes(pair.left_size)}）
                               </span>
-                              <span className="truncate">
+                              <span className="block max-w-full min-w-0 break-all sm:truncate">
                                 blrec：{basename(pair.right_paths[0])}
                                 {pair.right_paths.length > 1 ? ` 等 ${pair.right_paths.length} 段` : ''}（
                                 {formatBytes(pair.right_size)}）
@@ -454,7 +454,7 @@ export function InspectorPage() {
                                   )}
 
                                   <span
-                                    className="font-mono-num text-xs"
+                                    className="font-mono-num w-full text-xs sm:w-auto"
                                     style={{ color: 'var(--text-secondary)' }}
                                   >
                                     {rb.start_source === 'official' ? '官方開播' : '開錄'}{' '}
@@ -470,7 +470,7 @@ export function InspectorPage() {
                             type="button"
                             disabled={busy}
                             onClick={() => void runPairCompare(pair)}
-                            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                            className="inline-flex h-8 min-h-[40px] w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 sm:min-h-0 sm:w-auto"
                             style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
                           >
                             {busy ? (
@@ -564,7 +564,7 @@ export function InspectorPage() {
               type="button"
               disabled={manualLoading}
               onClick={() => void handleManualCompare()}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white disabled:opacity-60"
+              className="inline-flex h-9 min-h-[40px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white disabled:opacity-60 sm:min-h-0 sm:w-auto"
               style={{ background: 'var(--accent-strong)' }}
             >
               {manualLoading ? (

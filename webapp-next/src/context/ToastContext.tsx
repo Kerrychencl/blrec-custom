@@ -37,7 +37,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div
         aria-live="polite"
         aria-atomic="false"
-        className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[min(92vw,24rem)] flex-col gap-2"
+        className="pointer-events-none fixed inset-x-3 bottom-[calc(var(--mobile-nav-height)+var(--safe-bottom)+0.75rem)] z-50 flex flex-col gap-2 md:inset-x-auto md:right-4 md:bottom-4 md:w-[min(92vw,24rem)]"
       >
         {items.map((item) => {
           const Icon =
@@ -77,7 +77,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 type="button"
                 onClick={() => dismiss(item.id)}
                 aria-label="關閉提示"
-                className="rounded p-0.5 opacity-70 hover:opacity-100"
+                className="rounded p-1.5 opacity-70 hover:opacity-100 sm:p-0.5"
               >
                 <X aria-hidden="true" className="h-4 w-4" />
               </button>

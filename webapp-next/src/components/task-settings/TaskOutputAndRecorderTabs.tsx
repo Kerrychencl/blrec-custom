@@ -23,26 +23,28 @@ export function getOverrideInputStyle(inherited: boolean) {
 }
 
 interface OverrideControlProps {
+  className?: string;
   inherited: boolean;
   onEnableCustom: () => void;
   onResetGlobal: () => void;
 }
 
 export function OverrideControl({
+  className = '',
   inherited,
   onEnableCustom,
   onResetGlobal,
 }: OverrideControlProps) {
   if (inherited) {
     return (
-      <div className="inline-flex items-center gap-1.5">
+      <div className={`inline-flex items-center gap-1.5 ${className}`}>
         <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
           繼承全域
         </span>
         <button
           type="button"
           onClick={onEnableCustom}
-          className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+          className="inline-flex min-h-8 items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] sm:min-h-0 sm:px-1.5 sm:py-0.5"
           style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
           title="解鎖此項目以進行單房自訂"
         >
@@ -56,7 +58,7 @@ export function OverrideControl({
     <button
       type="button"
       onClick={onResetGlobal}
-      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+      className={`inline-flex min-h-8 items-center gap-1 rounded px-2.5 py-1 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] sm:min-h-0 sm:px-1.5 sm:py-0.5 ${className}`}
       style={{ color: 'var(--accent-strong)' }}
       title="清除單房覆寫，恢復使用全域設定"
     >
@@ -85,20 +87,21 @@ export function SwitchRow({
 }: SwitchRowProps) {
   return (
     <div
-      className="flex items-center justify-between gap-2 rounded-md border px-3 py-2"
+      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-md border px-3 py-2.5 sm:flex sm:items-center sm:justify-between sm:py-2"
       style={{ borderColor: 'var(--border-subtle)' }}
     >
       <span
-        className="text-xs font-medium"
+        className="order-1 min-w-0 text-xs font-medium sm:order-none"
         style={{ color: inherited ? 'var(--text-muted)' : 'var(--text-primary)' }}
       >
         {label}
       </span>
-      <div className="flex shrink-0 items-center gap-2.5">
+      <div className="contents sm:flex sm:shrink-0 sm:items-center sm:gap-2.5">
         <OverrideControl
           inherited={inherited}
           onEnableCustom={onEnableCustom}
           onResetGlobal={onResetGlobal}
+          className="col-span-2 order-3 justify-self-end sm:order-none"
         />
         <button
           type="button"
@@ -107,7 +110,7 @@ export function SwitchRow({
           aria-label={label}
           disabled={inherited}
           onClick={() => onToggle(!checked)}
-          className="app-switch disabled:opacity-45"
+          className="app-switch order-2 shrink-0 justify-self-end disabled:opacity-45 sm:order-none"
         >
           <span className="app-switch-thumb" />
         </button>
@@ -149,11 +152,11 @@ export function TaskOutputTab({
   onClearPathError,
 }: TaskOutputTabProps) {
   return (
-    <fieldset className="space-y-3 rounded-lg border p-4" style={{ borderColor: 'var(--border-subtle)' }}>
+    <fieldset className="space-y-3 rounded-lg border p-3 sm:p-4" style={{ borderColor: 'var(--border-subtle)' }}>
       <legend className="px-1.5 text-sm font-semibold">檔案輸出覆寫</legend>
 
       <div>
-        <div className="mb-1 flex items-center justify-between gap-2">
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2 gap-y-1">
           <label htmlFor="task-path-template" className="text-xs font-medium">
             檔案路徑範本
           </label>
@@ -183,14 +186,14 @@ export function TaskOutputTab({
             {pathError}
           </p>
         )}
-        <p className="mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+        <p className="mt-1 break-words text-xs" style={{ color: 'var(--text-muted)' }}>
           可用變數：{PATH_TEMPLATE_VARIABLES.map((v) => `{${v.name}}`).join(' ')}
         </p>
       </div>
 
       <div className="flex flex-col gap-3">
         <div>
-          <div className="mb-1 flex items-center justify-between gap-2">
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 gap-y-1">
             <label htmlFor="task-filesize-limit" className="text-xs font-medium">
               單檔大小上限（位元組，0 為不限）
             </label>
@@ -216,7 +219,7 @@ export function TaskOutputTab({
         </div>
 
         <div>
-          <div className="mb-1 flex items-center justify-between gap-2">
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 gap-y-1">
             <label htmlFor="task-duration-limit" className="text-xs font-medium">
               單檔時長上限（秒，0 為不限）
             </label>
@@ -253,12 +256,12 @@ export function TaskRecorderTab({
   isInherited,
 }: TaskTabHelpers) {
   return (
-    <fieldset className="space-y-3 rounded-lg border p-4" style={{ borderColor: 'var(--border-subtle)' }}>
+    <fieldset className="space-y-3 rounded-lg border p-3 sm:p-4" style={{ borderColor: 'var(--border-subtle)' }}>
       <legend className="px-1.5 text-sm font-semibold">錄製參數覆寫</legend>
 
       <div className="flex flex-col gap-3">
         <div>
-          <div className="mb-1 flex items-center justify-between gap-2">
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 gap-y-1">
             <label htmlFor="task-stream-format" className="text-xs font-medium">
               串流格式
             </label>
@@ -287,7 +290,7 @@ export function TaskRecorderTab({
         </div>
 
         <div>
-          <div className="mb-1 flex items-center justify-between gap-2">
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 gap-y-1">
             <label htmlFor="task-recording-mode" className="text-xs font-medium">
               錄製模式
             </label>
@@ -316,7 +319,7 @@ export function TaskRecorderTab({
         </div>
 
         <div>
-          <div className="mb-1 flex items-center justify-between gap-2">
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 gap-y-1">
             <label htmlFor="task-quality" className="text-xs font-medium">
               目標畫質
             </label>
@@ -345,7 +348,7 @@ export function TaskRecorderTab({
         </div>
 
         <div>
-          <div className="mb-1 flex items-center justify-between gap-2">
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 gap-y-1">
             <label htmlFor="task-fmp4-timeout" className="text-xs font-medium">
               fMP4 串流逾時
             </label>
@@ -372,7 +375,7 @@ export function TaskRecorderTab({
         </div>
 
         <div>
-          <div className="mb-1 flex items-center justify-between gap-2">
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 gap-y-1">
             <label htmlFor="task-read-timeout" className="text-xs font-medium">
               讀取逾時
             </label>
@@ -399,7 +402,7 @@ export function TaskRecorderTab({
         </div>
 
         <div>
-          <div className="mb-1 flex items-center justify-between gap-2">
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 gap-y-1">
             <label htmlFor="task-disconn-timeout" className="text-xs font-medium">
               斷線重連逾時
             </label>
@@ -426,7 +429,7 @@ export function TaskRecorderTab({
         </div>
 
         <div>
-          <div className="mb-1 flex items-center justify-between gap-2">
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 gap-y-1">
             <label htmlFor="task-buffer-size" className="text-xs font-medium">
               寫入緩衝大小
             </label>
@@ -453,7 +456,7 @@ export function TaskRecorderTab({
         </div>
 
         <div>
-          <div className="mb-1 flex items-center justify-between gap-2">
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 gap-y-1">
             <label htmlFor="task-cover-strategy" className="text-xs font-medium">
               封面儲存策略
             </label>
@@ -491,7 +494,7 @@ export function TaskRecorderTab({
         />
 
         {(draft.recorder.saveCover ?? globalSettings.recorder.saveCover) && (
-          <div className="pl-3">
+          <div className="pl-2 sm:pl-3">
             <SwitchRow
               label="將非 16:9 封面自動補齊為 16:9"
               checked={

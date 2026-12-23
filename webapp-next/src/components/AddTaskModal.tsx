@@ -146,7 +146,7 @@ export function AddTaskModal({ open, onClose, onAdded }: AddTaskModalProps) {
             type="button"
             disabled={submitting}
             onClick={handleClose}
-            className="rounded-md border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            className="min-h-[44px] flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors hover:bg-[var(--bg-hover)] sm:min-h-0 sm:flex-none sm:py-1.5"
             style={{ borderColor: 'var(--border-strong)' }}
           >
             {results.length > 0 && !submitting ? '完成關閉' : '取消'}
@@ -155,7 +155,7 @@ export function AddTaskModal({ open, onClose, onAdded }: AddTaskModalProps) {
             type="submit"
             form="add-room-form"
             disabled={submitting}
-            className="rounded-md px-4 py-1.5 text-sm font-semibold transition-opacity disabled:opacity-60"
+            className="min-h-[44px] flex-1 rounded-md px-4 py-2 text-sm font-semibold transition-opacity disabled:opacity-60 sm:min-h-0 sm:flex-none sm:py-1.5"
             style={{
               background: 'var(--primary-btn)',
               color: 'var(--primary-btn-text)',
@@ -199,7 +199,7 @@ export function AddTaskModal({ open, onClose, onAdded }: AddTaskModalProps) {
               color: 'var(--text-primary)',
             }}
           />
-          <div id={hintId} className="mt-1.5 flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
+          <div id={hintId} className="mt-1.5 flex flex-col gap-1 text-xs sm:flex-row sm:items-center sm:justify-between" style={{ color: 'var(--text-muted)' }}>
             <span>支援短號、真實房間號與網址，自動過濾重複項目。</span>
             {parsed.valid.length > 0 && (
               <span className="font-mono-num font-medium" style={{ color: 'var(--text-secondary)' }}>
@@ -226,10 +226,10 @@ export function AddTaskModal({ open, onClose, onAdded }: AddTaskModalProps) {
             style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
           >
             {results.map((r) => (
-              <div key={r.roomId} className="flex items-center justify-between gap-2">
+              <div key={r.roomId} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
                 <span className="font-mono-num font-medium">#{r.roomId}</span>
                 <span
-                  className="inline-flex items-center gap-1"
+                  className="inline-flex min-w-0 items-center gap-1 break-all"
                   style={{
                     color:
                       r.status === 'added'
@@ -240,9 +240,9 @@ export function AddTaskModal({ open, onClose, onAdded }: AddTaskModalProps) {
                   }}
                 >
                   {r.status === 'added' ? (
-                    <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5" />
+                    <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
                   ) : (
-                    <AlertCircle aria-hidden="true" className="h-3.5 w-3.5" />
+                    <AlertCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
                   )}
                   {r.message}
                 </span>

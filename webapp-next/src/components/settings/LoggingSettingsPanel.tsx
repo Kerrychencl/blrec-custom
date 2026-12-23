@@ -55,7 +55,7 @@ export function LoggingSettingsPanel({
             type="button"
             disabled={validatingDir}
             onClick={() => onValidateDir(logging.logDir)}
-            className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50 sm:min-h-0"
             style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
           >
             <FolderCheck aria-hidden="true" className="h-3.5 w-3.5" />
@@ -115,7 +115,7 @@ export function LoggingSettingsPanel({
         <button
           type="submit"
           disabled={saving}
-          className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 sm:min-h-0 sm:w-auto"
           style={{ background: 'var(--accent-strong)' }}
         >
           <Save aria-hidden="true" className="h-4 w-4" />

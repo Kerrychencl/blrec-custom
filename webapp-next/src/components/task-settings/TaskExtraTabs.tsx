@@ -16,7 +16,7 @@ export function TaskDanmakuTab({
   isInherited,
 }: TaskTabHelpers) {
   return (
-    <fieldset className="space-y-2.5 rounded-lg border p-4" style={{ borderColor: 'var(--border-subtle)' }}>
+    <fieldset className="space-y-2.5 rounded-lg border p-3 sm:p-4" style={{ borderColor: 'var(--border-subtle)' }}>
       <legend className="px-1.5 text-sm font-semibold">彈幕錄製覆寫</legend>
       <div className="flex flex-col gap-2">
         {(
@@ -52,7 +52,7 @@ export function TaskPostprocessTab({
   isInherited,
 }: TaskTabHelpers) {
   return (
-    <fieldset className="space-y-3 rounded-lg border p-4" style={{ borderColor: 'var(--border-subtle)' }}>
+    <fieldset className="space-y-3 rounded-lg border p-3 sm:p-4" style={{ borderColor: 'var(--border-subtle)' }}>
       <legend className="px-1.5 text-sm font-semibold">檔案後處理覆寫</legend>
       <div className="space-y-2.5">
         <div className="flex flex-col gap-2">
@@ -78,7 +78,7 @@ export function TaskPostprocessTab({
         </div>
 
         <div>
-          <div className="mb-1 flex items-center justify-between gap-2">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 gap-y-1">
             <label htmlFor="task-delete-src" className="text-xs font-medium">
               刪除來源檔策略
             </label>
@@ -129,14 +129,14 @@ export function TaskHeaderTab({
   onTestCookie,
 }: TaskHeaderTabProps) {
   return (
-    <fieldset className="space-y-3 rounded-lg border p-4" style={{ borderColor: 'var(--border-subtle)' }}>
+    <fieldset className="space-y-3 rounded-lg border p-3 sm:p-4" style={{ borderColor: 'var(--border-subtle)' }}>
       <legend className="px-1.5 text-sm font-semibold">網路請求與 Cookie 覆寫</legend>
       <p className="text-xs" style={{ color: 'var(--warn)' }}>
         修改此區設定將重新連線該房間的彈幕接收器，若正在錄製可能短暫漏收數秒彈幕。
       </p>
 
       <div>
-        <div className="mb-1 flex items-center justify-between gap-2">
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 gap-y-1">
           <label htmlFor="task-ua" className="text-xs font-medium">
             User-Agent
           </label>
@@ -155,22 +155,22 @@ export function TaskHeaderTab({
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
-          className="font-mono-num w-full rounded-md border px-3 py-1.5 text-xs"
+          className="font-mono-num w-full break-all rounded-md border px-3 py-1.5 text-xs"
           style={getOverrideInputStyle(isInherited('header', 'userAgent'))}
         />
       </div>
 
       <div>
-        <div className="mb-1 flex items-center justify-between gap-2">
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 gap-y-1">
           <label htmlFor="task-cookie" className="text-xs font-medium">
             Cookie
           </label>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={testingCookie}
               onClick={onTestCookie}
-              className="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              className="inline-flex min-h-8 items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 sm:min-h-0 sm:px-2 sm:py-0.5"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
             >
               <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5" />
@@ -192,7 +192,7 @@ export function TaskHeaderTab({
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
-          className="font-mono-num w-full rounded-md border px-3 py-1.5 text-xs"
+          className="font-mono-num w-full break-all rounded-md border px-3 py-1.5 text-xs"
           style={getOverrideInputStyle(isInherited('header', 'cookie'))}
         />
       </div>

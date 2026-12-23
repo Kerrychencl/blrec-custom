@@ -84,7 +84,7 @@ export function AboutPage() {
                   href={item.href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 break-all text-sm no-underline hover:underline"
+                  className="inline-flex items-center gap-1 break-all py-1 text-sm no-underline hover:underline"
                   style={{ color: 'var(--text-primary)' }}
                 >
                   <span>{item.text}</span>
@@ -101,15 +101,15 @@ export function AboutPage() {
       </section>
 
       {/* Live Resource Metrics */}
-      <section aria-label="即時資源狀態" className="grid gap-3 sm:grid-cols-3">
+      <section aria-label="即時資源狀態" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3">
         {[
           { label: 'CPU 使用率', value: appStatus ? formatPercent(appStatus.cpu_percent) : '—' },
           { label: '記憶體使用率', value: appStatus ? formatPercent(appStatus.memory_percent) : '—' },
           { label: '執行緒數量', value: appStatus ? String(appStatus.num_threads) : '—' },
-        ].map((item) => (
+        ].map((item, idx) => (
           <div
             key={item.label}
-            className="rounded-lg border p-4"
+            className={`rounded-lg border p-4 ${idx === 2 ? 'col-span-2 sm:col-span-1' : ''}`}
             style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
           >
             <div className="text-xs" style={{ color: 'var(--text-muted)' }}>

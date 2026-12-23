@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Pause, Radio, RefreshCw } from 'lucide-react';
+import { Pause, Radio, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { api } from '../api/client';
 import { formatBytes } from '../lib/format';
 import type { LogEntry, LogFileInfo } from '../types/api';
@@ -29,6 +29,7 @@ export function LogsPage() {
   const [query, setQuery] = useState(initialQ);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [autoScroll, setAutoScroll] = useState(true);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const [entries, setEntries] = useState<LogEntry[]>([]);
   const [meta, setMeta] = useState<{
@@ -174,6 +175,8 @@ export function LogsPage() {
     }
   };
 
+  const hasActiveFilters = Boolean(selectedFile) || level !== 'INFO' || lines !== 300 || !autoScroll;
+
   const controlStyle = {
     background: 'var(--bg-surface)',
     borderColor: 'var(--border-strong)',
@@ -181,7 +184,7 @@ export function LogsPage() {
   };
 
   return (
-    <div className="flex h-[calc(100dvh-5.5rem)] min-h-[28rem] flex-col gap-2.5">
+    <div className="flex h-[calc(100dvh-var(--mobile-nav-height)-var(--safe-bottom)-4.75rem)] min-h-[20rem] flex-col gap-2 md:h-[calc(100dvh-5.5rem)] md:min-h-[28rem] md:gap-2.5">
       <h1 className="visually-hidden">即時日誌</h1>
 
       {/* Compact single-row toolbar matching original blrec log-viewer */}
@@ -201,7 +204,7 @@ export function LogsPage() {
             syncUrlParams({ file: e.target.value });
           }}
           title="選擇日誌檔"
-          className="font-mono-num h-8 max-w-[14rem] min-w-[9.5rem] rounded border px-2 text-[13px]"
+          className={`${filtersOpen ? '' : 'hidden'} font-mono-num order-5 h-10 w-full rounded border px-2 text-[13px] md:order-1 md:inline-block md:h-8 md:w-auto md:max-w-[14rem] md:min-w-[9.5rem]`}
           style={controlStyle}
         >
           <option value="">自動跨檔（最近 {lines} 筆）</option>
@@ -216,7 +219,7 @@ export function LogsPage() {
         <div
           role="group"
           aria-label="日誌等級"
-          className="inline-flex overflow-hidden rounded border"
+          className={`${filtersOpen ? 'grid' : 'hidden'} order-6 w-full grid-cols-4 overflow-hidden rounded border md:order-2 md:inline-flex md:w-auto`}
           style={{ borderColor: 'var(--border-strong)' }}
         >
           {LEVEL_BUTTONS.map((btn, idx) => {
@@ -230,7 +233,7 @@ export function LogsPage() {
                   setLevel(btn.key);
                   syncUrlParams({ level: btn.key });
                 }}
-                className="h-8 px-2.5 text-[13px] font-medium transition-colors"
+                className="h-9 px-1.5 text-xs font-medium transition-colors md:h-8 md:px-2.5 md:text-[13px]"
                 style={{
                   borderRight:
                     idx < LEVEL_BUTTONS.length - 1 ? '1px solid var(--border-strong)' : 'none',
@@ -259,9 +262,31 @@ export function LogsPage() {
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
-          className="h-8 w-40 rounded border px-2.5 text-[13px]"
+          className="order-1 h-10 min-w-0 flex-1 rounded border px-2.5 text-[13px] md:order-3 md:h-8 md:w-40 md:flex-none"
           style={controlStyle}
         />
+
+        <button
+          type="button"
+          aria-expanded={filtersOpen}
+          onClick={() => setFiltersOpen((v) => !v)}
+          className="order-2 inline-flex h-10 shrink-0 items-center gap-1 rounded border px-2.5 text-[13px] font-medium transition-colors md:hidden"
+          style={{
+            borderColor: filtersOpen || hasActiveFilters ? 'var(--accent-strong)' : 'var(--border-strong)',
+            background: filtersOpen || hasActiveFilters ? 'var(--accent-soft)' : 'var(--bg-surface)',
+            color: filtersOpen || hasActiveFilters ? 'var(--accent)' : 'var(--text-primary)',
+          }}
+        >
+          <SlidersHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
+          <span>篩選</span>
+          {hasActiveFilters && (
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 rounded-full"
+              style={{ background: 'var(--accent-strong)' }}
+            />
+          )}
+        </button>
 
         <label htmlFor="blv-lines" className="visually-hidden">
           顯示筆數
@@ -271,7 +296,7 @@ export function LogsPage() {
           value={lines}
           onChange={(e) => setLines(Number(e.target.value))}
           title="顯示筆數"
-          className="h-8 rounded border px-2 text-[13px]"
+          className={`${filtersOpen ? '' : 'hidden'} order-7 h-10 min-w-0 flex-1 basis-[calc(50%-0.25rem)] rounded border px-2 text-[13px] md:order-4 md:inline-block md:h-8 md:flex-none md:basis-auto`}
           style={controlStyle}
         >
           {LINE_OPTIONS.map((n) => (
@@ -281,13 +306,13 @@ export function LogsPage() {
           ))}
         </select>
 
-        <div className="flex-1" />
+        <div className="hidden md:order-5 md:block md:flex-1" />
 
         <button
           type="button"
           aria-pressed={autoRefresh}
           onClick={() => setAutoRefresh((v) => !v)}
-          className="inline-flex h-8 items-center gap-1.5 rounded border px-2.5 text-[13px] font-medium transition-colors"
+          className="order-3 inline-flex h-10 shrink-0 items-center gap-1.5 rounded border px-2.5 text-[13px] font-medium transition-colors md:order-6 md:h-8"
           style={{
             borderColor: autoRefresh ? 'var(--ok)' : 'var(--border-strong)',
             background: autoRefresh ? 'var(--ok-soft)' : 'var(--bg-surface)',
@@ -297,12 +322,12 @@ export function LogsPage() {
           {autoRefresh ? (
             <>
               <Radio aria-hidden="true" className="h-3.5 w-3.5" />
-              即時更新中
+              <span className="hidden sm:inline">即時更新中</span>
             </>
           ) : (
             <>
               <Pause aria-hidden="true" className="h-3.5 w-3.5" />
-              已暫停
+              <span className="hidden sm:inline">已暫停</span>
             </>
           )}
         </button>
@@ -311,7 +336,7 @@ export function LogsPage() {
           type="button"
           aria-pressed={autoScroll}
           onClick={handleToggleAutoScroll}
-          className="inline-flex h-8 items-center rounded border px-2.5 text-[13px] font-medium transition-colors"
+          className={`${filtersOpen ? 'inline-flex' : 'hidden'} order-8 h-10 min-w-0 flex-1 basis-[calc(50%-0.25rem)] items-center justify-center rounded border px-2.5 text-[13px] font-medium transition-colors md:order-7 md:inline-flex md:h-8 md:flex-none md:basis-auto`}
           style={{
             borderColor: autoScroll ? 'var(--border-strong)' : 'var(--border-subtle)',
             background: autoScroll ? 'var(--bg-hover)' : 'var(--bg-surface)',
@@ -327,11 +352,11 @@ export function LogsPage() {
             lastKeyRef.current = '';
             void loadFiles().then(() => fetchTail(true));
           }}
-          className="inline-flex h-8 items-center gap-1 rounded border px-2.5 text-[13px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+          className="order-4 inline-flex h-10 shrink-0 items-center gap-1 rounded border px-2.5 text-[13px] font-medium transition-colors hover:bg-[var(--bg-hover)] md:order-8 md:h-8"
           style={controlStyle}
         >
           <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
-          立即重整
+          <span className="hidden sm:inline">立即重整</span>
         </button>
       </search>
 
@@ -360,7 +385,7 @@ export function LogsPage() {
           entries.map((e, idx) => {
             const lvl = e.level || 'INFO';
             return (
-              <div key={`${e.ts}-${idx}`} className={`blv-row blv-row-${lvl}`}>
+              <div key={`${e.ts}-${idx}`} className={`blv-row blv-row-${lvl} min-w-0`}>
                 {e.ts && <span className="blv-ts">{e.ts}</span>}
                 <span className={`blv-lvl blv-lvl-${lvl}`}>{lvl}</span>
                 {e.room_id && (
@@ -376,19 +401,28 @@ export function LogsPage() {
                     {e.room_id}
                   </button>
                 )}
-                <span className="blv-msg">{e.text}</span>
+                <span className="blv-msg min-w-0 break-words">{e.text}</span>
               </div>
             );
           })
         )}
       </div>
 
-      {/* Original compact footer bar */}
+      {/* Compact footer bar: ultra-slim single line on mobile, full details on desktop */}
       <div
-        className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs"
+        className="flex items-center justify-between gap-2 px-1 text-[11px] leading-tight md:flex-wrap md:text-xs"
         style={{ color: 'var(--text-muted)' }}
       >
-        <span className="font-mono-num">
+        <span className="font-mono-num min-w-0 truncate md:hidden">
+          {error
+            ? `讀取失敗：${error}`
+            : meta.crossFile
+              ? `跨檔 ${meta.filesScanned} 檔 · ${meta.total} 筆`
+              : meta.file
+                ? `${meta.total} 筆 · ${formatBytes(meta.size)}`
+                : '準備就緒'}
+        </span>
+        <span className="font-mono-num hidden min-w-0 break-all md:inline">
           {error
             ? `讀取失敗：${error}`
             : meta.crossFile
@@ -397,9 +431,14 @@ export function LogsPage() {
                 ? `檔案：${meta.file}（${formatBytes(meta.size)}）｜顯示 ${meta.total} 筆`
                 : '準備就緒'}
         </span>
-        <span className="font-mono-num">
-          {meta.updatedAt ? `最後更新：${meta.updatedAt}` : ''}
-        </span>
+        {meta.updatedAt && (
+          <>
+            <span className="font-mono-num shrink-0 md:hidden">{meta.updatedAt}</span>
+            <span className="font-mono-num hidden shrink-0 md:inline">
+              最後更新：{meta.updatedAt}
+            </span>
+          </>
+        )}
       </div>
     </div>
   );

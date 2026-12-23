@@ -326,7 +326,7 @@ export function TasksPage() {
               <button
                 type="button"
                 onClick={() => setFailedExpanded((v) => !v)}
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] sm:h-7 sm:min-h-0"
                 style={{
                   borderColor: 'var(--border-strong)',
                   background: 'var(--bg-surface)',
@@ -349,7 +349,7 @@ export function TasksPage() {
                 type="button"
                 disabled={retryingAll || retryingId !== null}
                 onClick={() => void handleRetryAllFailed()}
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 sm:h-7 sm:min-h-0"
                 style={{ background: 'var(--danger)' }}
               >
                 <RotateCcw
@@ -390,7 +390,7 @@ export function TasksPage() {
                           {roomName ? `${roomName} (#${item.room_id})` : `#${item.room_id}`}
                         </span>
                         <span
-                          className="font-mono-num truncate font-medium"
+                          className="font-mono-num max-w-full break-all font-medium sm:truncate"
                           style={{ color: 'var(--text-primary)' }}
                           title={item.source_path}
                         >
@@ -406,7 +406,7 @@ export function TasksPage() {
                       type="button"
                       disabled={retryingAll || isRetrying}
                       onClick={() => void handleRetrySingleFailed(item)}
-                      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 self-start rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 sm:self-center"
+                      className="inline-flex min-h-[36px] shrink-0 cursor-pointer items-center gap-1 self-start rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 sm:h-7 sm:min-h-0 sm:self-center"
                       style={{
                         borderColor: 'var(--border-strong)',
                         color: 'var(--text-primary)',
@@ -429,11 +429,11 @@ export function TasksPage() {
       {/* Flat, clean toolbar */}
       <search
         aria-label="房間篩選與操作工具列"
-        className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b pb-3"
+        className="mb-4 flex flex-col gap-2.5 border-b pb-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between lg:gap-3"
         style={{ borderColor: 'var(--border-subtle)' }}
       >
         {/* Filter tabs */}
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
           {filterButtons.map((btn) => {
             const active = filter === btn.key;
             return (
@@ -442,7 +442,7 @@ export function TasksPage() {
                 type="button"
                 aria-pressed={active}
                 onClick={() => setFilter(btn.key)}
-                className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors"
+                className="flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:min-h-0"
                 style={{
                   background: active ? 'var(--bg-hover)' : 'transparent',
                   color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -459,7 +459,7 @@ export function TasksPage() {
 
         {/* Right controls */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
+          <div className="relative w-full sm:w-auto">
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2"
@@ -477,7 +477,7 @@ export function TasksPage() {
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
-              className="h-8 w-48 rounded-md border pr-2.5 pl-8 text-xs sm:w-56"
+              className="h-10 w-full rounded-md border pr-2.5 pl-8 text-xs sm:h-8 sm:w-56"
               style={{
                 background: 'var(--bg-surface)',
                 borderColor: 'var(--border-subtle)',
@@ -491,7 +491,7 @@ export function TasksPage() {
             aria-pressed={reversed}
             onClick={() => setReversed((v) => !v)}
             title="反轉排列順序"
-            className="flex h-8 items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            className="flex h-9 items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] sm:h-8"
             style={{
               borderColor: reversed ? 'var(--border-strong)' : 'var(--border-subtle)',
               background: reversed ? 'var(--bg-hover)' : 'var(--bg-surface)',
@@ -506,7 +506,7 @@ export function TasksPage() {
             type="button"
             onClick={handleReloadPage}
             title="重新整理網頁"
-            className="flex h-8 items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            className="flex h-9 items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] sm:h-8"
             style={{
               borderColor: 'var(--border-subtle)',
               background: 'var(--bg-surface)',
@@ -520,7 +520,7 @@ export function TasksPage() {
           <Link
             to="/inspector"
             title="影片體檢與雙檔比對"
-            className="flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium no-underline transition-colors hover:bg-[var(--bg-hover)]"
+            className="flex h-9 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium no-underline transition-colors hover:bg-[var(--bg-hover)] sm:h-8"
             style={{
               borderColor: 'var(--border-subtle)',
               background: 'var(--bg-surface)',
@@ -570,7 +570,7 @@ export function TasksPage() {
               aria-pressed={viewMode === 'cards'}
               onClick={() => changeViewMode('cards')}
               title="狀態分區卡片視圖"
-              className="flex h-7 items-center gap-1 rounded px-2 text-xs font-medium transition-colors"
+              className="flex h-8 items-center gap-1 rounded px-2 text-xs font-medium transition-colors sm:h-7"
               style={{
                 background: viewMode === 'cards' ? 'var(--bg-hover)' : 'transparent',
                 color: viewMode === 'cards' ? 'var(--text-primary)' : 'var(--text-muted)',
@@ -584,7 +584,7 @@ export function TasksPage() {
               aria-pressed={viewMode === 'list'}
               onClick={() => changeViewMode('list')}
               title="精簡清單視圖（含線路與格式）"
-              className="flex h-7 items-center gap-1 rounded px-2 text-xs font-medium transition-colors"
+              className="flex h-8 items-center gap-1 rounded px-2 text-xs font-medium transition-colors sm:h-7"
               style={{
                 background: viewMode === 'list' ? 'var(--bg-hover)' : 'transparent',
                 color: viewMode === 'list' ? 'var(--text-primary)' : 'var(--text-muted)',
@@ -598,7 +598,7 @@ export function TasksPage() {
           <button
             type="button"
             onClick={() => setAddOpen(true)}
-            className="flex h-8 items-center gap-1 rounded-md px-3 text-xs font-semibold transition-opacity hover:opacity-90"
+            className="ml-auto flex h-9 items-center gap-1 rounded-md px-3 text-xs font-semibold transition-opacity hover:opacity-90 sm:ml-0 sm:h-8"
             style={{
               background: 'var(--primary-btn)',
               color: 'var(--primary-btn-text)',
