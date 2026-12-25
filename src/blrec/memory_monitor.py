@@ -609,7 +609,7 @@ class MemoryMonitor:
                 if getattr(recorder, 'recording', False):
                     return False, f'room {room_id} is recording'
                 get_rec_files = getattr(recorder, 'get_recording_files', None)
-                if callable(get_rec_files) and list(get_rec_files()):
+                if callable(get_rec_files) and any(p for p in get_rec_files()):
                     return False, f'room {room_id} has active recording files'
 
             if getattr(task, 'running_status', None) == RunningStatus.RECORDING:

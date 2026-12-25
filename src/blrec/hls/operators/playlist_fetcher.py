@@ -112,7 +112,11 @@ class PlaylistFetcher(SupportDebugMixin):
                     except Exception as e:
                         if stop_event.is_set():
                             break
-                        log = logger.debug if is_http_status(e, 404) else logger.warning
+                        log = (
+                            logger.debug
+                            if (is_http_status(e, 400) or is_http_status(e, 404))
+                            else logger.warning
+                        )
                         log(f'Failed to fetch playlist: {compact_exc(e)}')
                         observer.on_error(e)
                         break
@@ -186,7 +190,7 @@ class PlaylistFetcher(SupportDebugMixin):
         for round_idx in range(3):
             _check_stop(stop_event)
             if round_idx > 0:
-                if is_http_status(last_exc, 404):
+                if is_http_status(last_exc, 400) or is_http_status(last_exc, 404):
                     break
                 if stop_event is not None:
                     if stop_event.wait(timeout=0.25):
