@@ -113,6 +113,49 @@ class UserToastMsg:
             toast_msg=data['toast_msg'].replace('<%', '').replace('%>', ''),
         )
 
+    @staticmethod
+    def from_danmu_v2(danmu: Danmaku) -> 'UserToastMsg':
+        data = danmu.get('data') or {}
+        sender_uinfo = data.get('sender_uinfo') or {}
+        sender_base = sender_uinfo.get('base') or {}
+        guard_info = data.get('guard_info') or {}
+        pay_info = data.get('pay_info') or {}
+
+        uid = int(sender_uinfo.get('uid') or data.get('uid') or 0)
+        username = str(
+            sender_base.get('name') or data.get('username') or data.get('uname') or ''
+        )
+        raw_guard_level = guard_info.get('guard_level')
+        if raw_guard_level is None:
+            raw_guard_level = data.get('guard_level')
+        guard_level = str(raw_guard_level) if raw_guard_level is not None else ''
+        role_name = str(guard_info.get('role_name') or data.get('role_name') or '')
+        start_time = int(guard_info.get('start_time') or data.get('start_time') or 0)
+        if start_time <= 0:
+            start_time = int(time.time())
+        raw_num = pay_info.get('num')
+        if raw_num is None:
+            raw_num = data.get('num')
+        num = int(raw_num) if raw_num is not None else 1
+        unit = str(pay_info.get('unit') or data.get('unit') or '')
+        raw_price = pay_info.get('price')
+        if raw_price is None:
+            raw_price = data.get('price')
+        price = int(raw_price) if raw_price is not None else 0
+        toast_msg = str(data.get('toast_msg') or '').replace('<%', '').replace('%>', '')
+
+        return UserToastMsg(
+            start_time=start_time,
+            uid=uid,
+            username=username,
+            unit=unit,
+            num=num,
+            price=price,
+            role_name=role_name,
+            guard_level=guard_level,
+            toast_msg=toast_msg,
+        )
+
 
 @attr.s(auto_attribs=True, frozen=True, slots=True)
 class GiftSendMsg:
@@ -210,6 +253,28 @@ class GiftSendMsg:
                 )
             )
         return results
+
+    @staticmethod
+    def from_red_pocket(danmu: Danmaku) -> 'GiftSendMsg':
+        """Parse POPULARITY_RED_POCKET_NEW into a gold GiftSendMsg (10 batteries = 1 yuan = 1000 gold seeds)."""
+        data = danmu.get('data') or {}
+        raw_price = int(data.get('price') or 0)
+        count = max(1, int(data.get('num') or 1))
+        gift_name = str(data.get('gift_name') or '').strip() or '人气红包'
+        uid = int(data.get('uid') or 0)
+        uname = str(data.get('uname') or '')
+        timestamp = int(
+            data.get('start_time') or data.get('current_time') or time.time()
+        )
+        return GiftSendMsg(
+            gift_name=gift_name,
+            count=count,
+            coin_type='gold',
+            price=raw_price * 100,
+            uid=uid,
+            uname=uname,
+            timestamp=timestamp,
+        )
 
 
 @attr.s(auto_attribs=True, frozen=True, slots=True)

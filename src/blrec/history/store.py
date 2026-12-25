@@ -13,6 +13,11 @@ from loguru import logger
 
 from . import maintenance as _maintenance
 from . import queries as _queries
+from .danmaku_index import (
+    archive_session_danmaku_xmls,
+    discover_session_danmaku_xmls,
+    summarize_danmaku_xml,
+)
 from .schema import (
     _COMPACTION_INTERVAL_SEC,
     _DEFAULT_FLUSH_WINDOW_SEC,
@@ -83,6 +88,12 @@ class HistoryStore:
     def db_path(self) -> str:
         return self._db_path
 
+    @property
+    def danmaku_archive_dir(self) -> str:
+        return os.path.join(
+            os.path.dirname(os.path.abspath(self._db_path)), 'danmaku_archive'
+        )
+
     def _open_connection(self, *, readonly: bool = False) -> sqlite3.Connection:
         parent = os.path.dirname(self._db_path)
         if parent:
@@ -125,6 +136,10 @@ class HistoryStore:
             ('sc_count', 'INTEGER NOT NULL DEFAULT 0'),
             ('guard_count', 'INTEGER NOT NULL DEFAULT 0'),
             ('gift_count', 'INTEGER NOT NULL DEFAULT 0'),
+            ('total_revenue_yuan', 'REAL'),
+            ('gift_revenue_yuan', 'REAL'),
+            ('sc_revenue_yuan', 'REAL'),
+            ('guard_revenue_yuan', 'REAL'),
             ('live_start_time', 'REAL NOT NULL DEFAULT 0'),
         )
         for col_name, col_ddl in migrations:
@@ -330,6 +345,10 @@ class HistoryStore:
         sc_count: int = 0,
         guard_count: int = 0,
         gift_count: int = 0,
+        total_revenue_yuan: Optional[float] = None,
+        gift_revenue_yuan: Optional[float] = None,
+        sc_revenue_yuan: Optional[float] = None,
+        guard_revenue_yuan: Optional[float] = None,
     ) -> None:
         if self._closed:
             return
@@ -347,6 +366,26 @@ class HistoryStore:
                     'sc_count': max(0, int(sc_count or 0)),
                     'guard_count': max(0, int(guard_count or 0)),
                     'gift_count': max(0, int(gift_count or 0)),
+                    'total_revenue_yuan': (
+                        round(max(0.0, float(total_revenue_yuan)), 2)
+                        if total_revenue_yuan is not None
+                        else None
+                    ),
+                    'gift_revenue_yuan': (
+                        round(max(0.0, float(gift_revenue_yuan)), 2)
+                        if gift_revenue_yuan is not None
+                        else None
+                    ),
+                    'sc_revenue_yuan': (
+                        round(max(0.0, float(sc_revenue_yuan)), 2)
+                        if sc_revenue_yuan is not None
+                        else None
+                    ),
+                    'guard_revenue_yuan': (
+                        round(max(0.0, float(guard_revenue_yuan)), 2)
+                        if guard_revenue_yuan is not None
+                        else None
+                    ),
                 },
             )
         )
@@ -811,7 +850,23 @@ class HistoryStore:
                     danmu_count = MAX(danmu_count, ?),
                     sc_count = MAX(sc_count, ?),
                     guard_count = MAX(guard_count, ?),
-                    gift_count = MAX(gift_count, ?)
+                    gift_count = MAX(gift_count, ?),
+                    total_revenue_yuan = CASE
+                        WHEN ? IS NOT NULL THEN ?
+                        ELSE total_revenue_yuan
+                    END,
+                    gift_revenue_yuan = CASE
+                        WHEN ? IS NOT NULL THEN ?
+                        ELSE gift_revenue_yuan
+                    END,
+                    sc_revenue_yuan = CASE
+                        WHEN ? IS NOT NULL THEN ?
+                        ELSE sc_revenue_yuan
+                    END,
+                    guard_revenue_yuan = CASE
+                        WHEN ? IS NOT NULL THEN ?
+                        ELSE guard_revenue_yuan
+                    END
                 WHERE id = ?
                 """,
                 (
@@ -821,6 +876,14 @@ class HistoryStore:
                     payload['sc_count'],
                     payload['guard_count'],
                     payload['gift_count'],
+                    payload.get('total_revenue_yuan'),
+                    payload.get('total_revenue_yuan'),
+                    payload.get('gift_revenue_yuan'),
+                    payload.get('gift_revenue_yuan'),
+                    payload.get('sc_revenue_yuan'),
+                    payload.get('sc_revenue_yuan'),
+                    payload.get('guard_revenue_yuan'),
+                    payload.get('guard_revenue_yuan'),
                     payload['id'],
                 ),
             )
@@ -1082,38 +1145,255 @@ class HistoryStore:
     # Read-only query API (short-lived read-only SQLite connection)
     # ------------------------------------------------------------------
 
+    def _backfill_sessions_on_conn(
+        self, conn: sqlite3.Connection, sessions: Sequence[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        candidates = [
+            item
+            for item in sessions
+            if item.get('interacting_users') is None or item.get('total_revenue_yuan') is None
+        ]
+        if not candidates:
+            return []
+
+        files_by_sid: Dict[int, List[Any]] = {}
+        need_query_ids: List[int] = []
+        for item in candidates:
+            sid = int(item['id'])
+            existing_files = item.get('files')
+            if isinstance(existing_files, list):
+                files_by_sid[sid] = existing_files
+            else:
+                need_query_ids.append(sid)
+
+        if need_query_ids:
+            unique_ids = list(dict.fromkeys(need_query_ids))
+            for i in range(0, len(unique_ids), 500):
+                chunk = unique_ids[i : i + 500]
+                placeholders = ','.join('?' for _ in chunk)
+                rows = conn.execute(
+                    f"""
+                    SELECT * FROM recording_session_files
+                    WHERE session_id IN ({placeholders})
+                    ORDER BY id ASC
+                    """,
+                    chunk,
+                ).fetchall()
+                for row in rows:
+                    files_by_sid.setdefault(int(row['session_id']), []).append(row)
+
+        backfill: List[Dict[str, Any]] = []
+        archive_dir = self.danmaku_archive_dir
+        for item in candidates:
+            sid = int(item['id'])
+            raw_rid = item.get('room_id')
+            rid: Optional[int] = int(raw_rid) if raw_rid is not None else None
+            xml_paths = discover_session_danmaku_xmls(
+                files_by_sid.get(sid, ()),
+                archive_dir=archive_dir,
+                room_id=rid,
+                session_id=sid,
+            )
+            if not xml_paths:
+                continue
+            if rid is not None:
+                raw_xmls = [p for p in xml_paths if p.lower().endswith('.xml')]
+                if raw_xmls:
+                    archive_session_danmaku_xmls(
+                        raw_xmls,
+                        archive_dir=archive_dir,
+                        room_id=rid,
+                        session_id=sid,
+                    )
+            readable = 0
+            dm_cnt = 0
+            sc_cnt = 0
+            guard_cnt = 0
+            gift_cnt = 0
+            gift_rev = 0.0
+            sc_rev = 0.0
+            guard_rev = 0.0
+            user_keys = set()
+            for xml_path in xml_paths:
+                summary = summarize_danmaku_xml(xml_path)
+                if summary is None:
+                    continue
+                readable += 1
+                dm_cnt += summary.danmu_count
+                sc_cnt += summary.sc_count
+                guard_cnt += summary.guard_count
+                gift_cnt += summary.gift_count
+                gift_rev += summary.gift_revenue_yuan
+                sc_rev += summary.sc_revenue_yuan
+                guard_rev += summary.guard_revenue_yuan
+                user_keys.update(summary.unique_user_keys)
+            if readable <= 0:
+                continue
+            interacting = len(user_keys)
+            eff_dm = max(dm_cnt, int(item.get('danmu_count') or 0))
+            eff_sc = max(sc_cnt, int(item.get('sc_count') or 0))
+            eff_guard = max(guard_cnt, int(item.get('guard_count') or 0))
+            eff_gift = max(gift_cnt, int(item.get('gift_count') or 0))
+            gift_rev_r = round(gift_rev, 2)
+            sc_rev_r = round(sc_rev, 2)
+            guard_rev_r = round(guard_rev, 2)
+            total_rev_r = round(gift_rev_r + sc_rev_r + guard_rev_r, 2)
+
+            item['interacting_users'] = interacting
+            item['danmu_count'] = eff_dm
+            item['sc_count'] = eff_sc
+            item['guard_count'] = eff_guard
+            item['gift_count'] = eff_gift
+            item['total_revenue_yuan'] = total_rev_r
+            item['gift_revenue_yuan'] = gift_rev_r
+            item['sc_revenue_yuan'] = sc_rev_r
+            item['guard_revenue_yuan'] = guard_rev_r
+            backfill.append(
+                {
+                    'session_id': sid,
+                    'interacting_users': interacting,
+                    'danmu_count': eff_dm,
+                    'sc_count': eff_sc,
+                    'guard_count': eff_guard,
+                    'gift_count': eff_gift,
+                    'total_revenue_yuan': total_rev_r,
+                    'gift_revenue_yuan': gift_rev_r,
+                    'sc_revenue_yuan': sc_rev_r,
+                    'guard_revenue_yuan': guard_rev_r,
+                }
+            )
+        return backfill
+
+    def _enqueue_danmaku_backfill(self, backfill: Sequence[Dict[str, Any]]) -> None:
+        for item in backfill:
+            self.update_session_danmaku_stats(
+                int(item['session_id']),
+                interacting_users=item['interacting_users'],
+                danmu_count=int(item['danmu_count']),
+                sc_count=int(item['sc_count']),
+                guard_count=int(item['guard_count']),
+                gift_count=int(item['gift_count']),
+                total_revenue_yuan=item.get('total_revenue_yuan'),
+                gift_revenue_yuan=item.get('gift_revenue_yuan'),
+                sc_revenue_yuan=item.get('sc_revenue_yuan'),
+                guard_revenue_yuan=item.get('guard_revenue_yuan'),
+            )
+
     def list_sessions(
         self,
         *,
         room_id: Optional[int] = None,
         status: Optional[str] = None,
         days: Optional[float] = None,
+        start_ts: Optional[float] = None,
+        end_ts: Optional[float] = None,
+        q: Optional[str] = None,
         limit: int = 50,
         offset: int = 0,
     ) -> Dict[str, Any]:
+        backfill: List[Dict[str, Any]] = []
+        now_ts = time.time()
         conn = self._open_connection(readonly=True)
         try:
-            return _queries.list_sessions(
+            result = _queries.list_sessions(
                 conn,
                 room_id=room_id,
                 status=status,
                 days=days,
+                start_ts=start_ts,
+                end_ts=end_ts,
+                q=q,
                 limit=limit,
                 offset=offset,
+                now_ts=now_ts,
             )
+            items = result.get('items')
+            was_rev_null_ids = set()
+            page_ids: List[int] = []
+            if isinstance(items, list) and items:
+                for it in items:
+                    sid = int(it['id'])
+                    page_ids.append(sid)
+                    if it.get('total_revenue_yuan') is None:
+                        was_rev_null_ids.add(sid)
+                backfill.extend(self._backfill_sessions_on_conn(conn, items))
+
+            extra_unbackfilled = _queries.find_unbackfilled_revenue_sessions(
+                conn,
+                room_id=room_id,
+                status=status,
+                days=days,
+                start_ts=start_ts,
+                end_ts=end_ts,
+                q=q,
+                exclude_ids=page_ids,
+                max_rows=200,
+                now_ts=now_ts,
+            )
+            if extra_unbackfilled:
+                for extra in extra_unbackfilled:
+                    was_rev_null_ids.add(int(extra['id']))
+                backfill.extend(self._backfill_sessions_on_conn(conn, extra_unbackfilled))
+
+            summary = result.get('summary')
+            if isinstance(summary, dict) and backfill and was_rev_null_ids:
+                add_total = 0.0
+                add_gift = 0.0
+                add_sc = 0.0
+                add_guard = 0.0
+                add_cnt = 0
+                counted_sids = set()
+                for entry in backfill:
+                    sid = int(entry['session_id'])
+                    if sid not in was_rev_null_ids or sid in counted_sids:
+                        continue
+                    t_rev = entry.get('total_revenue_yuan')
+                    if t_rev is None:
+                        continue
+                    counted_sids.add(sid)
+                    add_total += float(t_rev)
+                    add_gift += float(entry.get('gift_revenue_yuan') or 0.0)
+                    add_sc += float(entry.get('sc_revenue_yuan') or 0.0)
+                    add_guard += float(entry.get('guard_revenue_yuan') or 0.0)
+                    add_cnt += 1
+                if add_cnt > 0:
+                    summary['total_revenue_yuan'] = round(
+                        float(summary.get('total_revenue_yuan') or 0.0) + add_total, 2
+                    )
+                    summary['gift_revenue_yuan'] = round(
+                        float(summary.get('gift_revenue_yuan') or 0.0) + add_gift, 2
+                    )
+                    summary['sc_revenue_yuan'] = round(
+                        float(summary.get('sc_revenue_yuan') or 0.0) + add_sc, 2
+                    )
+                    summary['guard_revenue_yuan'] = round(
+                        float(summary.get('guard_revenue_yuan') or 0.0) + add_guard, 2
+                    )
+                    summary['revenue_session_count'] = (
+                        int(summary.get('revenue_session_count') or 0) + add_cnt
+                    )
         finally:
             conn.close()
+        if backfill:
+            self._enqueue_danmaku_backfill(backfill)
+        return result
 
     def get_session_detail(
         self, session_id: int, *, max_points: int = 240
     ) -> Optional[Dict[str, Any]]:
+        backfill: List[Dict[str, Any]] = []
         conn = self._open_connection(readonly=True)
         try:
-            return _queries.get_session_detail(
+            result = _queries.get_session_detail(
                 conn, session_id, max_points=max_points
             )
+            if isinstance(result, dict):
+                backfill = self._backfill_sessions_on_conn(conn, [result])
         finally:
             conn.close()
+        if backfill:
+            self._enqueue_danmaku_backfill(backfill)
+        return result
 
     def query_metrics(
         self,
@@ -1161,18 +1441,12 @@ class HistoryStore:
                 include_danmaku_stats=include_danmaku_stats,
                 live_meta=live_meta,
                 backfill_out=backfill,
+                archive_dir=self.danmaku_archive_dir,
             )
         finally:
             conn.close()
-        for item in backfill:
-            self.update_session_danmaku_stats(
-                int(item['session_id']),
-                interacting_users=item['interacting_users'],
-                danmu_count=int(item['danmu_count']),
-                sc_count=int(item['sc_count']),
-                guard_count=int(item['guard_count']),
-                gift_count=int(item['gift_count']),
-            )
+        if backfill:
+            self._enqueue_danmaku_backfill(backfill)
         return result
 
     def search_streamer_audience(
@@ -1191,6 +1465,7 @@ class HistoryStore:
                 query=query,
                 limit_per_session=limit_per_session,
                 max_sessions=max_sessions,
+                archive_dir=self.danmaku_archive_dir,
             )
         finally:
             conn.close()

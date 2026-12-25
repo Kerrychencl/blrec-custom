@@ -22,7 +22,11 @@ from ..event import (
 )
 from ..event.typing import Event
 from ..utils.url import is_transcoded_stream_url
-from .danmaku_index import discover_session_danmaku_xmls, summarize_danmaku_xml
+from .danmaku_index import (
+    archive_session_danmaku_xmls,
+    discover_session_danmaku_xmls,
+    summarize_danmaku_xml,
+)
 from .store import HistoryStore, normalize_source_key
 
 __all__ = ('HistoryService',)
@@ -400,16 +404,37 @@ class HistoryService:
         )
 
     def _persist_session_danmaku_stats(
-        self, session_id: int, file_paths: List[str], fallback_danmu_total: int = 0
+        self,
+        session_id: int,
+        file_paths: List[str],
+        fallback_danmu_total: int = 0,
+        room_id: Optional[int] = None,
     ) -> None:
         try:
             file_rows = [{'source_path': p, 'result_path': ''} for p in file_paths if p]
-            xml_paths = discover_session_danmaku_xmls(file_rows)
+            xml_paths = discover_session_danmaku_xmls(
+                file_rows,
+                archive_dir=self._store.danmaku_archive_dir,
+                room_id=room_id,
+                session_id=session_id,
+            )
+            if xml_paths and room_id is not None:
+                raw_xmls = [p for p in xml_paths if p.lower().endswith('.xml')]
+                if raw_xmls:
+                    archive_session_danmaku_xmls(
+                        raw_xmls,
+                        archive_dir=self._store.danmaku_archive_dir,
+                        room_id=room_id,
+                        session_id=session_id,
+                    )
             user_keys = set()
             danmu_count = 0
             sc_count = 0
             guard_count = 0
             gift_count = 0
+            gift_rev = 0.0
+            sc_rev = 0.0
+            guard_rev = 0.0
             readable = 0
             for xml_path in xml_paths:
                 summary = summarize_danmaku_xml(xml_path)
@@ -420,8 +445,23 @@ class HistoryService:
                 sc_count += summary.sc_count
                 guard_count += summary.guard_count
                 gift_count += summary.gift_count
+                gift_rev += summary.gift_revenue_yuan
+                sc_rev += summary.sc_revenue_yuan
+                guard_rev += summary.guard_revenue_yuan
                 user_keys.update(summary.unique_user_keys)
             interacting = len(user_keys) if readable > 0 else None
+            if readable > 0:
+                gift_rev_val: Optional[float] = round(gift_rev, 2)
+                sc_rev_val: Optional[float] = round(sc_rev, 2)
+                guard_rev_val: Optional[float] = round(guard_rev, 2)
+                total_rev_val: Optional[float] = round(
+                    gift_rev_val + sc_rev_val + guard_rev_val, 2
+                )
+            else:
+                gift_rev_val = None
+                sc_rev_val = None
+                guard_rev_val = None
+                total_rev_val = None
             eff_danmu = max(danmu_count, max(0, int(fallback_danmu_total or 0)))
             if interacting is not None or eff_danmu > 0 or sc_count > 0 or guard_count > 0 or gift_count > 0:
                 self._store.update_session_danmaku_stats(
@@ -431,6 +471,10 @@ class HistoryService:
                     sc_count=sc_count,
                     guard_count=guard_count,
                     gift_count=gift_count,
+                    total_revenue_yuan=total_rev_val,
+                    gift_revenue_yuan=gift_rev_val,
+                    sc_revenue_yuan=sc_rev_val,
+                    guard_revenue_yuan=guard_rev_val,
                 )
         except Exception as exc:
             logger.debug(f'Failed to persist danmaku stats for session {session_id}: {repr(exc)}')
@@ -559,7 +603,7 @@ class HistoryService:
                     )
                 threading.Thread(
                     target=self._persist_session_danmaku_stats,
-                    args=(state.session_id, recorded_paths, danmu_total),
+                    args=(state.session_id, recorded_paths, danmu_total, room_id),
                     daemon=True,
                     name=f'HistoryDanmakuStats-{state.session_id}',
                 ).start()
@@ -765,6 +809,9 @@ class HistoryService:
         room_id: Optional[int] = None,
         status: Optional[str] = None,
         days: Optional[float] = None,
+        start_ts: Optional[float] = None,
+        end_ts: Optional[float] = None,
+        q: Optional[str] = None,
         limit: int = 50,
         offset: int = 0,
     ) -> Dict[str, Any]:
@@ -772,6 +819,9 @@ class HistoryService:
             room_id=room_id,
             status=status,
             days=days,
+            start_ts=start_ts,
+            end_ts=end_ts,
+            q=q,
             limit=limit,
             offset=offset,
         )

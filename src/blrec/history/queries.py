@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .schema import (
     _downsample_metric_rows,
@@ -15,6 +15,7 @@ from .streamer_queries import (
 )
 
 __all__ = (
+    'find_unbackfilled_revenue_sessions',
     'get_session_detail',
     'get_streamer_history',
     'list_sessions',
@@ -23,33 +24,138 @@ __all__ = (
 )
 
 
-def list_sessions(
-    conn: sqlite3.Connection,
+def _build_session_filter_clauses(
     *,
     room_id: Optional[int] = None,
     status: Optional[str] = None,
     days: Optional[float] = None,
-    limit: int = 50,
-    offset: int = 0,
-) -> Dict[str, Any]:
-    safe_limit = max(1, min(500, int(limit)))
-    safe_offset = max(0, int(offset))
-
+    start_ts: Optional[float] = None,
+    end_ts: Optional[float] = None,
+    q: Optional[str] = None,
+    now_ts: Optional[float] = None,
+) -> Tuple[List[str], List[Any], List[str], List[Any]]:
     base_clauses: List[str] = []
     base_params: List[Any] = []
     if room_id is not None:
         base_clauses.append('room_id = ?')
         base_params.append(int(room_id))
     if days is not None and days > 0:
-        cutoff = time.time() - float(days) * 86400.0
+        ref_ts = float(now_ts) if now_ts is not None else time.time()
+        cutoff = ref_ts - float(days) * 86400.0
         base_clauses.append('started_at >= ?')
         base_params.append(cutoff)
+    if start_ts is not None:
+        base_clauses.append('started_at >= ?')
+        base_params.append(float(start_ts))
+    if end_ts is not None:
+        base_clauses.append('started_at <= ?')
+        base_params.append(float(end_ts))
+    cleaned_q = str(q or '').strip()
+    if cleaned_q:
+        like_pat = f'%{cleaned_q}%'
+        base_clauses.append(
+            '(title LIKE ? OR user_name LIKE ? OR area_name LIKE ? OR CAST(room_id AS TEXT) LIKE ?)'
+        )
+        base_params.extend([like_pat, like_pat, like_pat, like_pat])
 
     item_clauses = list(base_clauses)
     item_params = list(base_params)
     if status and status != 'all':
         item_clauses.append('status = ?')
         item_params.append(str(status))
+
+    return base_clauses, base_params, item_clauses, item_params
+
+
+def find_unbackfilled_revenue_sessions(
+    conn: sqlite3.Connection,
+    *,
+    room_id: Optional[int] = None,
+    status: Optional[str] = None,
+    days: Optional[float] = None,
+    start_ts: Optional[float] = None,
+    end_ts: Optional[float] = None,
+    q: Optional[str] = None,
+    exclude_ids: Sequence[int] = (),
+    max_rows: int = 200,
+    now_ts: Optional[float] = None,
+) -> List[Dict[str, Any]]:
+    safe_max = max(0, min(1000, int(max_rows)))
+    if safe_max <= 0:
+        return []
+    _, _, item_clauses, item_params = _build_session_filter_clauses(
+        room_id=room_id,
+        status=status,
+        days=days,
+        start_ts=start_ts,
+        end_ts=end_ts,
+        q=q,
+        now_ts=now_ts,
+    )
+    clauses = list(item_clauses)
+    params = list(item_params)
+    clauses.append('total_revenue_yuan IS NULL')
+    unique_exclude = list(dict.fromkeys(int(sid) for sid in exclude_ids))[:500]
+    if unique_exclude:
+        placeholders = ','.join('?' for _ in unique_exclude)
+        clauses.append(f'id NOT IN ({placeholders})')
+        params.extend(unique_exclude)
+
+    where_sql = f"WHERE {' AND '.join(clauses)}"
+    rows = conn.execute(
+        f"""
+        SELECT
+            id, room_id, interacting_users, danmu_count,
+            sc_count, guard_count, gift_count, total_revenue_yuan
+        FROM recording_sessions
+        {where_sql}
+        ORDER BY started_at DESC, id DESC
+        LIMIT ?
+        """,
+        [*params, safe_max],
+    ).fetchall()
+    return [
+        {
+            'id': int(r['id']),
+            'room_id': int(r['room_id']),
+            'interacting_users': (
+                int(r['interacting_users']) if r['interacting_users'] is not None else None
+            ),
+            'danmu_count': int(r['danmu_count'] or 0),
+            'sc_count': int(r['sc_count'] or 0),
+            'guard_count': int(r['guard_count'] or 0),
+            'gift_count': int(r['gift_count'] or 0),
+            'total_revenue_yuan': None,
+        }
+        for r in rows
+    ]
+
+
+def list_sessions(
+    conn: sqlite3.Connection,
+    *,
+    room_id: Optional[int] = None,
+    status: Optional[str] = None,
+    days: Optional[float] = None,
+    start_ts: Optional[float] = None,
+    end_ts: Optional[float] = None,
+    q: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+    now_ts: Optional[float] = None,
+) -> Dict[str, Any]:
+    safe_limit = max(1, min(500, int(limit)))
+    safe_offset = max(0, int(offset))
+
+    base_clauses, base_params, item_clauses, item_params = _build_session_filter_clauses(
+        room_id=room_id,
+        status=status,
+        days=days,
+        start_ts=start_ts,
+        end_ts=end_ts,
+        q=q,
+        now_ts=now_ts,
+    )
 
     base_where = f"WHERE {' AND '.join(base_clauses)}" if base_clauses else ''
     item_where = f"WHERE {' AND '.join(item_clauses)}" if item_clauses else ''
@@ -86,6 +192,20 @@ def list_sessions(
         base_params,
     ).fetchone()
 
+    revenue_row = conn.execute(
+        f"""
+        SELECT
+            COALESCE(SUM(CASE WHEN total_revenue_yuan IS NOT NULL THEN total_revenue_yuan ELSE 0 END), 0) AS total_revenue_yuan,
+            COALESCE(SUM(CASE WHEN total_revenue_yuan IS NOT NULL THEN COALESCE(gift_revenue_yuan, 0) ELSE 0 END), 0) AS gift_revenue_yuan,
+            COALESCE(SUM(CASE WHEN total_revenue_yuan IS NOT NULL THEN COALESCE(sc_revenue_yuan, 0) ELSE 0 END), 0) AS sc_revenue_yuan,
+            COALESCE(SUM(CASE WHEN total_revenue_yuan IS NOT NULL THEN COALESCE(guard_revenue_yuan, 0) ELSE 0 END), 0) AS guard_revenue_yuan,
+            SUM(CASE WHEN total_revenue_yuan IS NOT NULL THEN 1 ELSE 0 END) AS revenue_session_count
+        FROM recording_sessions
+        {item_where}
+        """,
+        item_params,
+    ).fetchone()
+
     summary = {
         'total_sessions': int(summary_row['total_sessions'] or 0) if summary_row else 0,
         'interrupted_count': int(summary_row['interrupted_count'] or 0) if summary_row else 0,
@@ -93,6 +213,21 @@ def list_sessions(
         'cancelled_count': int(summary_row['cancelled_count'] or 0) if summary_row else 0,
         'recording_count': int(summary_row['recording_count'] or 0) if summary_row else 0,
         'total_bytes': int(summary_row['total_bytes'] or 0) if summary_row else 0,
+        'total_revenue_yuan': (
+            round(float(revenue_row['total_revenue_yuan'] or 0.0), 2) if revenue_row else 0.0
+        ),
+        'gift_revenue_yuan': (
+            round(float(revenue_row['gift_revenue_yuan'] or 0.0), 2) if revenue_row else 0.0
+        ),
+        'sc_revenue_yuan': (
+            round(float(revenue_row['sc_revenue_yuan'] or 0.0), 2) if revenue_row else 0.0
+        ),
+        'guard_revenue_yuan': (
+            round(float(revenue_row['guard_revenue_yuan'] or 0.0), 2) if revenue_row else 0.0
+        ),
+        'revenue_session_count': (
+            int(revenue_row['revenue_session_count'] or 0) if revenue_row else 0
+        ),
     }
 
     room_rows = conn.execute(

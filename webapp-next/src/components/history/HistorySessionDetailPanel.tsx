@@ -15,6 +15,16 @@ import type {
 } from '../../types/api';
 import { getPostprocessBadge, normalizePathKey, RANGE_OPTIONS } from './historyHelpers';
 
+function formatRmb(yuan: number | null | undefined): string {
+  if (yuan == null || !Number.isFinite(yuan)) return '—';
+  const rounded = Math.round(yuan * 100) / 100;
+  const normalized = Object.is(rounded, -0) ? 0 : rounded;
+  return `¥${normalized.toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
 interface HistorySessionDetailPanelProps {
   isSingleSessionMode: boolean;
   currentRoomLabel: string;
@@ -280,6 +290,64 @@ export function HistorySessionDetailPanel({
                 )}
               </span>
             )}
+          </div>
+
+          {/* Estimated Session Revenue Card */}
+          <div
+            className="rounded-md border px-3 py-2.5 text-xs"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              background: 'var(--bg-canvas)',
+            }}
+          >
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <span className="font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  本場預估總流水
+                </span>
+                <span
+                  className="font-mono-num text-base font-bold"
+                  style={{
+                    color:
+                      sessionDetail.total_revenue_yuan != null &&
+                      sessionDetail.total_revenue_yuan > 0
+                        ? 'var(--text-primary)'
+                        : 'var(--text-muted)',
+                  }}
+                >
+                  {formatRmb(sessionDetail.total_revenue_yuan)}
+                </span>
+              </div>
+
+              {sessionDetail.total_revenue_yuan != null && (
+                <div
+                  className="font-mono-num flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  <span>
+                    禮物{' '}
+                    <strong style={{ color: 'var(--text-primary)' }}>
+                      {formatRmb(sessionDetail.gift_revenue_yuan ?? 0)}
+                    </strong>
+                  </span>
+                  <span>
+                    SC{' '}
+                    <strong style={{ color: 'var(--text-primary)' }}>
+                      {formatRmb(sessionDetail.sc_revenue_yuan ?? 0)}
+                    </strong>
+                  </span>
+                  <span>
+                    上艦實付{' '}
+                    <strong style={{ color: 'var(--text-primary)' }}>
+                      {formatRmb(sessionDetail.guard_revenue_yuan ?? 0)}
+                    </strong>
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="mt-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              依本場已錄彈幕統計（含人氣紅包與盲盒爆出價值，上艦優先採實付價）
+            </div>
           </div>
 
           {(sessionDetail.title_history?.length ?? 0) > 1 && (

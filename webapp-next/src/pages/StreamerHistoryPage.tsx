@@ -25,11 +25,22 @@ import type {
 const STREAMER_PAGE_SIZE = 10;
 
 const TIME_RANGE_OPTIONS: ReadonlyArray<{ label: string; days: number | undefined }> = [
-  { label: '全部', days: undefined },
+  { label: '近 7 天', days: 7 },
   { label: '近 30 天', days: 30 },
   { label: '近 90 天', days: 90 },
   { label: '近 1 年', days: 365 },
+  { label: '全部', days: undefined },
 ];
+
+function formatRmb(yuan: number | null | undefined): string {
+  if (yuan == null || !Number.isFinite(yuan)) return '—';
+  const rounded = Math.round(yuan * 100) / 100;
+  const normalized = Object.is(rounded, -0) ? 0 : rounded;
+  return `¥${normalized.toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  })}`;
+}
 
 function formatHoursMinutes(seconds: number | null | undefined): string {
   if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) {
@@ -57,7 +68,7 @@ export function StreamerHistoryPage() {
     [tasks, roomId]
   );
 
-  const [daysFilter, setDaysFilter] = useState<number | undefined>(undefined);
+  const [daysFilter, setDaysFilter] = useState<number | undefined>(30);
   const [page, setPage] = useState(0);
   const [activeTab, setActiveTab] = useState<'sessions' | 'audience'>('sessions');
   const [data, setData] = useState<StreamerHistoryResponse | null>(null);
@@ -239,7 +250,14 @@ export function StreamerHistoryPage() {
     total_unique_interacting_users: null,
     sessions_with_danmaku_xml: 0,
     active_days_365: 0,
+    total_revenue_yuan: 0,
+    gift_revenue_yuan: 0,
+    sc_revenue_yuan: 0,
+    guard_revenue_yuan: 0,
+    revenue_session_count: 0,
   };
+  const revenueSessionCount = summary.revenue_session_count ?? 0;
+  const hasRevenueData = revenueSessionCount > 0 && summary.total_revenue_yuan != null;
 
   return (
     <div className="space-y-4">
@@ -321,7 +339,7 @@ export function StreamerHistoryPage() {
                   key={opt.label}
                   type="button"
                   onClick={() => handleDaysChange(opt.days)}
-                  className="min-h-[36px] flex-1 rounded px-2.5 text-xs font-medium transition-colors sm:h-7 sm:min-h-0 sm:flex-none"
+                  className="min-h-[36px] flex-1 cursor-pointer whitespace-nowrap rounded px-2 text-xs font-medium transition-colors sm:h-7 sm:min-h-0 sm:flex-none sm:px-2.5"
                   style={{
                     background: active ? 'var(--bg-hover)' : 'transparent',
                     color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -457,11 +475,14 @@ export function StreamerHistoryPage() {
         </div>
       )}
 
-      {/* 4 KPI Cards */}
-      <section aria-label="主播歷史核心指標" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {/* 5 KPI Cards */}
+      <section
+        aria-label="主播歷史核心指標"
+        className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5"
+      >
         {/* KPI 1: 錄製場次 */}
         <div
-          className="rounded-lg border p-3.5"
+          className="min-w-0 rounded-lg border p-3.5"
           style={{
             background: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',
@@ -472,7 +493,7 @@ export function StreamerHistoryPage() {
             錄製場次
           </div>
           <div
-            className="font-mono-num mt-1 text-xl font-bold"
+            className="font-mono-num mt-1 text-lg font-bold sm:text-xl"
             style={{ color: 'var(--text-primary)' }}
           >
             {summary.total_sessions.toLocaleString()}
@@ -488,7 +509,7 @@ export function StreamerHistoryPage() {
 
         {/* KPI 2: 累計錄製時長 */}
         <div
-          className="rounded-lg border p-3.5"
+          className="min-w-0 rounded-lg border p-3.5"
           style={{
             background: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',
@@ -499,7 +520,7 @@ export function StreamerHistoryPage() {
             累計錄製時長
           </div>
           <div
-            className="font-mono-num mt-1 text-xl font-bold"
+            className="font-mono-num mt-1 text-lg font-bold sm:text-xl"
             style={{ color: 'var(--text-primary)' }}
           >
             {formatHoursMinutes(summary.total_duration_sec)}
@@ -511,7 +532,7 @@ export function StreamerHistoryPage() {
 
         {/* KPI 3: 單場平均互動人數 */}
         <div
-          className="rounded-lg border p-3.5"
+          className="min-w-0 rounded-lg border p-3.5"
           style={{
             background: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',
@@ -522,7 +543,7 @@ export function StreamerHistoryPage() {
             單場平均互動人數
           </div>
           <div
-            className="font-mono-num mt-1 text-xl font-bold"
+            className="font-mono-num mt-1 text-lg font-bold sm:text-xl"
             style={{ color: 'var(--text-primary)' }}
           >
             {summary.avg_interacting_users != null
@@ -539,7 +560,7 @@ export function StreamerHistoryPage() {
 
         {/* KPI 4: 累計錄影大小 */}
         <div
-          className="rounded-lg border p-3.5"
+          className="min-w-0 rounded-lg border p-3.5"
           style={{
             background: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',
@@ -550,13 +571,54 @@ export function StreamerHistoryPage() {
             累計錄影大小
           </div>
           <div
-            className="font-mono-num mt-1 text-xl font-bold"
+            className="font-mono-num mt-1 text-lg font-bold sm:text-xl"
             style={{ color: 'var(--text-primary)' }}
           >
             {formatBytes(summary.total_bytes)}
           </div>
           <div className="font-mono-num mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
             {summary.total_danmu.toLocaleString()} 條彈幕
+          </div>
+        </div>
+
+        {/* KPI 5: 區間預估總流水 */}
+        <div
+          className="col-span-2 min-w-0 rounded-lg border p-3.5 md:col-span-1"
+          style={{
+            background: 'var(--bg-surface)',
+            borderColor: 'var(--border-subtle)',
+            boxShadow: 'var(--shadow-card)',
+          }}
+        >
+          <div className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+            區間預估總流水
+          </div>
+          <div
+            className="font-mono-num mt-1 text-lg font-bold sm:text-xl"
+            style={{
+              color: hasRevenueData ? 'var(--text-primary)' : 'var(--text-muted)',
+            }}
+          >
+            {hasRevenueData ? formatRmb(summary.total_revenue_yuan) : '—'}
+          </div>
+          <div
+            className="font-mono-num mt-1 text-xs leading-relaxed"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            {hasRevenueData ? (
+              <>
+                <div>
+                  禮 {formatRmb(summary.gift_revenue_yuan ?? 0)} · SC{' '}
+                  {formatRmb(summary.sc_revenue_yuan ?? 0)} · 艦{' '}
+                  {formatRmb(summary.guard_revenue_yuan ?? 0)}
+                </div>
+                <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  計入 {revenueSessionCount.toLocaleString()} 場
+                </div>
+              </>
+            ) : (
+              <span style={{ color: 'var(--text-muted)' }}>區間內尚無流水統計</span>
+            )}
           </div>
         </div>
       </section>
