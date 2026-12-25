@@ -133,9 +133,9 @@ class Recorder(
         return self._recording
 
     def get_recording_files(self) -> Iterator[str]:
-        if self._stream_recorder.recording_path is not None:
+        if self._stream_recorder.recording_path:
             yield self._stream_recorder.recording_path
-        if self._danmaku_dumper.dumping_path is not None:
+        if self._danmaku_dumper.dumping_path:
             yield self._danmaku_dumper.dumping_path
 
     def get_video_files(self) -> Iterator[str]:
