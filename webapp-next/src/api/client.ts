@@ -23,6 +23,8 @@ import type {
   TaskData,
   TaskOptions,
   TaskParam,
+  UpdateSettingsData,
+  UpdateStatus,
   VideoFileDetail,
 } from '../types/api';
 
@@ -107,6 +109,19 @@ export const api = {
 
   /* Update */
   getLatestVersion: () => request<string>('/api/v1/update/version/latest'),
+  getUpdateStatus: () => request<UpdateStatus>('/api/v1/update/status'),
+  checkUpdate: () => request<UpdateStatus>('/api/v1/update/check', { method: 'POST' }),
+  applyUpdate: (mode: 'now' | 'on_idle') =>
+    request<UpdateStatus>('/api/v1/update/apply', {
+      method: 'POST',
+      body: JSON.stringify({ mode }),
+    }),
+  cancelUpdate: () => request<UpdateStatus>('/api/v1/update/cancel', { method: 'POST' }),
+  patchUpdateSettings: (payload: Partial<UpdateSettingsData>) =>
+    request<UpdateStatus>('/api/v1/update/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
 
   /* Tasks */
   getAllTasks: () => request<TaskData[]>('/api/v1/tasks/data?page=1&size=100&select=all'),

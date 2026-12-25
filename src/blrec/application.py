@@ -29,6 +29,7 @@ from .notification import (
 from .setting import Settings, SettingsIn, SettingsManager, SettingsOut, TaskOptions
 from .setting.typing import KeySetOfSettings
 from .task import DanmakuFileDetail, RecordTaskManager, TaskData, TaskParam, VideoFileDetail
+from .update.manager import UpdateManager
 from .webhook import WebHookEmitter
 
 _NOTIFIER_SPECS = (
@@ -136,6 +137,7 @@ class Application:
         )
         self._cookie_monitor.start()
         self._memory_monitor.start()
+        self._update_manager.start()
         self._history_service.start()
         self._loading_task = asyncio.create_task(self._task_manager.load_all_tasks())
         self._loading_task.add_done_callback(exception_callback)
@@ -156,6 +158,9 @@ class Application:
             return
         self._exiting = True
         try:
+            if hasattr(self, '_update_manager'):
+                await self._update_manager.stop()
+                del self._update_manager
             if hasattr(self, '_memory_monitor'):
                 await self._memory_monitor.stop()
                 del self._memory_monitor
@@ -725,6 +730,8 @@ class Application:
                 self._bark_notifier,
             ],
         )
+        self._update_manager = UpdateManager(self)
+        self._settings_manager.apply_update_settings()
 
     def _destroy(self) -> None:
         self._task_manager.space_reclaimer = None

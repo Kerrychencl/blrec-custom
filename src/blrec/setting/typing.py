@@ -33,6 +33,7 @@ KeyOfSettings = Literal[
     'telegram_notification',
     'bark_notification',
     'webhooks',
+    'update',
 ]
 
 KeySetOfSettings = AbstractSet[KeyOfSettings]

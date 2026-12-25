@@ -276,3 +276,8 @@ class SettingsManager:
 
     def apply_webhooks_settings(self) -> None:
         self._app._webhook_emitter.webhooks = [WebHook.from_settings(s) for s in self._settings.webhooks]
+
+    def apply_update_settings(self) -> None:
+        manager = getattr(self._app, '_update_manager', None)
+        if manager is not None:
+            manager.apply_settings(self._settings.update)
