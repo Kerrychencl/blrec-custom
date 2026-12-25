@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from .danmaku_index import (
+    archive_session_danmaku_xmls,
     discover_session_danmaku_xmls,
     search_danmaku_xml_audience,
     summarize_danmaku_xml,
@@ -58,18 +59,52 @@ def _fetch_files_by_session(
 
 def _summarize_session_xmls(
     file_rows: Sequence[sqlite3.Row],
-) -> Tuple[Optional[int], int, int, int, int, int, Set[str]]:
-    """Return (interacting_users, xml_count, danmu_count, sc_count, guard_count, gift_count, unique_user_keys)."""
-    xml_paths = discover_session_danmaku_xmls(file_rows)
+    *,
+    archive_dir: Optional[str] = None,
+    room_id: Optional[int] = None,
+    session_id: Optional[int] = None,
+) -> Tuple[
+    Optional[int],
+    int,
+    int,
+    int,
+    int,
+    int,
+    Set[str],
+    Optional[float],
+    Optional[float],
+    Optional[float],
+    Optional[float],
+]:
+    """Return (interacting_users, xml_count, danmu_count, sc_count, guard_count, gift_count, unique_user_keys, total_rev, gift_rev, sc_rev, guard_rev)."""
+    xml_paths = discover_session_danmaku_xmls(
+        file_rows,
+        archive_dir=archive_dir,
+        room_id=room_id,
+        session_id=session_id,
+    )
     xml_count = len(xml_paths)
     if xml_count == 0:
-        return None, 0, 0, 0, 0, 0, set()
+        return None, 0, 0, 0, 0, 0, set(), None, None, None, None
+
+    if archive_dir and room_id is not None and session_id is not None:
+        raw_xmls = [p for p in xml_paths if p.lower().endswith('.xml')]
+        if raw_xmls:
+            archive_session_danmaku_xmls(
+                raw_xmls,
+                archive_dir=archive_dir,
+                room_id=room_id,
+                session_id=session_id,
+            )
 
     readable_count = 0
     danmu_count = 0
     sc_count = 0
     guard_count = 0
     gift_count = 0
+    gift_rev = 0.0
+    sc_rev = 0.0
+    guard_rev = 0.0
     user_keys: Set[str] = set()
     for xml_path in xml_paths:
         summary = summarize_danmaku_xml(xml_path)
@@ -80,17 +115,44 @@ def _summarize_session_xmls(
         sc_count += summary.sc_count
         guard_count += summary.guard_count
         gift_count += summary.gift_count
+        gift_rev += summary.gift_revenue_yuan
+        sc_rev += summary.sc_revenue_yuan
+        guard_rev += summary.guard_revenue_yuan
         user_keys.update(summary.unique_user_keys)
 
     if readable_count == 0:
-        return None, xml_count, 0, 0, 0, 0, set()
-    return len(user_keys), xml_count, danmu_count, sc_count, guard_count, gift_count, user_keys
+        return None, xml_count, 0, 0, 0, 0, set(), None, None, None, None
+    gift_rev_r = round(gift_rev, 2)
+    sc_rev_r = round(sc_rev, 2)
+    guard_rev_r = round(guard_rev, 2)
+    total_rev_r = round(gift_rev_r + sc_rev_r + guard_rev_r, 2)
+    return (
+        len(user_keys),
+        xml_count,
+        danmu_count,
+        sc_count,
+        guard_count,
+        gift_count,
+        user_keys,
+        total_rev_r,
+        gift_rev_r,
+        sc_rev_r,
+        guard_rev_r,
+    )
 
 
 def _stored_int_or_none(row: sqlite3.Row, col: str) -> Optional[int]:
     try:
         val = row[col]
         return int(val) if val is not None else None
+    except (IndexError, KeyError, TypeError, ValueError):
+        return None
+
+
+def _stored_float_or_none(row: sqlite3.Row, col: str) -> Optional[float]:
+    try:
+        val = row[col]
+        return round(float(val), 2) if val is not None else None
     except (IndexError, KeyError, TypeError, ValueError):
         return None
 
@@ -110,6 +172,7 @@ def get_streamer_history(
     include_danmaku_stats: bool = True,
     live_meta: Optional[Mapping[str, Any]] = None,
     backfill_out: Optional[List[Dict[str, Any]]] = None,
+    archive_dir: Optional[str] = None,
 ) -> Dict[str, Any]:
     safe_room_id = int(room_id)
     safe_limit = max(1, min(500, int(limit)))
@@ -164,41 +227,110 @@ def get_streamer_history(
             calendar_rows.append((r, session_day.isoformat()))
 
     # Collect session IDs whose XML files we need to inspect
-    session_xml_stats: Dict[int, Tuple[Optional[int], int, int, int, int, int, Set[str]]] = {}
+    session_xml_stats: Dict[
+        int,
+        Tuple[
+            Optional[int],
+            int,
+            int,
+            int,
+            int,
+            int,
+            Set[str],
+            Optional[float],
+            Optional[float],
+            Optional[float],
+            Optional[float],
+        ],
+    ] = {}
     if include_danmaku_stats:
         needed_ids = [int(r['id']) for r in filtered_rows]
         needed_ids.extend(int(r['id']) for r, _ in calendar_rows)
         files_by_session = _fetch_files_by_session(conn, needed_ids)
         for sid in dict.fromkeys(needed_ids):
-            session_xml_stats[sid] = _summarize_session_xmls(files_by_session.get(sid, ()))
+            session_xml_stats[sid] = _summarize_session_xmls(
+                files_by_session.get(sid, ()),
+                archive_dir=archive_dir,
+                room_id=safe_room_id,
+                session_id=sid,
+            )
+
+    backfilled_sids: Set[int] = set()
 
     def _resolve_session_danmaku(
         row: sqlite3.Row,
-    ) -> Tuple[Optional[int], int, int, int, int, int, Set[str]]:
+    ) -> Tuple[
+        Optional[int],
+        int,
+        int,
+        int,
+        int,
+        int,
+        Set[str],
+        Optional[float],
+        Optional[float],
+        Optional[float],
+        Optional[float],
+    ]:
         stored_interacting = _stored_int_or_none(row, 'interacting_users')
         stored_dm = _stored_int(row, 'danmu_count')
         stored_sc = _stored_int(row, 'sc_count')
         stored_guard = _stored_int(row, 'guard_count')
         stored_gift = _stored_int(row, 'gift_count')
+        stored_total_rev = _stored_float_or_none(row, 'total_revenue_yuan')
+        stored_gift_rev = _stored_float_or_none(row, 'gift_revenue_yuan')
+        stored_sc_rev = _stored_float_or_none(row, 'sc_revenue_yuan')
+        stored_guard_rev = _stored_float_or_none(row, 'guard_revenue_yuan')
         if not include_danmaku_stats:
-            return stored_interacting, 0, stored_dm, stored_sc, stored_guard, stored_gift, set()
+            return (
+                stored_interacting,
+                0,
+                stored_dm,
+                stored_sc,
+                stored_guard,
+                stored_gift,
+                set(),
+                stored_total_rev,
+                stored_gift_rev,
+                stored_sc_rev,
+                stored_guard_rev,
+            )
         sid = int(row['id'])
-        xml_int, xml_cnt, xml_dm, xml_sc, xml_guard, xml_gift, ukeys = session_xml_stats.get(
-            sid, (None, 0, 0, 0, 0, 0, set())
+        (
+            xml_int,
+            xml_cnt,
+            xml_dm,
+            xml_sc,
+            xml_guard,
+            xml_gift,
+            ukeys,
+            xml_total_rev,
+            xml_gift_rev,
+            xml_sc_rev,
+            xml_guard_rev,
+        ) = session_xml_stats.get(
+            sid, (None, 0, 0, 0, 0, 0, set(), None, None, None, None)
         )
         if xml_int is not None:
             eff_dm = max(xml_dm, stored_dm)
             eff_sc = max(xml_sc, stored_sc)
             eff_guard = max(xml_guard, stored_guard)
             eff_gift = max(xml_gift, stored_gift)
-            if backfill_out is not None and (
-                stored_interacting is None
-                or stored_interacting != xml_int
-                or eff_dm > stored_dm
-                or eff_sc > stored_sc
-                or eff_guard > stored_guard
-                or eff_gift > stored_gift
+            if (
+                backfill_out is not None
+                and sid not in backfilled_sids
+                and (
+                    stored_interacting is None
+                    or stored_total_rev is None
+                    or stored_interacting != xml_int
+                    or eff_dm > stored_dm
+                    or eff_sc > stored_sc
+                    or eff_guard > stored_guard
+                    or eff_gift > stored_gift
+                    or (xml_total_rev is not None and stored_total_rev != xml_total_rev)
+                )
             ):
+                backfilled_sids.add(sid)
                 backfill_out.append(
                     {
                         'session_id': sid,
@@ -207,10 +339,38 @@ def get_streamer_history(
                         'sc_count': eff_sc,
                         'guard_count': eff_guard,
                         'gift_count': eff_gift,
+                        'total_revenue_yuan': xml_total_rev,
+                        'gift_revenue_yuan': xml_gift_rev,
+                        'sc_revenue_yuan': xml_sc_rev,
+                        'guard_revenue_yuan': xml_guard_rev,
                     }
                 )
-            return xml_int, xml_cnt, eff_dm, eff_sc, eff_guard, eff_gift, ukeys
-        return stored_interacting, xml_cnt, stored_dm, stored_sc, stored_guard, stored_gift, set()
+            return (
+                xml_int,
+                xml_cnt,
+                eff_dm,
+                eff_sc,
+                eff_guard,
+                eff_gift,
+                ukeys,
+                xml_total_rev,
+                xml_gift_rev,
+                xml_sc_rev,
+                xml_guard_rev,
+            )
+        return (
+            stored_interacting,
+            xml_cnt,
+            stored_dm,
+            stored_sc,
+            stored_guard,
+            stored_gift,
+            set(),
+            stored_total_rev,
+            stored_gift_rev,
+            stored_sc_rev,
+            stored_guard_rev,
+        )
 
     # Build filtered summary
     total_sessions = len(filtered_rows)
@@ -224,6 +384,11 @@ def get_streamer_history(
     sessions_with_danmaku_xml = 0
     sessions_with_interacting = 0
     interacting_users_sum = 0
+    sessions_with_revenue = 0
+    total_revenue_sum = 0.0
+    gift_revenue_sum = 0.0
+    sc_revenue_sum = 0.0
+    guard_revenue_sum = 0.0
     all_unique_users: Set[str] = set()
 
     for r in filtered_rows:
@@ -241,7 +406,19 @@ def get_streamer_history(
         total_duration_sec += max(0.0, float(r['duration_sec'] or 0.0))
         total_bytes += max(0, int(r['total_size'] or 0))
 
-        interacting, xml_cnt, dm_cnt, _sc, _guard, _gift, ukeys = _resolve_session_danmaku(r)
+        (
+            interacting,
+            xml_cnt,
+            dm_cnt,
+            _sc,
+            _guard,
+            _gift,
+            ukeys,
+            total_rev,
+            gift_rev,
+            sc_rev,
+            guard_rev,
+        ) = _resolve_session_danmaku(r)
         total_danmu += dm_cnt
         if xml_cnt > 0 and interacting is not None:
             sessions_with_danmaku_xml += 1
@@ -249,6 +426,12 @@ def get_streamer_history(
             sessions_with_interacting += 1
             interacting_users_sum += interacting
             all_unique_users.update(ukeys)
+        if total_rev is not None:
+            sessions_with_revenue += 1
+            total_revenue_sum += total_rev
+            gift_revenue_sum += float(gift_rev or 0.0)
+            sc_revenue_sum += float(sc_rev or 0.0)
+            guard_revenue_sum += float(guard_rev or 0.0)
 
     if sessions_with_interacting > 0:
         avg_interacting_users: Optional[int] = int(
@@ -260,6 +443,10 @@ def get_streamer_history(
     else:
         avg_interacting_users = None
         total_unique_interacting_users = None
+    total_revenue_yuan_summary = round(total_revenue_sum, 2)
+    gift_revenue_yuan_summary = round(gift_revenue_sum, 2)
+    sc_revenue_yuan_summary = round(sc_revenue_sum, 2)
+    guard_revenue_yuan_summary = round(guard_revenue_sum, 2)
 
     # Build 365-day calendar
     cal_buckets: Dict[str, Dict[str, Any]] = {}
@@ -275,7 +462,19 @@ def get_streamer_history(
             cal_buckets[date_str] = bucket
         bucket['session_count'] += 1
         bucket['duration_sec'] += max(0.0, float(r['duration_sec'] or 0.0))
-        _int_u, _xml_cnt, dm_cnt, _sc, _guard, _gift, _ukeys = _resolve_session_danmaku(r)
+        (
+            _int_u,
+            _xml_cnt,
+            dm_cnt,
+            _sc,
+            _guard,
+            _gift,
+            _ukeys,
+            _t_rev,
+            _g_rev,
+            _s_rev,
+            _gd_rev,
+        ) = _resolve_session_danmaku(r)
         bucket['danmu_count'] += dm_cnt
 
     calendar: List[Dict[str, Any]] = []
@@ -298,13 +497,29 @@ def get_streamer_history(
     sessions: List[Dict[str, Any]] = []
     for r in page_rows:
         item = _session_row_to_dict(r)
-        interacting, xml_cnt, dm_cnt, sc_cnt, guard_cnt, gift_cnt, _ukeys = _resolve_session_danmaku(r)
+        (
+            interacting,
+            xml_cnt,
+            dm_cnt,
+            sc_cnt,
+            guard_cnt,
+            gift_cnt,
+            _ukeys,
+            total_rev,
+            gift_rev,
+            sc_rev,
+            guard_rev,
+        ) = _resolve_session_danmaku(r)
         item['interacting_users'] = interacting
         item['danmaku_xml_count'] = xml_cnt
         item['danmu_count'] = dm_cnt
         item['sc_count'] = sc_cnt
         item['guard_count'] = guard_cnt
         item['gift_count'] = gift_cnt
+        item['total_revenue_yuan'] = total_rev
+        item['gift_revenue_yuan'] = gift_rev
+        item['sc_revenue_yuan'] = sc_rev
+        item['guard_revenue_yuan'] = guard_rev
         sessions.append(item)
 
     return {
@@ -324,6 +539,11 @@ def get_streamer_history(
             'total_duration_sec': round(total_duration_sec, 3),
             'total_bytes': total_bytes,
             'total_danmu': total_danmu,
+            'total_revenue_yuan': total_revenue_yuan_summary,
+            'gift_revenue_yuan': gift_revenue_yuan_summary,
+            'sc_revenue_yuan': sc_revenue_yuan_summary,
+            'guard_revenue_yuan': guard_revenue_yuan_summary,
+            'revenue_session_count': sessions_with_revenue,
             'avg_interacting_users': avg_interacting_users,
             'total_unique_interacting_users': total_unique_interacting_users,
             'sessions_with_danmaku_xml': sessions_with_danmaku_xml,
@@ -344,6 +564,7 @@ def search_streamer_audience(
     query: str,
     limit_per_session: int = 20,
     max_sessions: int = 100,
+    archive_dir: Optional[str] = None,
 ) -> Dict[str, Any]:
     safe_room_id = int(room_id)
     cleaned_query = str(query or '').strip()
@@ -382,9 +603,23 @@ def search_streamer_audience(
 
     for row in session_rows:
         sid = int(row['id'])
-        xml_paths = discover_session_danmaku_xmls(files_by_session.get(sid, ()))
+        xml_paths = discover_session_danmaku_xmls(
+            files_by_session.get(sid, ()),
+            archive_dir=archive_dir,
+            room_id=safe_room_id,
+            session_id=sid,
+        )
         if not xml_paths:
             continue
+        if archive_dir:
+            raw_xmls = [p for p in xml_paths if p.lower().endswith('.xml')]
+            if raw_xmls:
+                archive_session_danmaku_xmls(
+                    raw_xmls,
+                    archive_dir=archive_dir,
+                    room_id=safe_room_id,
+                    session_id=sid,
+                )
 
         session_matches = []
         for xml_path in xml_paths:

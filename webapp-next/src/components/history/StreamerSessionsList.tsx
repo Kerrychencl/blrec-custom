@@ -62,6 +62,53 @@ function formatWallTime(epochSeconds: number): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+function formatCompactAmount(yuan: number): string {
+  if (!Number.isFinite(yuan) || yuan <= 0) return '0';
+  if (yuan >= 10) {
+    return Math.round(yuan).toLocaleString();
+  }
+  const rounded = Math.round(yuan * 10) / 10;
+  return rounded.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+}
+
+interface RevenueSegment {
+  key: 'sc' | 'guard' | 'gift';
+  label: string;
+  amount: number;
+  color: string;
+}
+
+function getSortedRevenueSegments(
+  guard: number | null | undefined,
+  sc: number | null | undefined,
+  gift: number | null | undefined
+): RevenueSegment[] {
+  const raw: RevenueSegment[] = [
+    { key: 'sc', label: 'SC', amount: Number(sc ?? 0), color: 'var(--accent)' },
+    { key: 'guard', label: '艦', amount: Number(guard ?? 0), color: 'var(--live)' },
+    { key: 'gift', label: '禮', amount: Number(gift ?? 0), color: 'var(--ok)' },
+  ];
+  return raw.filter((item) => Number.isFinite(item.amount) && item.amount > 0).sort((a, b) => b.amount - a.amount);
+}
+
+function formatRmb(yuan: number | null | undefined): string {
+  if (yuan == null || !Number.isFinite(yuan)) return '—';
+  const rounded = Math.round(yuan * 100) / 100;
+  const normalized = Object.is(rounded, -0) ? 0 : rounded;
+  return `¥${normalized.toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function formatRevenueBreakdown(
+  guard: number | null | undefined,
+  sc: number | null | undefined,
+  gift: number | null | undefined
+): string {
+  return `艦 ${formatRmb(guard ?? 0)} · SC ${formatRmb(sc ?? 0)} · 禮 ${formatRmb(gift ?? 0)}`;
+}
+
 function inferFileKind(path: string): { kind: 'video' | 'danmaku' | 'cover'; label: string } {
   const lower = path.toLowerCase();
   if (lower.endsWith('.xml') || lower.endsWith('.jsonl') || lower.endsWith('.ass')) {
@@ -255,6 +302,16 @@ export function StreamerSessionsList({
             const pp = getPostprocessBadge(session.postprocess_status);
             const titleHistory = detail?.title_history ?? session.title_history ?? [];
             const titleChanges = Math.max(0, titleHistory.length - 1);
+            const totalRevenue = detail?.total_revenue_yuan ?? session.total_revenue_yuan;
+            const guardRevenue = detail?.guard_revenue_yuan ?? session.guard_revenue_yuan;
+            const scRevenue = detail?.sc_revenue_yuan ?? session.sc_revenue_yuan;
+            const giftRevenue = detail?.gift_revenue_yuan ?? session.gift_revenue_yuan;
+            const revenueBreakdown =
+              totalRevenue != null
+                ? formatRevenueBreakdown(guardRevenue, scRevenue, giftRevenue)
+                : undefined;
+            const revenueSegments = getSortedRevenueSegments(guardRevenue, scRevenue, giftRevenue);
+            const revenueSegTotal = revenueSegments.reduce((sum, seg) => sum + seg.amount, 0);
 
             return (
               <div
@@ -270,16 +327,16 @@ export function StreamerSessionsList({
                   type="button"
                   onClick={() => toggleExpand(session.id)}
                   aria-expanded={isOpen}
-                  className="grid w-full grid-cols-1 items-center gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)] md:grid-cols-[136px_minmax(0,1fr)_96px_118px_minmax(148px,auto)_24px] md:gap-3"
+                  className="grid w-full grid-cols-1 items-center gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)] lg:grid-cols-[136px_minmax(0,1fr)_88px_108px_minmax(136px,auto)_minmax(188px,auto)_24px] lg:gap-4"
                 >
                   {/* Start time */}
-                  <div className="flex items-center justify-between gap-2 md:block">
+                  <div className="flex items-center justify-between gap-2 lg:block">
                     <div className="font-mono-num text-xs" style={{ color: 'var(--text-secondary)' }}>
                       {formatShortDateTime(session.started_at)}
                     </div>
                     <ChevronDown
                       aria-hidden="true"
-                      className={`h-4 w-4 shrink-0 transition-transform duration-150 md:hidden ${isOpen ? 'rotate-180' : ''}`}
+                      className={`h-4 w-4 shrink-0 transition-transform duration-150 lg:hidden ${isOpen ? 'rotate-180' : ''}`}
                       style={{ color: 'var(--text-muted)' }}
                     />
                   </div>
@@ -287,7 +344,7 @@ export function StreamerSessionsList({
                   {/* Title & badges */}
                   <div className="min-w-0">
                     <div
-                      className="line-clamp-2 text-sm font-semibold md:line-clamp-none md:truncate"
+                      className="line-clamp-2 text-sm font-semibold lg:line-clamp-none lg:truncate"
                       style={{ color: 'var(--text-primary)' }}
                       title={session.title || '（無標題）'}
                     >
@@ -332,7 +389,7 @@ export function StreamerSessionsList({
 
                       {!st.interrupted && session.health_summary && (
                         <span
-                          className="max-w-full truncate rounded px-1.5 py-0.5 text-[11px] font-medium md:max-w-[16rem]"
+                          className="max-w-full truncate rounded px-1.5 py-0.5 text-[11px] font-medium lg:max-w-[16rem]"
                           style={{
                             background:
                               session.health_status === 'error'
@@ -349,58 +406,119 @@ export function StreamerSessionsList({
                     </div>
                   </div>
 
-                  {/* Mobile tier 3 metrics row; unwrapped into grid cols 3-5 on md+ */}
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 md:contents">
+                  {/* Mobile/tablet metrics row; unwrapped into grid cols 3-6 on lg+ */}
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 lg:contents">
                     {/* Duration + Size */}
-                  <div className="font-mono-num text-xs md:text-right">
-                    <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
-                      {formatDuration(session.duration_sec)}
+                    <div className="font-mono-num text-xs lg:text-right">
+                      <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                        {formatDuration(session.duration_sec)}
+                      </div>
+                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {formatBytes(session.total_size)}
+                      </div>
                     </div>
-                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      {formatBytes(session.total_size)}
-                    </div>
-                  </div>
 
-                  {/* Interacting users + danmu */}
-                  <div className="font-mono-num text-xs md:text-right">
-                    <div
-                      className="inline-flex items-center gap-1 font-medium md:justify-end"
-                      style={{ color: 'var(--text-primary)' }}
-                    >
-                      <Users aria-hidden="true" className="h-3 w-3" style={{ color: 'var(--text-muted)' }} />
-                      {session.interacting_users != null
-                        ? `${session.interacting_users.toLocaleString()} 人`
-                        : '—'}
-                    </div>
-                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      {session.interacting_users != null || (session.danmu_count ?? 0) > 0
-                        ? `${(session.danmu_count ?? 0).toLocaleString()} 條彈幕`
-                        : '無彈幕統計'}
-                    </div>
-                  </div>
-
-                  {/* Guard / SC / Gift summary */}
-                  <div className="font-mono-num text-xs md:whitespace-nowrap md:text-right">
-                    <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
-                      {session.interacting_users != null || (session.guard_count ?? 0) > 0
-                        ? `艦 ${(session.guard_count ?? 0).toLocaleString()}`
-                        : '—'}
-                    </div>
-                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      {session.interacting_users != null ||
-                      (session.sc_count ?? 0) > 0 ||
-                      (session.gift_count ?? 0) > 0
-                        ? `SC ${(session.sc_count ?? 0).toLocaleString()} · 禮 ${(session.gift_count ?? 0).toLocaleString()}`
-                        : session.file_count > 0
-                          ? `${session.file_count} 個檔案`
+                    {/* Interacting users + danmu */}
+                    <div className="font-mono-num text-xs lg:text-right">
+                      <div
+                        className="inline-flex items-center gap-1 font-medium lg:justify-end"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        <Users aria-hidden="true" className="h-3 w-3" style={{ color: 'var(--text-muted)' }} />
+                        {session.interacting_users != null
+                          ? `${session.interacting_users.toLocaleString()} 人`
                           : '—'}
+                      </div>
+                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {session.interacting_users != null || (session.danmu_count ?? 0) > 0
+                          ? `${(session.danmu_count ?? 0).toLocaleString()} 條彈幕`
+                          : '無彈幕統計'}
+                      </div>
                     </div>
-                  </div>
 
+                    {/* Guard / SC / Gift summary (preserves 艦 / SC / 禮 order) */}
+                    <div className="font-mono-num text-xs lg:whitespace-nowrap lg:text-right">
+                      <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                        {session.interacting_users != null || (session.guard_count ?? 0) > 0
+                          ? `艦 ${(session.guard_count ?? 0).toLocaleString()}`
+                          : '—'}
+                      </div>
+                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {session.interacting_users != null ||
+                        (session.sc_count ?? 0) > 0 ||
+                        (session.gift_count ?? 0) > 0
+                          ? `SC ${(session.sc_count ?? 0).toLocaleString()} · 禮 ${(session.gift_count ?? 0).toLocaleString()}`
+                          : session.file_count > 0
+                            ? `${session.file_count} 個檔案`
+                            : '—'}
+                      </div>
+                    </div>
+
+                    {/* Total revenue summary (Option B: headline + proportional hairline bar + descending breakdown) */}
+                    <div
+                      className="font-mono-num rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs lg:rounded-none lg:border-0 lg:border-l lg:border-[var(--border-subtle)] lg:bg-transparent lg:px-0 lg:py-0 lg:pl-4 lg:text-right"
+                      title={revenueBreakdown}
+                    >
+                      <div className="flex items-baseline justify-between gap-2 lg:justify-end">
+                        <span
+                          className="text-[11px] whitespace-nowrap"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          總流水
+                        </span>
+                        <span
+                          className="text-sm font-semibold whitespace-nowrap"
+                          style={{
+                            color:
+                              totalRevenue != null && totalRevenue > 0
+                                ? 'var(--text-primary)'
+                                : 'var(--text-muted)',
+                          }}
+                        >
+                          {formatRmb(totalRevenue)}
+                        </span>
+                      </div>
+                      {revenueSegments.length > 0 && revenueSegTotal > 0 && (
+                        <>
+                          <div
+                            aria-hidden="true"
+                            className="mt-1 flex h-[3px] w-full overflow-hidden rounded-full"
+                            style={{ background: 'var(--border-subtle)' }}
+                          >
+                            {revenueSegments.map((seg) => (
+                              <span
+                                key={seg.key}
+                                style={{
+                                  width: `${Math.max(4, (seg.amount / revenueSegTotal) * 100)}%`,
+                                  background: seg.color,
+                                }}
+                              />
+                            ))}
+                          </div>
+                          <div
+                            className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] whitespace-nowrap lg:justify-end"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            {revenueSegments.map((seg) => (
+                              <span key={seg.key} className="inline-flex items-center gap-1">
+                                <span
+                                  aria-hidden="true"
+                                  className="inline-block h-1.5 w-1.5 rounded-full"
+                                  style={{ background: seg.color }}
+                                />
+                                <span>
+                                  {seg.label} {formatCompactAmount(seg.amount)}
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
                   </div>
 
                   {/* Chevron */}
-                  <div className="hidden justify-center md:flex" style={{ color: 'var(--text-muted)' }}>
+                  <div className="hidden justify-center lg:flex" style={{ color: 'var(--text-muted)' }}>
                     <ChevronDown
                       aria-hidden="true"
                       className={`h-4 w-4 transition-transform duration-150 ${isOpen ? 'rotate-180' : ''}`}
@@ -544,6 +662,43 @@ export function StreamerSessionsList({
                             </span>
                           </div>
                         </div>
+                        {totalRevenue != null && (
+                          <div
+                            className="mt-2.5 border-t pt-2.5"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            <div className="flex flex-wrap items-baseline justify-between gap-2">
+                              <span style={{ color: 'var(--text-muted)' }}>本場預估總流水</span>
+                              <span
+                                className="font-mono-num text-sm font-semibold"
+                                style={{
+                                  color:
+                                    totalRevenue > 0
+                                      ? 'var(--text-primary)'
+                                      : 'var(--text-muted)',
+                                }}
+                              >
+                                {formatRmb(totalRevenue)}
+                              </span>
+                            </div>
+                            {totalRevenue > 0 && (
+                              <div
+                                className="font-mono-num mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px]"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                <span>上艦實付 {formatRmb(guardRevenue ?? 0)}</span>
+                                <span>SC {formatRmb(scRevenue ?? 0)}</span>
+                                <span>禮物 {formatRmb(giftRevenue ?? 0)}</span>
+                              </div>
+                            )}
+                            <div
+                              className="mt-1 text-[11px]"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              依本場已錄彈幕統計（含人氣紅包與盲盒爆出價值，上艦優先採實付價）
+                            </div>
+                          </div>
+                        )}
                         {session.interacting_users == null && (
                           <div
                             className="mt-2 border-t pt-1.5 text-[11px]"

@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import gzip
 import html
 import math
 import os
 import re
+import shutil
 import threading
+import zlib
 from collections import OrderedDict
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Dict, Final, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple
 
@@ -14,6 +18,7 @@ from lxml import etree
 __all__ = (
     'DanmakuFileSummary',
     'DanmakuMatchItem',
+    'archive_session_danmaku_xmls',
     'clear_danmaku_cache',
     'discover_session_danmaku_xmls',
     'search_danmaku_xml_audience',
@@ -45,6 +50,10 @@ class DanmakuFileSummary:
     sc_count: int = 0
     guard_count: int = 0
     gift_count: int = 0
+    total_revenue_yuan: float = 0.0
+    gift_revenue_yuan: float = 0.0
+    sc_revenue_yuan: float = 0.0
+    guard_revenue_yuan: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -105,11 +114,123 @@ def _row_field(row: Any, key: str, default: str = '') -> str:
         return default
 
 
-def discover_session_danmaku_xmls(file_rows: Sequence[Any]) -> List[str]:
+def _archive_sort_key(filename: str, prefix: str, suffix: str) -> Tuple[int, int, str]:
+    mid = filename[len(prefix) : len(filename) - len(suffix)]
+    if mid.isdigit():
+        return (0, int(mid), filename)
+    return (1, 0, filename)
+
+
+def _discover_archived_danmaku_xmls(
+    archive_dir: str, room_id: int, session_id: int
+) -> List[str]:
+    room_dir = os.path.join(os.path.abspath(archive_dir), str(int(room_id)))
+    prefix = f'session_{int(session_id)}_'
+    suffix = '.xml.gz'
+    try:
+        entries = os.listdir(room_dir)
+    except OSError:
+        return []
+
+    matched: List[Tuple[Tuple[int, int, str], str]] = []
+    for name in entries:
+        if not name.startswith(prefix) or not name.lower().endswith(suffix):
+            continue
+        full_path = os.path.join(room_dir, name)
+        try:
+            if os.path.isfile(full_path) and os.path.getsize(full_path) > 0:
+                matched.append((_archive_sort_key(name, prefix, suffix), os.path.abspath(full_path)))
+        except OSError:
+            continue
+    matched.sort(key=lambda item: item[0])
+    return [path for _, path in matched]
+
+
+def archive_session_danmaku_xmls(
+    xml_paths: Sequence[str],
+    *,
+    archive_dir: str,
+    room_id: int,
+    session_id: int,
+) -> List[str]:
+    """Store gzip-compressed copies of session danmaku XMLs in `<archive_dir>/<room_id>/`.
+
+    Files are written atomically via a temporary file + `os.replace`. Existing non-empty
+    archives are preserved without rewriting; missing or empty sources are ignored cleanly.
+    """
+    if not archive_dir or not xml_paths:
+        return []
+
+    seen: Set[str] = set()
+    valid_sources: List[str] = []
+    for raw_path in xml_paths:
+        if not raw_path or not isinstance(raw_path, str):
+            continue
+        lower_path = raw_path.lower()
+        if lower_path.endswith('.gz') or not lower_path.endswith('.xml'):
+            continue
+        try:
+            abs_path = os.path.abspath(raw_path)
+            norm_key = os.path.normcase(abs_path)
+        except (OSError, ValueError):
+            continue
+        if norm_key in seen:
+            continue
+        seen.add(norm_key)
+        try:
+            if os.path.isfile(abs_path) and os.path.getsize(abs_path) > 0:
+                valid_sources.append(abs_path)
+        except OSError:
+            continue
+
+    if not valid_sources:
+        return []
+
+    room_dir = os.path.join(os.path.abspath(archive_dir), str(int(room_id)))
+    try:
+        os.makedirs(room_dir, exist_ok=True)
+    except OSError:
+        return []
+
+    archived: List[str] = []
+    sid = int(session_id)
+    for idx, src_path in enumerate(valid_sources):
+        target_path = os.path.join(room_dir, f'session_{sid}_{idx}.xml.gz')
+        try:
+            if os.path.isfile(target_path) and os.path.getsize(target_path) > 0:
+                archived.append(os.path.abspath(target_path))
+                continue
+        except OSError:
+            pass
+
+        tmp_path = f'{target_path}.{os.getpid()}.{threading.get_ident()}.tmp'
+        try:
+            with open(src_path, 'rb') as src_fp, gzip.open(
+                tmp_path, 'wb', compresslevel=6
+            ) as dst_fp:
+                shutil.copyfileobj(src_fp, dst_fp, length=65536)
+            os.replace(tmp_path, target_path)
+            archived.append(os.path.abspath(target_path))
+        except OSError:
+            with suppress(OSError):
+                os.remove(tmp_path)
+            continue
+    return archived
+
+
+def discover_session_danmaku_xmls(
+    file_rows: Sequence[Any],
+    *,
+    archive_dir: Optional[str] = None,
+    room_id: Optional[int] = None,
+    session_id: Optional[int] = None,
+) -> List[str]:
     """Discover existing .xml danmaku files for a session from its file rows.
 
     Collects explicit danmaku/xml paths and sibling `<stem>.xml` paths for video files,
     deduplicated by normalized absolute path, silently skipping missing/deleted files.
+    When no original `.xml` files exist on disk and archive coordinates are supplied,
+    falls back to archived `.xml.gz` copies in `<archive_dir>/<room_id>/`.
     """
     candidates: List[str] = []
     for row in file_rows:
@@ -152,7 +273,11 @@ def discover_session_danmaku_xmls(file_rows: Sequence[Any]) -> List[str]:
                 existing.append(abs_path)
         except OSError:
             continue
-    return existing
+    if existing:
+        return existing
+    if archive_dir and room_id is not None and session_id is not None:
+        return _discover_archived_danmaku_xmls(archive_dir, int(room_id), int(session_id))
+    return []
 
 
 def _safe_float(raw: Any, default: float = 0.0) -> float:
@@ -182,9 +307,13 @@ def _make_user_key(uid: str, user: str) -> str:
 
 def _parse_xml_root(path: str) -> Optional[etree._Element]:
     try:
-        with open(path, 'rb') as fp:
-            raw_bytes = fp.read()
-    except OSError:
+        if path.lower().endswith('.gz'):
+            with gzip.open(path, 'rb') as fp:
+                raw_bytes = fp.read()
+        else:
+            with open(path, 'rb') as fp:
+                raw_bytes = fp.read()
+    except (OSError, EOFError, zlib.error):
         return None
     if not raw_bytes or not raw_bytes.strip():
         return None
@@ -211,6 +340,27 @@ def _parse_xml_root(path: str) -> Optional[etree._Element]:
     if tag.lower() not in _VALID_ROOT_TAGS:
         return None
     return root
+
+
+def _is_silver_coin(cointype: str) -> bool:
+    ct = cointype.strip().lower()
+    return bool(ct) and ('silver' in ct or 'sliver' in ct or '银' in ct or '銀' in ct)
+
+
+def _format_yuan(yuan: float) -> str:
+    rounded = round(float(yuan), 2)
+    if rounded == 0:
+        rounded = 0.0
+    text = f'{rounded:.2f}'.rstrip('0').rstrip('.')
+    return f'¥{text}'
+
+
+def _normalize_sc_yuan(raw_price: float) -> float:
+    # Legacy XML tools occasionally wrote SC price in gold seeds (e.g. 30000 = ¥30).
+    # Bilibili SC cap is ¥2000, so >= 10000 multiples of 1000 are unambiguously gold seeds.
+    if raw_price >= 10000.0 and raw_price % 1000.0 == 0.0:
+        return raw_price / 1000.0
+    return raw_price
 
 
 def _extract_event(elem: etree._Element) -> Optional[Tuple[str, float, str, str, str, str, str]]:
@@ -243,7 +393,11 @@ def _extract_event(elem: etree._Element) -> Optional[Tuple[str, float, str, str,
         sc_time = (elem.get('time') or '').strip()
         extra_parts: List[str] = []
         if price:
-            extra_parts.append(f'¥{price}')
+            price_val = _safe_float(price, -1.0)
+            if price_val >= 0:
+                extra_parts.append(_format_yuan(_normalize_sc_yuan(price_val)))
+            else:
+                extra_parts.append(f'¥{price}')
         if sc_time:
             extra_parts.append(f'{sc_time}s')
         return ('sc', time_sec, uid, user, text, ' · '.join(extra_parts), user_key)
@@ -252,27 +406,33 @@ def _extract_event(elem: etree._Element) -> Optional[Tuple[str, float, str, str,
         level = (elem.get('level') or '').strip()
         giftname = (elem.get('giftname') or '').strip() or _GUARD_LEVEL_NAMES.get(level, '') or '上艦'
         count = (elem.get('count') or '').strip()
+        count_num = max(1, int(_safe_float(count, 1.0))) if count else 1
         text = f'{giftname} x{count}' if count and count != '1' else giftname
         extra_parts = []
         if level:
             extra_parts.append(f'Lv.{level}')
-        price = (elem.get('price') or '').strip()
-        if price and price != '0':
-            extra_parts.append(price)
+        price_val = _safe_float(elem.get('price'), 0.0)
+        if price_val > 0:
+            extra_parts.append(_format_yuan((price_val * count_num) / 1000.0))
         return ('guard', time_sec, uid, user, text, ' · '.join(extra_parts), user_key)
 
     # gift
     giftname = (elem.get('giftname') or '').strip() or '禮物'
     giftcount = (elem.get('giftcount') or '').strip()
+    count_num = max(1, int(_safe_float(giftcount, 1.0))) if giftcount else 1
     text = f'{giftname} x{giftcount}' if giftcount else giftname
     cointype = (elem.get('cointype') or '').strip()
-    price = (elem.get('price') or '').strip()
-    extra_parts = []
-    if cointype:
-        extra_parts.append(cointype)
-    if price and price != '0':
-        extra_parts.append(price)
-    return ('gift', time_sec, uid, user, text, ' '.join(extra_parts), user_key)
+    price_val = _safe_float(elem.get('price'), 0.0)
+    if _is_silver_coin(cointype) or price_val <= 0:
+        extra = '免費'
+    else:
+        unit_yuan = price_val / 1000.0
+        total_yuan = (price_val * count_num) / 1000.0
+        if count_num > 1:
+            extra = f'{_format_yuan(total_yuan)} (單價 {_format_yuan(unit_yuan)})'
+        else:
+            extra = _format_yuan(total_yuan)
+    return ('gift', time_sec, uid, user, text, extra, user_key)
 
 
 def _parse_file_for_summary_and_matches(
@@ -286,12 +446,27 @@ def _parse_file_for_summary_and_matches(
     sc_count = 0
     guard_count = 0
     gift_count = 0
+    sc_revenue_yuan = 0.0
+    gift_revenue_yuan = 0.0
+    guard_revenue_yuan = 0.0
+    guard_events: List[Tuple[float, str, str, float, int]] = []
+    toast_events: List[Tuple[float, str, str, float, str, str]] = []
     unique_user_keys: Set[str] = set()
     user_names_map: Dict[str, str] = {}
     all_user_names: Set[str] = set()
     matches: List[DanmakuMatchItem] = []
 
     for child in root:
+        if child.tag == 'toast':
+            t_ts = _safe_float(child.get('ts'), 0.0)
+            t_uid = _normalize_uid(child.get('uid') or '')
+            t_user = (child.get('user') or '').strip()
+            t_level = (child.get('level') or '').strip()
+            t_price = _safe_float(child.get('price'), 0.0)
+            t_ukey = _make_user_key(t_uid, t_user)
+            toast_events.append((t_ts, t_uid, t_level, t_price, t_user, t_ukey))
+            continue
+
         extracted = _extract_event(child)
         if extracted is None:
             continue
@@ -300,10 +475,22 @@ def _parse_file_for_summary_and_matches(
             danmu_count += 1
         elif kind == 'sc':
             sc_count += 1
+            sc_price = _normalize_sc_yuan(_safe_float(child.get('price'), 0.0))
+            if sc_price > 0:
+                sc_revenue_yuan += sc_price
         elif kind == 'guard':
             guard_count += 1
+            g_level = (child.get('level') or '').strip()
+            g_price = _safe_float(child.get('price'), 0.0)
+            g_count = max(1, int(_safe_float(child.get('count'), 1.0)))
+            guard_events.append((time_sec, uid, g_level, g_price, g_count))
         elif kind == 'gift':
             gift_count += 1
+            g_coin = (child.get('cointype') or '').strip()
+            g_price = _safe_float(child.get('price'), 0.0)
+            g_count = max(1, int(_safe_float(child.get('giftcount'), 1.0)))
+            if not _is_silver_coin(g_coin) and g_price > 0:
+                gift_revenue_yuan += (g_price * g_count) / 1000.0
         if user_key:
             unique_user_keys.add(user_key)
             if user:
@@ -325,6 +512,48 @@ def _parse_file_for_summary_and_matches(
                     )
                 )
 
+    matched_toast_indices: Set[int] = set()
+    for g_ts, g_uid, g_level, g_price, g_count in guard_events:
+        best_idx: Optional[int] = None
+        best_diff = 5.000001
+        for idx, (t_ts, t_uid, t_level, _t_price, _t_user, _t_ukey) in enumerate(toast_events):
+            if idx in matched_toast_indices:
+                continue
+            if g_uid != t_uid:
+                continue
+            if g_level and t_level and g_level != t_level:
+                continue
+            diff = abs(g_ts - t_ts)
+            if diff <= 5.0 and diff < best_diff:
+                best_diff = diff
+                best_idx = idx
+        if best_idx is not None:
+            matched_toast_indices.add(best_idx)
+            t_price = toast_events[best_idx][3]
+            if t_price > 0:
+                guard_revenue_yuan += t_price / 1000.0
+            elif g_price > 0:
+                guard_revenue_yuan += (g_price * g_count) / 1000.0
+        elif g_price > 0:
+            guard_revenue_yuan += (g_price * g_count) / 1000.0
+
+    for idx, (_t_ts, _t_uid, _t_level, t_price, t_user, t_ukey) in enumerate(toast_events):
+        if idx in matched_toast_indices:
+            continue
+        guard_count += 1
+        if t_price > 0:
+            guard_revenue_yuan += t_price / 1000.0
+        if t_ukey:
+            unique_user_keys.add(t_ukey)
+            if t_user:
+                user_names_map[t_ukey] = t_user
+                all_user_names.add(t_user.lower())
+
+    gift_rev = round(gift_revenue_yuan, 2)
+    sc_rev = round(sc_revenue_yuan, 2)
+    guard_rev = round(guard_revenue_yuan, 2)
+    total_rev = round(gift_rev + sc_rev + guard_rev, 2)
+
     summary = DanmakuFileSummary(
         danmu_count=danmu_count,
         unique_user_keys=frozenset(unique_user_keys),
@@ -333,6 +562,10 @@ def _parse_file_for_summary_and_matches(
         sc_count=sc_count,
         guard_count=guard_count,
         gift_count=gift_count,
+        total_revenue_yuan=total_rev,
+        gift_revenue_yuan=gift_rev,
+        sc_revenue_yuan=sc_rev,
+        guard_revenue_yuan=guard_rev,
     )
     return summary, matches
 

@@ -19,6 +19,14 @@ import type {
   PostprocessFailedItem,
 } from '../types/api';
 
+const HISTORY_DAYS_OPTIONS: ReadonlyArray<{ label: string; value: number }> = [
+  { label: '近 7 天', value: 7 },
+  { label: '近 30 天', value: 30 },
+  { label: '近 90 天', value: 90 },
+  { label: '近 1 年', value: 365 },
+  { label: '全部', value: 0 },
+];
+
 export function HistoryPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -246,6 +254,11 @@ export function HistoryPage() {
     cancelled_count: 0,
     recording_count: 0,
     total_bytes: 0,
+    total_revenue_yuan: 0,
+    gift_revenue_yuan: 0,
+    sc_revenue_yuan: 0,
+    guard_revenue_yuan: 0,
+    revenue_session_count: 0,
   };
 
   const items = sessionsData?.items ?? [];
@@ -290,6 +303,34 @@ export function HistoryPage() {
           <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
             檢視全站錄製摘要、過程體檢狀態與下載／寫入速率曲線，點擊主播名稱可進入專屬歷史頁
           </p>
+        </div>
+
+        <div
+          role="group"
+          aria-label="時間範圍篩選"
+          className="flex w-full flex-wrap items-center justify-between gap-0.5 rounded-md border p-0.5 sm:w-auto sm:justify-start"
+          style={{
+            borderColor: 'var(--border-subtle)',
+            background: 'var(--bg-surface)',
+          }}
+        >
+          {HISTORY_DAYS_OPTIONS.map((opt) => {
+            const active = daysFilter === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => handleDaysChange(opt.value)}
+                className="min-h-[36px] flex-1 cursor-pointer whitespace-nowrap rounded px-2 text-xs font-medium transition-colors sm:h-7 sm:min-h-0 sm:flex-none sm:px-2.5"
+                style={{
+                  background: active ? 'var(--bg-hover)' : 'transparent',
+                  color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 

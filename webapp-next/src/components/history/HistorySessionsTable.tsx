@@ -26,6 +26,24 @@ import {
   STATUS_OPTIONS,
 } from './historyHelpers';
 
+function formatRmb(yuan: number | null | undefined): string {
+  if (yuan == null || !Number.isFinite(yuan)) return '—';
+  const rounded = Math.round(yuan * 100) / 100;
+  const normalized = Object.is(rounded, -0) ? 0 : rounded;
+  return `¥${normalized.toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function formatRevenueBreakdown(
+  gift: number | null | undefined,
+  sc: number | null | undefined,
+  guard: number | null | undefined
+): string {
+  return `禮 ${formatRmb(gift ?? 0)} · SC ${formatRmb(sc ?? 0)} · 艦 ${formatRmb(guard ?? 0)}`;
+}
+
 interface HistorySessionsTableProps {
   statusFilter: '' | HistorySessionStatus;
   onStatusChange: (status: '' | HistorySessionStatus) => void;
@@ -222,6 +240,7 @@ export function HistorySessionsTable({
                 <th>直播標題</th>
                 <th>時間與時長</th>
                 <th>總大小</th>
+                <th>總流水</th>
                 <th>速率（下載／寫入）</th>
                 <th>轉檔結果</th>
               </tr>
@@ -385,6 +404,50 @@ export function HistorySessionsTable({
                           </div>
                         )}
                       </div>
+                    </td>
+
+                    <td data-label="總流水">
+                      {item.total_revenue_yuan != null ? (
+                        <div
+                          className="font-mono-num max-w-[12rem] space-y-0.5 text-xs"
+                          title={formatRevenueBreakdown(
+                            item.gift_revenue_yuan,
+                            item.sc_revenue_yuan,
+                            item.guard_revenue_yuan
+                          )}
+                        >
+                          <div
+                            className="text-sm font-medium whitespace-nowrap"
+                            style={{
+                              color:
+                                item.total_revenue_yuan > 0
+                                  ? 'var(--text-primary)'
+                                  : 'var(--text-muted)',
+                            }}
+                          >
+                            {formatRmb(item.total_revenue_yuan)}
+                          </div>
+                          {item.total_revenue_yuan > 0 && (
+                            <div
+                              className="text-[11px] leading-snug"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {formatRevenueBreakdown(
+                                item.gift_revenue_yuan,
+                                item.sc_revenue_yuan,
+                                item.guard_revenue_yuan
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <span
+                          className="font-mono-num text-xs"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          —
+                        </span>
+                      )}
                     </td>
 
                     <td data-label="速率（下載／寫入）">
@@ -635,6 +698,45 @@ export function HistorySessionsTable({
                             / 峰 {formatRate(item.peak_rec_rate)}
                           </span>
                         </span>
+                      </div>
+                      <div
+                        className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5"
+                        title={
+                          item.total_revenue_yuan != null
+                            ? formatRevenueBreakdown(
+                                item.gift_revenue_yuan,
+                                item.sc_revenue_yuan,
+                                item.guard_revenue_yuan
+                              )
+                            : undefined
+                        }
+                      >
+                        <span style={{ color: 'var(--text-muted)' }}>總流水</span>
+                        <span
+                          className="font-semibold"
+                          style={{
+                            color:
+                              item.total_revenue_yuan != null && item.total_revenue_yuan > 0
+                                ? 'var(--text-primary)'
+                                : 'var(--text-muted)',
+                          }}
+                        >
+                          {formatRmb(item.total_revenue_yuan)}
+                        </span>
+                        {item.total_revenue_yuan != null && item.total_revenue_yuan > 0 && (
+                          <span
+                            className="text-[11px]"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            (
+                            {formatRevenueBreakdown(
+                              item.gift_revenue_yuan,
+                              item.sc_revenue_yuan,
+                              item.guard_revenue_yuan
+                            )}
+                            )
+                          </span>
+                        )}
                       </div>
                     </div>
 

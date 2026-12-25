@@ -104,7 +104,7 @@ export function StreamerAudiencePanel({ roomId, streamerName }: StreamerAudience
             style={{ color: 'var(--text-muted)' }}
           />
           <input
-            type="search"
+            type="text"
             value={queryInput}
             onChange={(e) => setQueryInput(e.target.value)}
             placeholder="輸入觀眾暱稱或 UID，查詢在該主播的彈幕與互動紀錄..."
@@ -121,7 +121,7 @@ export function StreamerAudiencePanel({ roomId, streamerName }: StreamerAudience
               type="button"
               onClick={handleClear}
               aria-label="清除搜尋"
-              className="absolute top-1/2 right-2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded hover:bg-[var(--bg-hover)]"
+              className="absolute top-1/2 right-2 flex h-5 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded hover:bg-[var(--bg-hover)]"
               style={{ color: 'var(--text-muted)' }}
             >
               <X aria-hidden="true" className="h-3.5 w-3.5" />

@@ -4,7 +4,7 @@ import json
 import math
 import os
 import sqlite3
-from typing import Any, Dict, Final, List, Sequence, Tuple
+from typing import Any, Dict, Final, List, Optional, Sequence, Tuple
 
 from loguru import logger
 
@@ -69,6 +69,10 @@ CREATE TABLE IF NOT EXISTS recording_sessions (
     sc_count INTEGER NOT NULL DEFAULT 0,
     guard_count INTEGER NOT NULL DEFAULT 0,
     gift_count INTEGER NOT NULL DEFAULT 0,
+    total_revenue_yuan REAL,
+    gift_revenue_yuan REAL,
+    sc_revenue_yuan REAL,
+    guard_revenue_yuan REAL,
     live_start_time REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_recording_sessions_started_at
@@ -343,6 +347,20 @@ def _session_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     sc_count = max(0, int(_row_col(row, 'sc_count', 0) or 0))
     guard_count = max(0, int(_row_col(row, 'guard_count', 0) or 0))
     gift_count = max(0, int(_row_col(row, 'gift_count', 0) or 0))
+
+    def _opt_rev(col: str) -> Optional[float]:
+        raw = _row_col(row, col, None)
+        if raw is None:
+            return None
+        try:
+            return round(float(raw), 2)
+        except (TypeError, ValueError):
+            return None
+
+    total_revenue_yuan = _opt_rev('total_revenue_yuan')
+    gift_revenue_yuan = _opt_rev('gift_revenue_yuan')
+    sc_revenue_yuan = _opt_rev('sc_revenue_yuan')
+    guard_revenue_yuan = _opt_rev('guard_revenue_yuan')
     live_start_raw = float(_row_col(row, 'live_start_time', 0.0) or 0.0)
     health_status, health_summary = _summarize_session_health(
         status=status,
@@ -390,6 +408,10 @@ def _session_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         'sc_count': sc_count,
         'guard_count': guard_count,
         'gift_count': gift_count,
+        'total_revenue_yuan': total_revenue_yuan,
+        'gift_revenue_yuan': gift_revenue_yuan,
+        'sc_revenue_yuan': sc_revenue_yuan,
+        'guard_revenue_yuan': guard_revenue_yuan,
         'live_start_time': (live_start_raw if live_start_raw > 0.0 else None),
     }
 
