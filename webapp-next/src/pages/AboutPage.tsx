@@ -1,9 +1,23 @@
-import { useEffect, useState } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Download,
+  ExternalLink,
+  Info,
+  RefreshCw,
+  RotateCw,
+  XCircle,
+} from 'lucide-react';
 import { api } from '../api/client';
+import { Modal } from '../components/Modal';
 import { useLiveMonitor } from '../context/LiveMonitorContext';
-import { formatPercent, formatTimestamp } from '../lib/format';
-import type { AppInfo } from '../types/api';
+import { useToast } from '../context/ToastContext';
+import { formatBytes, formatPercent, formatTimestamp } from '../lib/format';
+import type { AppInfo, UpdateSettingsData, UpdateStatus } from '../types/api';
 
 const PROJECT_LINKS: ReadonlyArray<{ label: string; text: string; href: string }> = [
   {
@@ -18,10 +32,47 @@ const PROJECT_LINKS: ReadonlyArray<{ label: string; text: string; href: string }
   },
 ];
 
+const CHECK_INTERVAL_OPTIONS = [1, 6, 12, 24] as const;
+
+function formatPublishedAt(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  return formatTimestamp(ms / 1000);
+}
+
+function formatLastResultTime(ts: number | string | null | undefined): string {
+  if (ts == null) return '';
+  if (typeof ts === 'number') return formatTimestamp(ts);
+  const ms = Date.parse(ts);
+  if (Number.isFinite(ms)) return formatTimestamp(ms / 1000);
+  return String(ts);
+}
+
 export function AboutPage() {
   const { appStatus } = useLiveMonitor();
+  const { notify } = useToast();
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [updateLoading, setUpdateLoading] = useState(true);
+  const [checkingAction, setCheckingAction] = useState(false);
+  const [applyingAction, setApplyingAction] = useState<'now' | 'on_idle' | 'cancel' | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [notesExpanded, setNotesExpanded] = useState(false);
+  const [confirmApplyNow, setConfirmApplyNow] = useState(false);
+
+  const loadUpdateStatus = useCallback(async () => {
+    try {
+      const data = await api.getUpdateStatus();
+      setUpdateStatus(data);
+    } catch {
+      // ignore transient errors cleanly
+    } finally {
+      setUpdateLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -36,10 +87,186 @@ export function AboutPage() {
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
+
+    api
+      .getUpdateStatus()
+      .then((data) => {
+        if (!cancelled) setUpdateStatus(data);
+      })
+      .catch(() => {
+        // ignore transient or auth errors cleanly
+      })
+      .finally(() => {
+        if (!cancelled) setUpdateLoading(false);
+      });
+
     return () => {
       cancelled = true;
     };
   }, []);
+
+  // Poll update status while downloading (2s) or scheduled (10s)
+  const currentUpdateState = updateStatus?.state;
+  useEffect(() => {
+    if (currentUpdateState !== 'downloading' && currentUpdateState !== 'scheduled') {
+      return;
+    }
+    const intervalMs = currentUpdateState === 'downloading' ? 2000 : 10000;
+    const timer = window.setInterval(() => {
+      void loadUpdateStatus();
+    }, intervalMs);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [currentUpdateState, loadUpdateStatus]);
+
+  // Poll getAppInfo every 2s while applying, and reload once restarted backend responds
+  useEffect(() => {
+    if (currentUpdateState !== 'applying') {
+      return;
+    }
+    let cancelled = false;
+    let sawDisconnect = false;
+    const prevPid = info?.pid ?? null;
+    const prevVersion = updateStatus?.current_version ?? null;
+    let timer: number | undefined;
+
+    const poll = async () => {
+      if (cancelled) return;
+      try {
+        const nextInfo = await api.getAppInfo();
+        if (cancelled) return;
+        const pidChanged = prevPid !== null && nextInfo.pid !== prevPid;
+        const verChanged = prevVersion !== null && nextInfo.version !== prevVersion;
+        if (sawDisconnect || pidChanged || verChanged) {
+          window.location.reload();
+          return;
+        }
+      } catch {
+        sawDisconnect = true;
+      }
+      if (!cancelled) {
+        timer = window.setTimeout(() => {
+          void poll();
+        }, 2000);
+      }
+    };
+
+    timer = window.setTimeout(() => {
+      void poll();
+    }, 2000);
+
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [currentUpdateState, info?.pid, updateStatus?.current_version]);
+
+  const handleCheckUpdate = async () => {
+    setCheckingAction(true);
+    try {
+      const data = await api.checkUpdate();
+      setUpdateStatus(data);
+      if (data.check_error) {
+        notify(`檢查更新失敗：${data.check_error}`, 'error');
+      } else if (data.update_available && data.latest_version) {
+        notify(`發現新版本 v${data.latest_version}`, 'info');
+      } else {
+        notify('目前已是最新版本', 'success');
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '檢查更新失敗', 'error');
+    } finally {
+      setCheckingAction(false);
+    }
+  };
+
+  const handleApplyUpdate = async (mode: 'now' | 'on_idle') => {
+    setApplyingAction(mode);
+    try {
+      const data = await api.applyUpdate(mode);
+      setUpdateStatus(data);
+      setConfirmApplyNow(false);
+      if (mode === 'now') {
+        notify('已下載並驗證更新，即將重啟服務...', 'success');
+      } else {
+        notify('已預約下播後自動更新，將於所有房間空閒後自動套用並重啟。', 'success');
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '套用更新失敗', 'error');
+      await loadUpdateStatus();
+    } finally {
+      setApplyingAction(null);
+    }
+  };
+
+  const handleCancelScheduled = async () => {
+    setApplyingAction('cancel');
+    try {
+      const data = await api.cancelUpdate();
+      setUpdateStatus(data);
+      notify('已取消預約更新', 'info');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '取消預約失敗', 'error');
+    } finally {
+      setApplyingAction(null);
+    }
+  };
+
+  const handlePatchUpdateSettings = async (patch: Partial<UpdateSettingsData>) => {
+    setSavingSettings(true);
+    try {
+      const data = await api.patchUpdateSettings(patch);
+      setUpdateStatus(data);
+      notify('已儲存自動更新設定', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '儲存更新設定失敗', 'error');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const isChecking = checkingAction || Boolean(updateStatus?.checking) || updateStatus?.state === 'checking';
+  const isDownloading = updateStatus?.state === 'downloading';
+  const isApplying = updateStatus?.state === 'applying';
+  const isScheduled = Boolean(updateStatus?.scheduled) || updateStatus?.state === 'scheduled';
+
+  const statusBadge = (() => {
+    if (!updateStatus) {
+      return {
+        label: updateLoading ? '載入中...' : '無法取得狀態',
+        color: 'var(--text-muted)',
+        bg: 'var(--bg-subtle)',
+      };
+    }
+    if (isApplying) {
+      return { label: '套用重啟中', color: 'var(--accent-strong)', bg: 'var(--accent-soft)' };
+    }
+    if (isDownloading) {
+      return { label: '下載中', color: 'var(--accent-strong)', bg: 'var(--accent-soft)' };
+    }
+    if (isScheduled) {
+      return { label: '已預約下播後更新', color: 'var(--warn)', bg: 'var(--warn-soft)' };
+    }
+    if (updateStatus.update_available && updateStatus.latest_version) {
+      return {
+        label: `有新版本 v${updateStatus.latest_version}`,
+        color: 'var(--accent-strong)',
+        bg: 'var(--accent-soft)',
+      };
+    }
+    if (updateStatus.last_checked_at) {
+      return { label: '已是最新版本', color: 'var(--ok)', bg: 'var(--ok-soft)' };
+    }
+    return { label: '尚未檢查', color: 'var(--text-muted)', bg: 'var(--bg-subtle)' };
+  })();
+
+  const currentIntervalHours = updateStatus?.settings.check_interval_hours ?? 6;
+  const intervalChoices = CHECK_INTERVAL_OPTIONS.includes(
+    currentIntervalHours as (typeof CHECK_INTERVAL_OPTIONS)[number]
+  )
+    ? [...CHECK_INTERVAL_OPTIONS]
+    : [...CHECK_INTERVAL_OPTIONS, currentIntervalHours].sort((a, b) => a - b);
 
   return (
     <div className="mx-auto max-w-4xl space-y-5">
@@ -100,6 +327,446 @@ export function AboutPage() {
         </dl>
       </section>
 
+      {/* Version Update Section */}
+      <section
+        className="rounded-lg border"
+        style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+      >
+        <div
+          className="flex flex-col gap-3 border-b px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="m-0 text-sm font-semibold">版本更新</h2>
+              <span
+                className="inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold"
+                style={{ color: statusBadge.color, background: statusBadge.bg }}
+              >
+                {statusBadge.label}
+              </span>
+            </div>
+            <div className="font-mono-num text-xs" style={{ color: 'var(--text-muted)' }}>
+              上次檢查：
+              {updateStatus?.last_checked_at ? formatTimestamp(updateStatus.last_checked_at) : '尚未檢查'}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={isChecking || isDownloading || isApplying || applyingAction !== null}
+            onClick={handleCheckUpdate}
+            className="inline-flex min-h-10 w-full shrink-0 items-center justify-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-55 sm:min-h-0 sm:w-auto"
+            style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+          >
+            <RefreshCw
+              aria-hidden="true"
+              className={`h-3.5 w-3.5 ${isChecking ? 'animate-spin' : ''}`}
+            />
+            <span>{isChecking ? '檢查中...' : '檢查更新'}</span>
+          </button>
+        </div>
+
+        <div className="space-y-3.5 p-4 text-sm">
+          {/* Last result banner */}
+          {updateStatus?.last_result && (
+            <div
+              className="flex items-start gap-2.5 rounded-md border px-3 py-2.5 text-xs"
+              style={
+                updateStatus.last_result.status === 'applied'
+                  ? {
+                      borderColor: 'var(--ok)',
+                      background: 'var(--ok-soft)',
+                      color: 'var(--text-primary)',
+                    }
+                  : updateStatus.last_result.status === 'rolled_back'
+                    ? {
+                        borderColor: 'var(--warn)',
+                        background: 'var(--warn-soft)',
+                        color: 'var(--text-primary)',
+                      }
+                    : {
+                        borderColor: 'var(--danger)',
+                        background: 'var(--danger-soft)',
+                        color: 'var(--text-primary)',
+                      }
+              }
+            >
+              {updateStatus.last_result.status === 'applied' ? (
+                <CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--ok)' }} />
+              ) : updateStatus.last_result.status === 'rolled_back' ? (
+                <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--warn)' }} />
+              ) : (
+                <XCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--danger)' }} />
+              )}
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="font-semibold">
+                  {updateStatus.last_result.status === 'applied'
+                    ? '上次更新已成功套用'
+                    : updateStatus.last_result.status === 'rolled_back'
+                      ? '上次更新啟動失敗，已自動還原至舊版本'
+                      : '上次更新套用失敗'}
+                  {updateStatus.last_result.from_version && updateStatus.last_result.to_version
+                    ? `（v${updateStatus.last_result.from_version} → v${updateStatus.last_result.to_version}）`
+                    : ''}
+                </div>
+                {updateStatus.last_result.message && (
+                  <div className="break-words" style={{ color: 'var(--text-secondary)' }}>
+                    {updateStatus.last_result.message}
+                  </div>
+                )}
+                {updateStatus.last_result.timestamp && (
+                  <div className="font-mono-num" style={{ color: 'var(--text-muted)' }}>
+                    {formatLastResultTime(updateStatus.last_result.timestamp)}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Check / apply error */}
+          {(updateStatus?.check_error || updateStatus?.error_message) && (
+            <div
+              className="flex items-start gap-2.5 rounded-md border px-3 py-2.5 text-xs"
+              style={{
+                borderColor: 'var(--danger)',
+                background: 'var(--danger-soft)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <XCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--danger)' }} />
+              <div className="min-w-0 flex-1 break-words">
+                {updateStatus.error_message || updateStatus.check_error}
+              </div>
+            </div>
+          )}
+
+          {/* Watchdog note */}
+          {updateStatus && !updateStatus.can_apply && updateStatus.watchdog_note && (
+            <div
+              className="flex items-start gap-2.5 rounded-md border px-3 py-2.5 text-xs"
+              style={{
+                borderColor: 'var(--border-strong)',
+                background: 'var(--bg-subtle)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <Info aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
+              <div className="min-w-0 flex-1 break-words">{updateStatus.watchdog_note}</div>
+            </div>
+          )}
+
+          {/* Available update details */}
+          {updateStatus?.update_available && (
+            <div
+              className="space-y-3 rounded-lg border p-3.5"
+              style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
+            >
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0 space-y-1">
+                  <div className="break-words text-sm font-semibold">
+                    {updateStatus.release_name || `v${updateStatus.latest_version}`}
+                  </div>
+                  <div
+                    className="font-mono-num flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <span>版本：v{updateStatus.latest_version}</span>
+                    {updateStatus.published_at && (
+                      <span>發佈時間：{formatPublishedAt(updateStatus.published_at)}</span>
+                    )}
+                    {updateStatus.asset_size != null && (
+                      <span>套件大小：{formatBytes(updateStatus.asset_size)}</span>
+                    )}
+                  </div>
+                </div>
+
+                {updateStatus.release_url && (
+                  <a
+                    href={updateStatus.release_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-10 w-full shrink-0 items-center justify-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium no-underline transition-colors hover:bg-[var(--bg-hover)] sm:min-h-0 sm:w-auto"
+                    style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+                  >
+                    <span>前往 GitHub 發行頁</span>
+                    <ExternalLink aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                  </a>
+                )}
+              </div>
+
+              {/* Release notes (plain text, safe) */}
+              {updateStatus.release_notes && (
+                <div
+                  className="rounded-md border"
+                  style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-surface)' }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setNotesExpanded((v) => !v)}
+                    className="flex min-h-10 w-full items-center justify-between px-3 py-2 text-left text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] sm:min-h-0"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    <span>更新說明</span>
+                    {notesExpanded ? (
+                      <ChevronUp aria-hidden="true" className="h-4 w-4 shrink-0" />
+                    ) : (
+                      <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0" />
+                    )}
+                  </button>
+                  {notesExpanded && (
+                    <div
+                      className="scroller max-h-64 overflow-y-auto border-t px-3 py-2.5 text-xs leading-relaxed whitespace-pre-wrap break-words"
+                      style={{
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      {updateStatus.release_notes}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Incompatible warning */}
+              {!updateStatus.compatible && (
+                <div
+                  className="flex items-start gap-2.5 rounded-md border px-3 py-2.5 text-xs"
+                  style={{
+                    borderColor: 'var(--warn)',
+                    background: 'var(--warn-soft)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--warn)' }} />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="font-semibold">此版本無法直接原地更新</div>
+                    <div className="break-words" style={{ color: 'var(--text-secondary)' }}>
+                      {updateStatus.incompatibility_reason ||
+                        '此版本新增了本機未安裝的相依套件，請前往 GitHub 發行頁下載完整壓縮包手動更新。'}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Compatible + watchdog enabled controls */}
+              {updateStatus.compatible && updateStatus.can_apply && (
+                <div className="space-y-2.5">
+                  {isApplying ? (
+                    <div
+                      className="flex items-center gap-2.5 rounded-md border px-3 py-2.5 text-xs font-medium"
+                      style={{
+                        borderColor: 'var(--accent-strong)',
+                        background: 'var(--accent-soft)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <RotateCw aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin" style={{ color: 'var(--accent-strong)' }} />
+                      <span>正在套用更新並重啟服務，完成後將自動重新載入...</span>
+                    </div>
+                  ) : isDownloading ? (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="inline-flex items-center gap-1.5 font-medium">
+                          <Download aria-hidden="true" className="h-3.5 w-3.5" />
+                          正在下載並驗證更新套件...
+                        </span>
+                        <span className="font-mono-num font-semibold">
+                          {updateStatus.progress_percent}%
+                        </span>
+                      </div>
+                      <div
+                        className="h-2 w-full overflow-hidden rounded-full"
+                        style={{ background: 'var(--bg-surface)' }}
+                      >
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${Math.max(0, Math.min(100, updateStatus.progress_percent))}%`,
+                            background: 'var(--accent-strong)',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ) : isScheduled ? (
+                    <div
+                      className="flex flex-col gap-3 rounded-md border px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                      style={{
+                        borderColor: 'var(--warn)',
+                        background: 'var(--warn-soft)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-1.5 font-semibold">
+                          <Clock aria-hidden="true" className="h-4 w-4 shrink-0" style={{ color: 'var(--warn)' }} />
+                          <span>
+                            已預約更新至 v{updateStatus.scheduled_version || updateStatus.latest_version}
+                            ，將在所有主播下播且後處理完成後自動套用並重啟
+                          </span>
+                        </div>
+                        <div style={{ color: 'var(--text-secondary)' }}>
+                          目前狀態：
+                          {updateStatus.all_idle
+                            ? '全部空閒，即將進行套用前複查'
+                            : `等待空閒中（${updateStatus.busy_reason || '尚有房間錄製或後處理中'}）`}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={applyingAction !== null}
+                        onClick={handleCancelScheduled}
+                        className="min-h-10 w-full shrink-0 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-55 sm:min-h-0 sm:w-auto"
+                        style={{
+                          borderColor: 'var(--border-strong)',
+                          background: 'var(--bg-surface)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        {applyingAction === 'cancel' ? '取消中...' : '取消預約'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                        <button
+                          type="button"
+                          disabled={!updateStatus.all_idle || applyingAction !== null}
+                          onClick={() => setConfirmApplyNow(true)}
+                          className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-semibold transition-opacity disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-0 sm:w-auto"
+                          style={{
+                            background: 'var(--primary-btn)',
+                            color: 'var(--primary-btn-text)',
+                          }}
+                        >
+                          <RotateCw aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                          <span>{applyingAction === 'now' ? '準備更新中...' : '立即更新並重啟'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={applyingAction !== null}
+                          onClick={() => void handleApplyUpdate('on_idle')}
+                          className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-md border px-3.5 py-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-0 sm:w-auto"
+                          style={{
+                            borderColor: 'var(--border-strong)',
+                            background: 'var(--bg-surface)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          <Clock aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            {applyingAction === 'on_idle' ? '排程中...' : '預約下播後自動更新'}
+                          </span>
+                        </button>
+                      </div>
+
+                      {!updateStatus.all_idle && (
+                        <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                          目前有房間正在錄製或後處理，無法立即重啟
+                          {updateStatus.busy_reason ? `（${updateStatus.busy_reason}）` : ''}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Embedded Auto-Update Settings */}
+          <div
+            className="space-y-3 border-t pt-3.5"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <div className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+              自動更新設定
+            </div>
+
+            <div
+              className="flex flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between"
+              style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
+            >
+              <div className="min-w-0">
+                <div className="text-sm font-medium">定期自動檢查新版本</div>
+                <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  背景定時向 GitHub Releases 查詢最新版資訊，不影響錄製連線。
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-3 sm:justify-end">
+                <select
+                  aria-label="檢查更新間隔"
+                  disabled={savingSettings || !updateStatus || !updateStatus.settings.auto_check}
+                  value={currentIntervalHours}
+                  onChange={(e) =>
+                    void handlePatchUpdateSettings({
+                      check_interval_hours: Number(e.target.value),
+                    })
+                  }
+                  className="min-h-10 rounded-md border px-2.5 py-1.5 text-xs disabled:opacity-50 sm:min-h-0"
+                  style={{
+                    borderColor: 'var(--border-strong)',
+                    background: 'var(--bg-surface)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {intervalChoices.map((hrs) => (
+                    <option key={hrs} value={hrs}>
+                      每 {hrs} 小時
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(updateStatus?.settings.auto_check)}
+                  aria-label="定期自動檢查新版本"
+                  disabled={savingSettings || !updateStatus}
+                  onClick={() =>
+                    updateStatus &&
+                    void handlePatchUpdateSettings({
+                      auto_check: !updateStatus.settings.auto_check,
+                    })
+                  }
+                  className="app-switch shrink-0 disabled:opacity-50"
+                >
+                  <span className="app-switch-thumb" />
+                </button>
+              </div>
+            </div>
+
+            <div
+              className="flex items-center justify-between gap-3 rounded-lg border p-3"
+              style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
+            >
+              <div className="min-w-0">
+                <div className="text-sm font-medium">發現相容新版時自動預約下播更新</div>
+                <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  預設關閉。開啟後僅會先下載排隊，必等所有主播下播且轉檔完成後才自動套用重啟
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(updateStatus?.settings.auto_update_on_idle)}
+                aria-label="發現相容新版時自動預約下播更新"
+                disabled={savingSettings || !updateStatus}
+                onClick={() =>
+                  updateStatus &&
+                  void handlePatchUpdateSettings({
+                    auto_update_on_idle: !updateStatus.settings.auto_update_on_idle,
+                  })
+                }
+                className="app-switch shrink-0 disabled:opacity-50"
+              >
+                <span className="app-switch-thumb" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Live Resource Metrics */}
       <section aria-label="即時資源狀態" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3">
         {[
@@ -146,6 +813,43 @@ export function AboutPage() {
           </dl>
         </section>
       )}
+
+      {/* Confirm Immediate Apply Modal */}
+      <Modal
+        open={confirmApplyNow}
+        onClose={() => applyingAction === null && setConfirmApplyNow(false)}
+        title={`確認立即更新至 v${updateStatus?.latest_version ?? ''}？`}
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={applyingAction !== null}
+              onClick={() => setConfirmApplyNow(false)}
+              className="min-h-10 flex-1 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-[var(--bg-hover)] sm:min-h-0 sm:flex-none"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={applyingAction !== null}
+              onClick={() => void handleApplyUpdate('now')}
+              className="min-h-10 flex-1 rounded-md px-3.5 py-1.5 text-sm font-semibold transition-opacity disabled:opacity-60 sm:min-h-0 sm:flex-none"
+              style={{
+                background: 'var(--primary-btn)',
+                color: 'var(--primary-btn-text)',
+              }}
+            >
+              {applyingAction === 'now' ? '套用中...' : '確認立即更新並重啟'}
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+          系統將下載並驗證新版本套件，隨後優雅關閉 blrec 並由守護腳本自動套用與重啟。若新版本啟動失敗，守護腳本會自動還原回目前版本。
+        </p>
+      </Modal>
     </div>
   );
 }

@@ -56,8 +56,31 @@ export function Layout() {
   const [openedUnreadIds, setOpenedUnreadIds] = useState<Set<string>>(() => new Set());
   const [confirmAction, setConfirmAction] = useState<'restart' | 'exit' | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [updateBadge, setUpdateBadge] = useState<'none' | 'available' | 'scheduled'>('none');
   const menuRef = useRef<HTMLDivElement>(null);
   const alertRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getUpdateStatus()
+      .then((status) => {
+        if (cancelled) return;
+        if (status.scheduled) {
+          setUpdateBadge('scheduled');
+        } else if (status.update_available) {
+          setUpdateBadge('available');
+        } else {
+          setUpdateBadge('none');
+        }
+      })
+      .catch(() => {
+        // silently ignore transient errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!menuOpen && !alertOpen) return;
@@ -196,7 +219,18 @@ export function Layout() {
                     }`
                   }
                 >
-                  <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+                  <span className="relative inline-flex shrink-0">
+                    <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+                    {to === '/about' && updateBadge !== 'none' && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full"
+                        style={{
+                          background: updateBadge === 'scheduled' ? 'var(--warn)' : 'var(--live)',
+                        }}
+                      />
+                    )}
+                  </span>
                   <span className="hidden sm:inline">{label}</span>
                 </NavLink>
               ))}
@@ -524,7 +558,18 @@ export function Layout() {
               }`
             }
           >
-            <Icon aria-hidden="true" className="h-5 w-5 shrink-0" />
+            <span className="relative inline-flex shrink-0">
+              <Icon aria-hidden="true" className="h-5 w-5 shrink-0" />
+              {to === '/about' && updateBadge !== 'none' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full"
+                  style={{
+                    background: updateBadge === 'scheduled' ? 'var(--warn)' : 'var(--live)',
+                  }}
+                />
+              )}
+            </span>
             <span>{shortLabel}</span>
           </NavLink>
         ))}

@@ -68,6 +68,7 @@ __all__ = (
     'TelegramNotificationSettings',
     'BarkNotificationSettings',
     'WebHookSettings',
+    'UpdateSettings',
 )
 
 DEFAULT_OUT_DIR: Final[str] = os.environ.get('BLREC_DEFAULT_OUT_DIR', '.')
@@ -514,6 +515,18 @@ class WebHookSettings(WebHookEventSettings):
     url: Annotated[str, HttpUrl]
 
 
+class UpdateSettings(BaseModel):
+    auto_check: bool = True
+    check_interval_hours: int = 6
+    auto_update_on_idle: bool = False
+
+    @validator('check_interval_hours')
+    def _validate_check_interval_hours(cls, value: int) -> int:
+        if not (1 <= value <= 168):
+            raise ValueError('check_interval_hours must be between 1 and 168')
+        return value
+
+
 class Settings(BaseModel):
     _MAX_TASKS: ClassVar[int] = 100
     _MAX_WEBHOOKS: ClassVar[int] = 50
@@ -535,6 +548,7 @@ class Settings(BaseModel):
     telegram_notification: TelegramNotificationSettings = TelegramNotificationSettings()
     bark_notification: BarkNotificationSettings = BarkNotificationSettings()
     webhooks: Annotated[List[WebHookSettings], Field(max_items=50)] = []
+    update: UpdateSettings = UpdateSettings()
 
     @classmethod
     def load(cls, path: str) -> Settings:
@@ -582,6 +596,7 @@ class SettingsIn(BaseModel):
     telegram_notification: Optional[TelegramNotificationSettings] = None
     bark_notification: Optional[BarkNotificationSettings] = None
     webhooks: Optional[List[WebHookSettings]] = None
+    update: Optional[UpdateSettings] = None
 
 
 class SettingsOut(SettingsIn):

@@ -467,6 +467,10 @@ export interface HistorySession {
   quality_number?: QualityNumber | null;
   is_transcoded?: boolean;
   stream_format?: string;
+  total_revenue_yuan?: number | null;
+  gift_revenue_yuan?: number | null;
+  sc_revenue_yuan?: number | null;
+  guard_revenue_yuan?: number | null;
 }
 
 export interface HistorySessionSummary {
@@ -476,6 +480,11 @@ export interface HistorySessionSummary {
   cancelled_count: number;
   recording_count: number;
   total_bytes: number;
+  total_revenue_yuan?: number;
+  gift_revenue_yuan?: number;
+  sc_revenue_yuan?: number;
+  guard_revenue_yuan?: number;
+  revenue_session_count?: number;
 }
 
 export interface HistoryRoomOption {
@@ -533,6 +542,11 @@ export interface StreamerHistorySummary {
   total_unique_interacting_users: number | null;
   sessions_with_danmaku_xml: number;
   active_days_365: number;
+  total_revenue_yuan?: number;
+  gift_revenue_yuan?: number;
+  sc_revenue_yuan?: number;
+  guard_revenue_yuan?: number;
+  revenue_session_count?: number;
 }
 
 export interface StreamerCalendarDay {
@@ -754,4 +768,50 @@ export interface HistoryMetricsResponse {
 export interface LiveEventMessage {
   type: string;
   data: Record<string, unknown>;
+}
+
+/* ---------- Remote Update ---------- */
+
+export interface UpdateLastResult {
+  status: 'applied' | 'rolled_back' | 'failed';
+  from_version?: string | null;
+  to_version?: string | null;
+  timestamp?: number | string | null;
+  message?: string | null;
+}
+
+export interface UpdateSettingsData {
+  auto_check: boolean;
+  check_interval_hours: number;
+  auto_update_on_idle: boolean;
+}
+
+export interface UpdateStatus {
+  current_version: string;
+  repo: string;
+  can_apply: boolean;
+  watchdog_note: string;
+  state: 'idle' | 'checking' | 'downloading' | 'scheduled' | 'applying' | 'error';
+  checking: boolean;
+  last_checked_at: number | null;
+  check_error: string | null;
+  update_available: boolean;
+  latest_version: string | null;
+  release_name: string | null;
+  release_notes: string | null;
+  release_url: string | null;
+  published_at: string | null;
+  asset_name: string | null;
+  asset_size: number | null;
+  compatible: boolean;
+  incompatibility_reason: string | null;
+  all_idle: boolean;
+  busy_reason: string;
+  scheduled: boolean;
+  scheduled_version: string | null;
+  scheduled_at: number | null;
+  progress_percent: number;
+  error_message: string | null;
+  last_result: UpdateLastResult | null;
+  settings: UpdateSettingsData;
 }
