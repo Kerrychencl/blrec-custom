@@ -6,13 +6,18 @@
 
 ## 畫面預覽
 
-<img width="32%" alt="盯台總覽（卡片模式）" src="docs/screenshots/tasks-cards.png" />
-<img width="32%" alt="盯台總覽（清單模式）" src="docs/screenshots/tasks-list.png" />
-<img width="32%" alt="錄製歷史與近 30 天總流水" src="docs/screenshots/history-overview.png" />
-
-<img width="32%" alt="主播個人歷史與流水佔比" src="docs/screenshots/streamer-history.png" />
-<img width="32%" alt="即時日誌（跨檔最近 300 筆）" src="docs/screenshots/logs.png" />
-<img width="32%" alt="關於與遠端自動更新" src="docs/screenshots/about-update.png" />
+<table>
+  <tr>
+    <td align="center" width="33%"><img alt="盯台總覽（卡片模式）" src="docs/screenshots/tasks-cards.png" /><br /><sub>盯台總覽（卡片模式）</sub></td>
+    <td align="center" width="33%"><img alt="盯台總覽（清單模式）" src="docs/screenshots/tasks-list.png" /><br /><sub>盯台總覽（清單模式）</sub></td>
+    <td align="center" width="33%"><img alt="全站錄製歷史" src="docs/screenshots/history-overview.png" /><br /><sub>全站錄製歷史</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><img alt="主播個人歷史與流水佔比" src="docs/screenshots/streamer-history.png" /><br /><sub>主播個人歷史與流水佔比</sub></td>
+    <td align="center" width="33%"><img alt="即時日誌（跨檔最近 300 筆）" src="docs/screenshots/logs.png" /><br /><sub>即時日誌（跨檔最近 300 筆）</sub></td>
+    <td align="center" width="33%"><img alt="關於與遠端自動更新" src="docs/screenshots/about-update.png" /><br /><sub>關於與遠端自動更新</sub></td>
+  </tr>
+</table>
 
 ---
 
@@ -136,7 +141,7 @@ BLREC_CONFIG=path/to/settings.toml BLREC_OUT_DIR=path/to/dir BLREC_LOG_DIR=path/
 <summary>開發與建置（後端／webapp-next 前端）</summary>
 
 ```bash
-git clone -b custom-slim https://github.com/Kerrychencl/blrec-custom.git
+git clone https://github.com/Kerrychencl/blrec-custom.git
 cd blrec-custom
 
 # 後端開發環境
