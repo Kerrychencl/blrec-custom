@@ -1,18 +1,18 @@
 # Bilibili Live Streaming Recorder (blrec-custom)
 
-基於 [acgnhiki/blrec](https://github.com/acgnhiki/blrec)（`v2.0.0-beta.5`）深度翻新與強化穩定性的 B 站直播自動錄製工具（目前版本 **`v3.6.0`**，主分支 `custom-slim`）。
+基於 [acgnhiki/blrec](https://github.com/acgnhiki/blrec)（`v2.0.0-beta.5`）深度翻新與強化穩定性的 B 站直播自動錄製工具（目前版本 **`v3.7.0`**，主分支 `master`）。
 
 支援自動開播錄製、同步彈幕、無縫拼接、自動轉檔、硬碟空間回收與事件通知，並內建全新繁體中文網頁控制台與即時日誌檢視，即使背景常駐（無黑窗）掛機，也能只靠瀏覽器掌握多個直播間狀態。
 
 ## 畫面預覽
 
-<img width="32%" alt="image" src="https://github.com/user-attachments/assets/b8411c08-73ad-46c2-842b-2653df05f87b" />
-<img width="32%" alt="image" src="https://github.com/user-attachments/assets/3f056740-2c64-46f0-9b66-08feef574854" />
-<img width="32%" alt="image" src="https://github.com/user-attachments/assets/7f917e28-5d7a-423c-b073-b01b88a9a7d3" />
+<img width="32%" alt="盯台總覽（卡片模式）" src="docs/screenshots/tasks-cards.png" />
+<img width="32%" alt="盯台總覽（清單模式）" src="docs/screenshots/tasks-list.png" />
+<img width="32%" alt="錄製歷史與近 30 天總流水" src="docs/screenshots/history-overview.png" />
 
-<img width="32%" alt="image" src="https://github.com/user-attachments/assets/db8c3a20-936e-415f-aa49-c90611f090bc" />
-<img width="32%" alt="image" src="https://github.com/user-attachments/assets/371a3ac0-85a7-41bf-acf1-5b6435a3714f" />
-<img width="32%" alt="image" src="https://github.com/user-attachments/assets/7949f8b9-cb27-48f1-8c1d-41d00390d5f7" />
+<img width="32%" alt="主播個人歷史與流水佔比" src="docs/screenshots/streamer-history.png" />
+<img width="32%" alt="即時日誌（跨檔最近 300 筆）" src="docs/screenshots/logs.png" />
+<img width="32%" alt="關於與遠端自動更新" src="docs/screenshots/about-update.png" />
 
 ---
 
@@ -42,7 +42,7 @@
 支援 Windows 10+ 或 Windows Server 2016+，壓縮包已內建獨立 Python 執行環境與 `ffmpeg`。
 
 - **首次安裝**：
-  1. 前往 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載 `blrec-custom-v3.6.0-win64.zip`。
+  1. 前往 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載 `blrec-custom-v3.7.0-win64.zip`。
   2. 解壓縮後執行 `run.bat`（或直接執行 `run.ps1`）。
   3. 瀏覽器會自動開啟 `http://localhost:2233`。
 - **從舊版升級**：
@@ -73,7 +73,7 @@
 
 ```bash
 # 從 Releases 下載對應版本的 .whl 後安裝或升級
-pip install blrec-3.6.0-py3-none-any.whl --upgrade
+pip install blrec-3.7.0-py3-none-any.whl --upgrade
 
 # 移除
 pip uninstall blrec
