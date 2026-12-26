@@ -596,6 +596,18 @@ class MemoryMonitor:
         if sem is not None and sem.locked():
             return False, 'postprocessor worker semaphore is locked'
 
+        manual_remux = getattr(self._app, '_manual_remux_manager', None)
+        if manual_remux is not None:
+            has_active = getattr(manual_remux, 'has_active_jobs', None)
+            if callable(has_active) and has_active():
+                return False, 'manual remux job is active'
+
+        manual_merge = getattr(self._app, '_manual_merge_manager', None)
+        if manual_merge is not None:
+            has_active = getattr(manual_merge, 'has_active_jobs', None)
+            if callable(has_active) and has_active():
+                return False, 'manual merge job is active'
+
         tasks_map = getattr(self._task_manager, '_tasks', None)
         if not isinstance(tasks_map, dict):
             return True, 'idle'

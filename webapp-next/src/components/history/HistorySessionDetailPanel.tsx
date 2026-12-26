@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, FileVideo, RotateCcw } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, FileVideo, Layers, RotateCcw } from 'lucide-react';
 import { RateTrendChart } from '../RateTrendChart';
 import {
   basename,
@@ -11,19 +11,16 @@ import {
 import type {
   HistoryMetricsResponse,
   HistorySessionDetail,
+  ManualRemuxJob,
   PostprocessFailedItem,
 } from '../../types/api';
-import { getPostprocessBadge, normalizePathKey, RANGE_OPTIONS } from './historyHelpers';
-
-function formatRmb(yuan: number | null | undefined): string {
-  if (yuan == null || !Number.isFinite(yuan)) return '—';
-  const rounded = Math.round(yuan * 100) / 100;
-  const normalized = Object.is(rounded, -0) ? 0 : rounded;
-  return `¥${normalized.toLocaleString('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`;
-}
+import {
+  formatRmb,
+  getPostprocessBadge,
+  normalizePathKey,
+  RANGE_OPTIONS,
+} from './historyHelpers';
+import { RemuxFileButton } from './RemuxFileButton';
 
 interface HistorySessionDetailPanelProps {
   isSingleSessionMode: boolean;
@@ -39,6 +36,10 @@ interface HistorySessionDetailPanelProps {
   failedByFileKey: Map<string, PostprocessFailedItem>;
   retryingKeys: Set<string>;
   onRetryFile: (matched: PostprocessFailedItem) => void;
+  remuxActiveJobsByPath?: Map<string, ManualRemuxJob>;
+  remuxSubmittingPaths?: Set<string>;
+  onRemuxFile?: (sourcePath: string) => void;
+  onMergeSessionFiles?: (paths: string[]) => void;
 }
 
 export function HistorySessionDetailPanel({
@@ -55,6 +56,10 @@ export function HistorySessionDetailPanel({
   failedByFileKey,
   retryingKeys,
   onRetryFile,
+  remuxActiveJobsByPath,
+  remuxSubmittingPaths,
+  onRemuxFile,
+  onMergeSessionFiles,
 }: HistorySessionDetailPanelProps) {
   return (
     <section
@@ -383,11 +388,34 @@ export function HistorySessionDetailPanel({
           {/* Session Files List */}
           <div>
             <div
-              className="mb-2 flex items-center gap-1.5 text-xs font-semibold"
+              className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold"
               style={{ color: 'var(--text-secondary)' }}
             >
-              <FileVideo aria-hidden="true" className="h-3.5 w-3.5" />
-              <span>錄製檔案明細（{sessionDetail.files.length}）</span>
+              <span className="inline-flex items-center gap-1.5">
+                <FileVideo aria-hidden="true" className="h-3.5 w-3.5" />
+                <span>錄製檔案明細（{sessionDetail.files.length}）</span>
+              </span>
+              {sessionDetail.files.length >= 2 && onMergeSessionFiles && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onMergeSessionFiles(
+                      sessionDetail.files
+                        .map((f) => f.result_path || f.source_path)
+                        .filter((p): p is string => Boolean(p))
+                    )
+                  }
+                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{
+                    borderColor: 'var(--border-strong)',
+                    background: 'var(--bg-surface)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <Layers aria-hidden="true" className="h-3 w-3" style={{ color: 'var(--accent)' }} />
+                  合併本場分段
+                </button>
+              )}
             </div>
 
             {sessionDetail.files.length === 0 ? (
@@ -473,6 +501,15 @@ export function HistorySessionDetailPanel({
                             {isFileRetrying ? '重試中...' : '重新轉檔'}
                           </button>
                         )}
+                        <RemuxFileButton
+                          displayPath={displayPath}
+                          postprocessStatus={file.postprocess_status}
+                          sessionStatus={sessionDetail.status}
+                          hasFailedRetry={Boolean(matchedFailed)}
+                          activeJobsByPath={remuxActiveJobsByPath}
+                          submittingPaths={remuxSubmittingPaths}
+                          onRemux={onRemuxFile}
+                        />
                       </div>
                     </div>
                   );

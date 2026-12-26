@@ -13,8 +13,15 @@ import type {
   LogAlertsResponse,
   LogFilesResponse,
   LogTailResponse,
+  ManualMergeJob,
+  ManualMergeJobsResponse,
+  ManualRemuxJob,
+  ManualRemuxJobsResponse,
+  MergeProbeResponse,
+  MergeScanResponse,
   PostprocessFailedItem,
   PostprocessRetryAllData,
+  RemuxScanResponse,
   ResponseMessage,
   RoomCustomOptionsResponse,
   Settings,
@@ -229,6 +236,73 @@ export const api = {
       `/api/v1/tasks/${roomId}/skip-current-live`,
       { method: 'DELETE' }
     ),
+
+  scanRemuxFiles: (dir: string, recursive = false, limit = 200) => {
+    const qs = new URLSearchParams({
+      dir,
+      recursive: String(recursive),
+      limit: String(limit),
+    });
+    return request<RemuxScanResponse>(`/api/v1/postprocess/remux/scan?${qs.toString()}`);
+  },
+  startManualRemux: (payload: {
+    source_path: string;
+    output_dir?: string;
+    delete_source?: boolean;
+    overwrite?: boolean;
+  }) =>
+    request<ManualRemuxJob>('/api/v1/postprocess/remux', {
+      method: 'POST',
+      body: JSON.stringify({
+        source_path: payload.source_path,
+        output_dir: payload.output_dir ?? '',
+        delete_source: payload.delete_source ?? false,
+        overwrite: payload.overwrite ?? false,
+      }),
+    }),
+  getManualRemuxJobs: () =>
+    request<ManualRemuxJobsResponse>('/api/v1/postprocess/remux/jobs'),
+
+  scanMergeFiles: (dir: string, recursive = false, limit = 200) => {
+    const qs = new URLSearchParams({
+      dir,
+      recursive: String(recursive),
+      limit: String(limit),
+    });
+    return request<MergeScanResponse>(`/api/v1/postprocess/merge/scan?${qs.toString()}`);
+  },
+  probeMergePlan: (payload: {
+    source_paths: string[];
+    output_dir?: string;
+    output_name?: string;
+  }) =>
+    request<MergeProbeResponse>('/api/v1/postprocess/merge/probe', {
+      method: 'POST',
+      body: JSON.stringify({
+        source_paths: payload.source_paths,
+        output_dir: payload.output_dir ?? '',
+        output_name: payload.output_name ?? '',
+      }),
+    }),
+  startManualMerge: (payload: {
+    source_paths: string[];
+    output_dir?: string;
+    output_name?: string;
+    merge_danmaku?: boolean;
+    overwrite?: boolean;
+  }) =>
+    request<ManualMergeJob>('/api/v1/postprocess/merge', {
+      method: 'POST',
+      body: JSON.stringify({
+        source_paths: payload.source_paths,
+        output_dir: payload.output_dir ?? '',
+        output_name: payload.output_name ?? '',
+        merge_danmaku: payload.merge_danmaku ?? true,
+        overwrite: payload.overwrite ?? false,
+      }),
+    }),
+  getManualMergeJobs: () =>
+    request<ManualMergeJobsResponse>('/api/v1/postprocess/merge/jobs'),
 
   getFailedPostprocessTasks: (roomId?: number) => {
     const query = roomId != null && roomId > 0 ? `?room_id=${roomId}` : '';

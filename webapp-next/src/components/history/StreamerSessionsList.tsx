@@ -5,6 +5,7 @@ import {
   FileImage,
   FileText,
   FileVideo,
+  Layers,
   Loader2,
   MessageSquareText,
   RotateCcw,
@@ -30,11 +31,14 @@ import type {
   StreamerHistorySession,
 } from '../../types/api';
 import {
+  formatRmb,
   getPostprocessBadge,
   getSessionStatusBadge,
   normalizePathKey,
   STATUS_OPTIONS,
 } from './historyHelpers';
+import { RemuxFileButton } from './RemuxFileButton';
+import { useInlineRemux } from './useInlineRemux';
 
 interface StreamerSessionsListProps {
   sessions: StreamerHistorySession[];
@@ -46,6 +50,7 @@ interface StreamerSessionsListProps {
   failedByFileKey: Map<string, PostprocessFailedItem>;
   retryingKeys: Set<string>;
   onRetryFile: (matched: PostprocessFailedItem) => Promise<void>;
+  onMergeSessionFiles?: (paths: string[]) => void;
 }
 
 function formatShortDateTime(epochSeconds: number): string {
@@ -91,16 +96,6 @@ function getSortedRevenueSegments(
   return raw.filter((item) => Number.isFinite(item.amount) && item.amount > 0).sort((a, b) => b.amount - a.amount);
 }
 
-function formatRmb(yuan: number | null | undefined): string {
-  if (yuan == null || !Number.isFinite(yuan)) return '—';
-  const rounded = Math.round(yuan * 100) / 100;
-  const normalized = Object.is(rounded, -0) ? 0 : rounded;
-  return `¥${normalized.toLocaleString('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`;
-}
-
 function formatRevenueBreakdown(
   guard: number | null | undefined,
   sc: number | null | undefined,
@@ -135,6 +130,7 @@ export function StreamerSessionsList({
   failedByFileKey,
   retryingKeys,
   onRetryFile,
+  onMergeSessionFiles,
 }: StreamerSessionsListProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'' | HistorySessionStatus>('');
@@ -167,6 +163,16 @@ export function StreamerSessionsList({
       });
     }
   }, []);
+
+  const {
+    activeJobsByPath: remuxActiveJobsByPath,
+    submittingPaths: remuxSubmittingPaths,
+    startRemuxFile,
+  } = useInlineRemux(() => {
+    expandedIds.forEach((sid) => {
+      void fetchDetail(sid);
+    });
+  });
 
   const toggleExpand = (sessionId: number) => {
     const isCurrentlyOpen = expandedIds.has(sessionId);
@@ -884,19 +890,42 @@ export function StreamerSessionsList({
                           錄製檔案清單
                           {detail ? `（${detail.files.length}）` : ''}
                         </span>
-                        {detailError && (
-                          <button
-                            type="button"
-                            onClick={() => void fetchDetail(session.id)}
-                            className="rounded border px-2 py-0.5 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
-                            style={{
-                              borderColor: 'var(--border-strong)',
-                              color: 'var(--text-primary)',
-                            }}
-                          >
-                            重新載入
-                          </button>
-                        )}
+                        <div className="flex items-center gap-1.5">
+                          {detail && detail.files.length >= 2 && onMergeSessionFiles && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onMergeSessionFiles(
+                                  detail.files
+                                    .map((f) => f.result_path || f.source_path)
+                                    .filter((p): p is string => Boolean(p))
+                                )
+                              }
+                              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                              style={{
+                                borderColor: 'var(--border-strong)',
+                                background: 'var(--bg-canvas)',
+                                color: 'var(--text-primary)',
+                              }}
+                            >
+                              <Layers aria-hidden="true" className="h-3 w-3" style={{ color: 'var(--accent)' }} />
+                              合併本場分段
+                            </button>
+                          )}
+                          {detailError && (
+                            <button
+                              type="button"
+                              onClick={() => void fetchDetail(session.id)}
+                              className="rounded border px-2 py-0.5 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+                              style={{
+                                borderColor: 'var(--border-strong)',
+                                color: 'var(--text-primary)',
+                              }}
+                            >
+                              重新載入
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       {isDetailLoading ? (
@@ -1021,6 +1050,19 @@ export function StreamerSessionsList({
                                       {isFileRetrying ? '重試中...' : '重新轉檔'}
                                     </button>
                                   )}
+                                  <RemuxFileButton
+                                    displayPath={displayPath}
+                                    postprocessStatus={file.postprocess_status}
+                                    sessionStatus={
+                                      session.status === 'recording' || detail.status === 'recording'
+                                        ? 'recording'
+                                        : detail.status
+                                    }
+                                    hasFailedRetry={Boolean(matchedFailed)}
+                                    activeJobsByPath={remuxActiveJobsByPath}
+                                    submittingPaths={remuxSubmittingPaths}
+                                    onRemux={(path) => void startRemuxFile(path)}
+                                  />
                                 </div>
                               </div>
                             );
