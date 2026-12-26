@@ -103,6 +103,131 @@ export interface RoomCustomOptionsResponse {
   global_defaults: RoomEffectiveOptionsValues;
 }
 
+export interface RemuxScanItem {
+  path: string;
+  name: string;
+  dir: string;
+  size: number;
+  mtime: number;
+  ext: string;
+  has_mp4: boolean;
+}
+
+export interface RemuxScanResponse {
+  dir: string;
+  recursive: boolean;
+  total: number;
+  truncated: boolean;
+  items: RemuxScanItem[];
+}
+
+export type ManualRemuxStatus = 'queued' | 'running' | 'completed' | 'failed';
+
+export interface ManualRemuxJob {
+  job_id: string;
+  source_path: string;
+  output_path: string;
+  status: ManualRemuxStatus;
+  progress: number;
+  delete_source: boolean;
+  overwrite: boolean;
+  error: string;
+  created_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+}
+
+export interface ManualRemuxJobsResponse {
+  items: ManualRemuxJob[];
+}
+
+export interface MergeScanItem {
+  path: string;
+  name: string;
+  dir: string;
+  size: number;
+  mtime: number;
+  ext: string;
+  has_xml: boolean;
+  xml_path: string | null;
+}
+
+export interface MergeScanResponse {
+  dir: string;
+  recursive: boolean;
+  total: number;
+  truncated: boolean;
+  items: MergeScanItem[];
+}
+
+export interface MergeSegmentProbe {
+  path: string;
+  name: string;
+  duration_sec: number;
+  video_codec: string;
+  width: number | null;
+  height: number | null;
+  pix_fmt: string;
+  fps: number | null;
+  video_duration_sec: number | null;
+  audio_codec: string;
+  sample_rate: number | null;
+  channels: number | null;
+  audio_duration_sec: number | null;
+  av_drift_sec: number;
+  size: number;
+  ext: string;
+  has_xml: boolean;
+  xml_path: string | null;
+}
+
+export interface MergeProbeResponse {
+  compatible: boolean;
+  errors: string[];
+  warnings: string[];
+  segments: MergeSegmentProbe[];
+  total_duration_sec: number;
+  total_size: number;
+  required_bytes: number;
+  disk_free_bytes: number | null;
+  xml_count: number;
+  suggested_output_path: string;
+  suggested_xml_path: string;
+  output_ext: string;
+}
+
+export type ManualMergeStatus = 'queued' | 'running' | 'completed' | 'failed';
+
+export interface ManualMergeDanmakuCounts {
+  d: number;
+  sc: number;
+  gift: number;
+  guard: number;
+  toast: number;
+  total: number;
+}
+
+export interface ManualMergeJob {
+  job_id: string;
+  source_paths: string[];
+  output_path: string;
+  output_xml_path: string | null;
+  merge_danmaku: boolean;
+  status: ManualMergeStatus;
+  progress: number;
+  total_duration_sec: number;
+  warnings: string[];
+  danmaku_counts: ManualMergeDanmakuCounts | null;
+  error: string;
+  created_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+}
+
+export interface ManualMergeJobsResponse {
+  items: ManualMergeJob[];
+}
+
 export interface SkipCurrentLiveData {
   room_id: number;
   skipping_current_live: boolean;

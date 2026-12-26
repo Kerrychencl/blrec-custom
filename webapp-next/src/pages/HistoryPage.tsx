@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { FileVideo, Layers } from 'lucide-react';
 import { api } from '../api/client';
 import { HistorySessionDetailPanel } from '../components/history/HistorySessionDetailPanel';
 import { HistorySessionsTable } from '../components/history/HistorySessionsTable';
 import { HistorySummaryCards } from '../components/history/HistorySummaryCards';
+import { ManualMergeModal } from '../components/history/ManualMergeModal';
+import { ManualRemuxModal } from '../components/history/ManualRemuxModal';
+import { useInlineRemux } from '../components/history/useInlineRemux';
 import {
   normalizePathKey,
   PAGE_SIZE,
@@ -51,6 +55,11 @@ export function HistoryPage() {
 
   const [failedItems, setFailedItems] = useState<PostprocessFailedItem[]>([]);
   const [retryingKeys, setRetryingKeys] = useState<Set<string>>(() => new Set());
+  const [manualRemuxOpen, setManualRemuxOpen] = useState(false);
+  const [manualMergeOpen, setManualMergeOpen] = useState(false);
+  const [manualMergeInitialPaths, setManualMergeInitialPaths] = useState<string[] | undefined>(
+    undefined
+  );
 
   // Redirect legacy /history?room=<roomId> directly to the unified streamer history page
   useEffect(() => {
@@ -193,6 +202,14 @@ export function HistoryPage() {
     ]);
   }, [loadFailedPostprocess, loadSessions, loadSessionDetail, selectedSessionId]);
 
+  const {
+    activeJobsByPath: remuxActiveJobsByPath,
+    submittingPaths: remuxSubmittingPaths,
+    startRemuxFile,
+  } = useInlineRemux(() => {
+    void refreshAfterRetry();
+  });
+
   const handleRetryFile = async (matched: PostprocessFailedItem) => {
     const key = `file:${matched.id}`;
     setRetryingKeys((prev) => new Set(prev).add(key));
@@ -305,32 +322,65 @@ export function HistoryPage() {
           </p>
         </div>
 
-        <div
-          role="group"
-          aria-label="時間範圍篩選"
-          className="flex w-full flex-wrap items-center justify-between gap-0.5 rounded-md border p-0.5 sm:w-auto sm:justify-start"
-          style={{
-            borderColor: 'var(--border-subtle)',
-            background: 'var(--bg-surface)',
-          }}
-        >
-          {HISTORY_DAYS_OPTIONS.map((opt) => {
-            const active = daysFilter === opt.value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => handleDaysChange(opt.value)}
-                className="min-h-[36px] flex-1 cursor-pointer whitespace-nowrap rounded px-2 text-xs font-medium transition-colors sm:h-7 sm:min-h-0 sm:flex-none sm:px-2.5"
-                style={{
-                  background: active ? 'var(--bg-hover)' : 'transparent',
-                  color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                }}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <button
+            type="button"
+            onClick={() => setManualRemuxOpen(true)}
+            className="inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-colors hover:bg-[var(--bg-hover)] sm:h-8 sm:min-h-0"
+            style={{
+              borderColor: 'var(--border-strong)',
+              background: 'var(--bg-surface)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <FileVideo aria-hidden="true" className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+            手動轉封裝 MP4
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setManualMergeInitialPaths(undefined);
+              setManualMergeOpen(true);
+            }}
+            className="inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-colors hover:bg-[var(--bg-hover)] sm:h-8 sm:min-h-0"
+            style={{
+              borderColor: 'var(--border-strong)',
+              background: 'var(--bg-surface)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <Layers aria-hidden="true" className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+            手動合併分段
+          </button>
+
+          <div
+            role="group"
+            aria-label="時間範圍篩選"
+            className="flex w-full flex-wrap items-center justify-between gap-0.5 rounded-md border p-0.5 sm:w-auto sm:justify-start"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              background: 'var(--bg-surface)',
+            }}
+          >
+            {HISTORY_DAYS_OPTIONS.map((opt) => {
+              const active = daysFilter === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => handleDaysChange(opt.value)}
+                  className="min-h-[36px] flex-1 cursor-pointer whitespace-nowrap rounded px-2 text-xs font-medium transition-colors sm:h-7 sm:min-h-0 sm:flex-none sm:px-2.5"
+                  style={{
+                    background: active ? 'var(--bg-hover)' : 'transparent',
+                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -355,6 +405,13 @@ export function HistoryPage() {
         failedByFileKey={failedByFileKey}
         retryingKeys={retryingKeys}
         onRetryFile={(matched) => void handleRetryFile(matched)}
+        remuxActiveJobsByPath={remuxActiveJobsByPath}
+        remuxSubmittingPaths={remuxSubmittingPaths}
+        onRemuxFile={(path) => void startRemuxFile(path)}
+        onMergeSessionFiles={(paths) => {
+          setManualMergeInitialPaths(paths);
+          setManualMergeOpen(true);
+        }}
       />
 
       <HistorySessionsTable
@@ -379,6 +436,19 @@ export function HistoryPage() {
         rangeStart={rangeStart}
         rangeEnd={rangeEnd}
         onPageChange={setPage}
+      />
+
+      <ManualRemuxModal
+        open={manualRemuxOpen}
+        onClose={() => setManualRemuxOpen(false)}
+        onJobCompleted={() => void refreshAfterRetry()}
+      />
+
+      <ManualMergeModal
+        open={manualMergeOpen}
+        onClose={() => setManualMergeOpen(false)}
+        initialPaths={manualMergeInitialPaths}
+        onJobCompleted={() => void refreshAfterRetry()}
       />
     </div>
   );

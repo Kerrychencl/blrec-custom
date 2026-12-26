@@ -17,7 +17,12 @@ from .exception import ExceptionHandler, ExistsError, ForbiddenError, NotFoundEr
 from .flv.operators import StreamProfile
 from .history import HistoryService, HistoryStore
 from .memory_monitor import MemoryMonitor
-from .postprocess import PostprocessQueueStore, PostprocessTaskStatus
+from .postprocess import (
+    ManualMergeManager,
+    ManualRemuxManager,
+    PostprocessQueueStore,
+    PostprocessTaskStatus,
+)
 from .notification import (
     BarkNotifier,
     EmailNotifier,
@@ -66,9 +71,42 @@ class Application:
         self._out_dir = settings.output.out_dir
         self._settings_manager = SettingsManager(self, settings)
         self._task_manager = RecordTaskManager(self._settings_manager)
+        self._manual_remux_manager = ManualRemuxManager(
+            history_store_provider=lambda: getattr(self, '_history_store', None),
+            active_recording_paths_provider=self._collect_active_recording_paths,
+        )
+        self._manual_merge_manager = ManualMergeManager(
+            active_recording_paths_provider=self._collect_active_recording_paths,
+        )
         self._exiting: bool = False
         self._process = psutil.Process(os.getpid())
         self._process.cpu_percent()
+
+    def _collect_active_recording_paths(self) -> List[str]:
+        paths: List[str] = []
+        tasks_map = getattr(self._task_manager, '_tasks', None)
+        if not isinstance(tasks_map, dict):
+            return paths
+        for task in list(tasks_map.values()):
+            recorder = getattr(task, '_recorder', None)
+            if recorder is not None:
+                get_rec_files = getattr(recorder, 'get_recording_files', None)
+                if callable(get_rec_files):
+                    with suppress(Exception):
+                        for p in get_rec_files():
+                            if p:
+                                paths.append(p)
+                stream_rec = getattr(recorder, '_stream_recorder', None)
+                rec_path = getattr(stream_rec, 'recording_path', None) if stream_rec is not None else None
+                if rec_path:
+                    paths.append(rec_path)
+                recorder_rec_path = getattr(recorder, 'recording_path', None)
+                if recorder_rec_path:
+                    paths.append(recorder_rec_path)
+            task_rec_path = getattr(task, 'recording_path', None)
+            if task_rec_path:
+                paths.append(task_rec_path)
+        return paths
 
     @property
     def info(self) -> AppInfo:
@@ -399,6 +437,57 @@ class Application:
         self, room_id: int, **kwargs: Any
     ) -> Dict[str, Any]:
         return await self._settings_manager.change_task_custom_options(room_id, **kwargs)
+
+    def enqueue_manual_remux(
+        self,
+        source_path: str,
+        *,
+        output_dir: str = '',
+        delete_source: bool = False,
+        overwrite: bool = False,
+    ) -> Dict[str, Any]:
+        return self._manual_remux_manager.enqueue(
+            source_path,
+            output_dir=output_dir,
+            delete_source=delete_source,
+            overwrite=overwrite,
+        )
+
+    def get_manual_remux_jobs(self) -> List[Dict[str, Any]]:
+        return self._manual_remux_manager.list_jobs()
+
+    def probe_manual_merge(
+        self,
+        source_paths: List[str],
+        *,
+        output_dir: str = '',
+        output_name: str = '',
+    ) -> Dict[str, Any]:
+        return self._manual_merge_manager.probe(
+            source_paths,
+            output_dir=output_dir,
+            output_name=output_name,
+        )
+
+    def enqueue_manual_merge(
+        self,
+        source_paths: List[str],
+        *,
+        output_dir: str = '',
+        output_name: str = '',
+        merge_danmaku: bool = True,
+        overwrite: bool = False,
+    ) -> Dict[str, Any]:
+        return self._manual_merge_manager.enqueue(
+            source_paths,
+            output_dir=output_dir,
+            output_name=output_name,
+            merge_danmaku=merge_danmaku,
+            overwrite=overwrite,
+        )
+
+    def get_manual_merge_jobs(self) -> List[Dict[str, Any]]:
+        return self._manual_merge_manager.list_jobs()
 
     def _resolve_postprocess_queue_path(self) -> str:
         env_path = os.environ.get('BLREC_POSTPROCESS_QUEUE_PATH', '').strip()
@@ -770,8 +859,12 @@ class Application:
         )
         self._update_manager = UpdateManager(self)
         self._settings_manager.apply_update_settings()
+        self._manual_remux_manager.start()
+        self._manual_merge_manager.start()
 
     def _destroy(self) -> None:
+        self._manual_merge_manager.stop()
+        self._manual_remux_manager.stop()
         self._task_manager.space_reclaimer = None
         self._task_manager.postprocess_queue_store = None
         for attr_name in ('_space_reclaimer', '_space_monitor', '_webhook_emitter', '_exception_handler'):

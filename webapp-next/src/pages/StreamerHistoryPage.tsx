@@ -3,13 +3,17 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ExternalLink,
+  FileVideo,
+  Layers,
   ListVideo,
   RefreshCw,
   UserSearch,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { BiliImage } from '../components/BiliImage';
-import { normalizePathKey } from '../components/history/historyHelpers';
+import { formatRmb, normalizePathKey } from '../components/history/historyHelpers';
+import { ManualMergeModal } from '../components/history/ManualMergeModal';
+import { ManualRemuxModal } from '../components/history/ManualRemuxModal';
 import { StreamerAudiencePanel } from '../components/history/StreamerAudiencePanel';
 import { StreamerCalendarHeatmap } from '../components/history/StreamerCalendarHeatmap';
 import { StreamerSessionsList } from '../components/history/StreamerSessionsList';
@@ -31,16 +35,6 @@ const TIME_RANGE_OPTIONS: ReadonlyArray<{ label: string; days: number | undefine
   { label: '近 1 年', days: 365 },
   { label: '全部', days: undefined },
 ];
-
-function formatRmb(yuan: number | null | undefined): string {
-  if (yuan == null || !Number.isFinite(yuan)) return '—';
-  const rounded = Math.round(yuan * 100) / 100;
-  const normalized = Object.is(rounded, -0) ? 0 : rounded;
-  return `¥${normalized.toLocaleString('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`;
-}
 
 function formatHoursMinutes(seconds: number | null | undefined): string {
   if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) {
@@ -77,6 +71,11 @@ export function StreamerHistoryPage() {
   const [historyRooms, setHistoryRooms] = useState<HistoryRoomOption[]>([]);
   const [failedItems, setFailedItems] = useState<PostprocessFailedItem[]>([]);
   const [retryingKeys, setRetryingKeys] = useState<Set<string>>(() => new Set());
+  const [manualRemuxOpen, setManualRemuxOpen] = useState(false);
+  const [manualMergeOpen, setManualMergeOpen] = useState(false);
+  const [manualMergeInitialPaths, setManualMergeInitialPaths] = useState<string[] | undefined>(
+    undefined
+  );
 
   // Reset pagination when roomId changes
   useEffect(() => {
@@ -350,6 +349,37 @@ export function StreamerHistoryPage() {
               );
             })}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setManualRemuxOpen(true)}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] sm:h-8 sm:min-h-0"
+            style={{
+              background: 'var(--bg-surface)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <FileVideo aria-hidden="true" className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+            手動轉封裝 MP4
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setManualMergeInitialPaths(undefined);
+              setManualMergeOpen(true);
+            }}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] sm:h-8 sm:min-h-0"
+            style={{
+              background: 'var(--bg-surface)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <Layers aria-hidden="true" className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+            手動合併分段
+          </button>
 
           <button
             type="button"
@@ -694,11 +724,28 @@ export function StreamerHistoryPage() {
             failedByFileKey={failedByFileKey}
             retryingKeys={retryingKeys}
             onRetryFile={handleRetryFile}
+            onMergeSessionFiles={(paths) => {
+              setManualMergeInitialPaths(paths);
+              setManualMergeOpen(true);
+            }}
           />
         ) : (
           <StreamerAudiencePanel key={roomId} roomId={roomId} streamerName={displayName} />
         )}
       </section>
+
+      <ManualRemuxModal
+        open={manualRemuxOpen}
+        onClose={() => setManualRemuxOpen(false)}
+        onJobCompleted={handleRefreshAll}
+      />
+
+      <ManualMergeModal
+        open={manualMergeOpen}
+        onClose={() => setManualMergeOpen(false)}
+        initialPaths={manualMergeInitialPaths}
+        onJobCompleted={handleRefreshAll}
+      />
     </div>
   );
 }
