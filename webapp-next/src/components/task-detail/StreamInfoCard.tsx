@@ -225,6 +225,10 @@ export function EffectiveParamCard({ param, onEditOverrides }: EffectiveParamCar
           ['轉封裝 MP4 / 中繼資料', `${param.remux_to_mp4 ? '啟用' : '停用'} / ${param.inject_extra_metadata ? '啟用' : '停用'}`],
           ['來源檔刪除策略', param.delete_source],
           ['彈幕記錄', `禮物:${param.record_gift_send ? '開' : '關'} / 上艦:${param.record_guard_buy ? '開' : '關'} / SC:${param.record_super_chat ? '開' : '關'}`],
+          [
+            '標題不錄製規則',
+            param.title_filter_patterns?.trim() ? param.title_filter_patterns : '未設定',
+          ],
           ['Cookie 狀態', param.cookie ? '已設定（已隱藏內容）' : '未設定'],
         ].map(([label, val]) => (
           <div
@@ -235,7 +239,7 @@ export function EffectiveParamCard({ param, onEditOverrides }: EffectiveParamCar
             <dt className="text-xs" style={{ color: 'var(--text-muted)' }}>
               {label}
             </dt>
-            <dd className="font-mono-num m-0 mt-0.5 break-all font-medium">{val}</dd>
+            <dd className="font-mono-num m-0 mt-0.5 whitespace-pre-wrap break-all font-medium">{val}</dd>
           </div>
         ))}
       </dl>

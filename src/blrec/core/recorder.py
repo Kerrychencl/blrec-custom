@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import re
+from contextlib import suppress
 from datetime import datetime
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 import humanize
 from loguru import logger
@@ -13,6 +16,14 @@ from blrec.bili.live_monitor import LiveEventListener, LiveMonitor
 from blrec.bili.models import RoomInfo
 from blrec.bili.typing import QualityNumber, StreamFormat
 from blrec.event.event_emitter import EventEmitter, EventListener
+from blrec.path import (
+    danmaku_path,
+    extra_metadata_path,
+    ffmpeg_metadata_path,
+    playlist_path,
+    raw_danmaku_path,
+    record_metadata_path,
+)
 from blrec.setting.typing import RecordingMode
 from blrec.utils.mixins import AsyncStoppableMixin, bind_properties
 
@@ -23,7 +34,42 @@ from .raw_danmaku_dumper import RawDanmakuDumper, RawDanmakuDumperEventListener
 from .raw_danmaku_receiver import RawDanmakuReceiver
 from .stream_recorder import StreamRecorder, StreamRecorderEventListener
 
-__all__ = 'RecorderEventListener', 'Recorder'
+__all__ = (
+    'RecorderEventListener',
+    'Recorder',
+    'compile_title_filter_patterns',
+    'match_title_filter',
+)
+
+
+def compile_title_filter_patterns(raw: str) -> Tuple[Tuple[str, re.Pattern[str]], ...]:
+    if not raw:
+        return ()
+    compiled: List[Tuple[str, re.Pattern[str]]] = []
+    normalized = raw.replace('\r\n', '\n').replace('\r', '\n')
+    for lineno, raw_line in enumerate(normalized.split('\n'), start=1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            compiled.append((line, re.compile(line, re.IGNORECASE)))
+        except re.error as exc:
+            logger.warning(
+                f'Ignoring invalid title_filter_patterns regex at line {lineno} ({line!r}): {exc}'
+            )
+    return tuple(compiled)
+
+
+def match_title_filter(
+    title: str, compiled: Tuple[Tuple[str, re.Pattern[str]], ...]
+) -> Optional[str]:
+    if not compiled:
+        return None
+    text = title or ''
+    for raw_pattern, pattern in compiled:
+        if pattern.search(text) is not None:
+            return raw_pattern
+    return None
 
 
 class RecorderEventListener(EventListener):
@@ -74,6 +120,7 @@ class Recorder(
         cover_save_strategy: CoverSaveStrategy = CoverSaveStrategy.DEFAULT,
         cover_widescreen: bool = True,
         save_raw_danmaku: bool = False,
+        title_filter_patterns: str = '',
     ) -> None:
         super().__init__()
         self._logger_context = {'room_id': live.room_id}
@@ -85,6 +132,17 @@ class Recorder(
         self.save_raw_danmaku = save_raw_danmaku
         self._recording: bool = False
         self._stream_available: bool = False
+        self._skipping_current_live: bool = False
+        self._skipped_live_start_time: Optional[int] = None
+        self._suppressing_skip_events: bool = False
+        self._session_cover_files: List[str] = []
+        self._session_raw_danmaku_files: List[str] = []
+        self._title_filter_patterns: str = ''
+        self._compiled_title_filters: Tuple[Tuple[str, re.Pattern[str]], ...] = ()
+        self._title_filtered: bool = False
+        self._matched_title_filter: Optional[str] = None
+        self._title_filter_eval_task: Optional[asyncio.Task[None]] = None
+        self.title_filter_patterns = title_filter_patterns
 
         self._stream_recorder = StreamRecorder(
             live,
@@ -132,6 +190,277 @@ class Recorder(
     def recording(self) -> bool:
         return self._recording
 
+    @property
+    def skipping_current_live(self) -> bool:
+        return self._skipping_current_live
+
+    @property
+    def skipped_live_start_time(self) -> Optional[int]:
+        return self._skipped_live_start_time
+
+    @property
+    def title_filtered(self) -> bool:
+        return self._title_filtered
+
+    @property
+    def matched_title_filter(self) -> Optional[str]:
+        return self._matched_title_filter
+
+    @property
+    def title_filter_patterns(self) -> str:
+        return self._title_filter_patterns
+
+    @title_filter_patterns.setter
+    def title_filter_patterns(self, value: str) -> None:
+        normalized = (value or '').replace('\r\n', '\n').replace('\r', '\n')
+        self._title_filter_patterns = normalized
+        self._compiled_title_filters = compile_title_filter_patterns(normalized)
+        if not self.stopped and self._live.is_living() and not self._skipping_current_live:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop is not None and loop.is_running():
+                if self._title_filter_eval_task is not None and not self._title_filter_eval_task.done():
+                    self._title_filter_eval_task.cancel()
+                self._title_filter_eval_task = loop.create_task(
+                    self._reevaluate_title_filter(self._live.room_info.title)
+                )
+
+    def _clear_title_filter_state(self) -> None:
+        self._title_filtered = False
+        self._matched_title_filter = None
+
+    def _match_title(self, title: Optional[str] = None) -> Optional[str]:
+        target = self._live.room_info.title if title is None else title
+        return match_title_filter(target, self._compiled_title_filters)
+
+    async def _reevaluate_title_filter(self, title: str) -> None:
+        try:
+            if self.stopped or not self._live.is_living() or self._skipping_current_live:
+                return
+            matched = self._match_title(title)
+            if matched is not None:
+                self._title_filtered = True
+                self._matched_title_filter = matched
+                if self._recording:
+                    self._logger.info(
+                        f'Title {title!r} matched updated filter pattern ({matched!r}); '
+                        'stopping recording and keeping recorded files'
+                    )
+                    await self._stop_recording()
+            else:
+                self._clear_title_filter_state()
+                if not self._recording:
+                    self._logger.info(
+                        f'Title {title!r} no longer matches updated filter patterns; starting recording'
+                    )
+                    self._stream_available = True
+                    await self._start_recording()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self._logger.warning(f'Failed to re-evaluate title filter: {repr(exc)}')
+
+    def _clear_skip_state(self) -> None:
+        self._skipping_current_live = False
+        self._skipped_live_start_time = None
+
+    def _maybe_clear_skip_for_new_live(self, live: Live, *, live_began: bool = False) -> bool:
+        if not self._skipping_current_live:
+            return True
+        new_live_start_time = int(live.room_info.live_start_time or 0)
+        if (
+            self._skipped_live_start_time is not None
+            and new_live_start_time > 0
+            and new_live_start_time != self._skipped_live_start_time
+        ):
+            self._logger.info(
+                f'live_start_time changed ({self._skipped_live_start_time} -> {new_live_start_time}); '
+                'auto-clearing skip_current_live'
+            )
+            self._clear_skip_state()
+            return True
+        if live_began and self._skipped_live_start_time is None:
+            self._logger.info('New live began after skip without live_start_time; auto-clearing skip_current_live')
+            self._clear_skip_state()
+            return True
+        return False
+
+    @staticmethod
+    def _collect_skip_cleanup_candidates(
+        video_files: List[str],
+        danmaku_files: List[str],
+        raw_danmaku_files: List[str],
+        cover_files: List[str],
+    ) -> List[str]:
+        candidates: List[str] = []
+        seen: Set[str] = set()
+
+        def _add(path: Optional[str]) -> None:
+            if not path:
+                return
+            key = os.path.normcase(os.path.abspath(path))
+            if key not in seen:
+                seen.add(key)
+                candidates.append(path)
+
+        for vpath in video_files:
+            stem, _ = os.path.splitext(vpath)
+            _add(vpath)
+            _add(playlist_path(vpath))
+            _add(danmaku_path(vpath))
+            _add(raw_danmaku_path(vpath))
+            _add(f'{stem}.raw.xml')
+            _add(record_metadata_path(vpath))
+            _add(extra_metadata_path(vpath))
+            _add(ffmpeg_metadata_path(vpath))
+            _add(f'{stem}.ffmpeg.meta')
+            _add(f'{stem}.part.mp4')
+            for ext in ('jpg', 'jpeg', 'png', 'webp'):
+                _add(f'{stem}.{ext}')
+                _add(f'{stem}_orig.{ext}')
+
+        for p in (*danmaku_files, *raw_danmaku_files, *cover_files):
+            _add(p)
+
+        return candidates
+
+    async def _delete_file_with_retry(self, path: str) -> bool:
+        for attempt in range(4):
+            try:
+                if not os.path.isfile(path):
+                    return False
+                os.remove(path)
+                return True
+            except FileNotFoundError:
+                return False
+            except PermissionError:
+                if attempt < 3:
+                    await asyncio.sleep(0.05 * (attempt + 1))
+                else:
+                    raise
+        return False
+
+    async def skip_current_live(
+        self,
+        *,
+        delete_files: bool = True,
+        before_delete: Optional[Callable[[List[str]], None]] = None,
+    ) -> Dict[str, Any]:
+        if not self._recording and not self._live.is_living():
+            raise ValueError('房間目前未開播且未在錄製中，無法跳過本場')
+
+        if self._skipping_current_live and not self._recording:
+            return {
+                'skipping_current_live': True,
+                'skipped_live_start_time': self._skipped_live_start_time,
+                'deleted_files': [],
+                'failed_deletes': [],
+                'video_files': [],
+            }
+
+        live_start = int(self._live.room_info.live_start_time or 0)
+        self._skipping_current_live = True
+        self._skipped_live_start_time = live_start if live_start > 0 else None
+        self._logger.info(
+            f'Skipping current live (live_start_time={self._skipped_live_start_time}, delete_files={delete_files})'
+        )
+
+        video_files: List[str] = list(self._stream_recorder.get_files())
+        rec_path = self._stream_recorder.recording_path
+        if rec_path and rec_path not in video_files:
+            video_files.append(rec_path)
+        danmaku_files: List[str] = list(self._danmaku_dumper.get_files())
+        raw_danmaku_files: List[str] = list(self._session_raw_danmaku_files)
+        cover_files: List[str] = list(self._session_cover_files)
+
+        if self._recording:
+            self._cover_downloader.disable()
+            self._suppressing_skip_events = True
+            try:
+                self._recording = False
+                await self._stream_recorder.stop()
+                if self.save_raw_danmaku:
+                    self._raw_danmaku_dumper.disable()
+                    with suppress(Exception):
+                        await self._raw_danmaku_dumper._stop_dumping()
+                    self._raw_danmaku_receiver.stop()
+                self._danmaku_dumper.disable()
+                with suppress(Exception):
+                    await self._danmaku_dumper._stop_dumping()
+                self._danmaku_receiver.stop()
+                self._stream_recorder.remove_listener(self)
+                self._stream_recorder.reset_health_counters()
+            finally:
+                self._suppressing_skip_events = False
+
+            for p in self._stream_recorder.get_files():
+                if p not in video_files:
+                    video_files.append(p)
+            for p in self._danmaku_dumper.get_files():
+                if p not in danmaku_files:
+                    danmaku_files.append(p)
+            for p in self._session_raw_danmaku_files:
+                if p not in raw_danmaku_files:
+                    raw_danmaku_files.append(p)
+            for p in self._session_cover_files:
+                if p not in cover_files:
+                    cover_files.append(p)
+
+            if not delete_files:
+                self._logger.info('Recording Cancelled (skip_current_live, keep files)')
+                await self._emit('recording_cancelled', self)
+
+        self._stream_recorder.clear_files()
+        self._danmaku_dumper.clear_files()
+        self._session_raw_danmaku_files.clear()
+        self._session_cover_files.clear()
+
+        deleted_files: List[str] = []
+        failed_deletes: List[str] = []
+        if delete_files:
+            if before_delete is not None and video_files:
+                with suppress(Exception):
+                    before_delete(list(video_files))
+            candidates = self._collect_skip_cleanup_candidates(
+                video_files, danmaku_files, raw_danmaku_files, cover_files
+            )
+            for path in candidates:
+                if not os.path.isfile(path):
+                    continue
+                try:
+                    if await self._delete_file_with_retry(path):
+                        deleted_files.append(path)
+                        self._logger.info(f"Deleted skipped-live artifact: '{path}'")
+                except Exception as exc:
+                    failed_deletes.append(path)
+                    self._logger.warning(f"Failed to delete skipped-live artifact '{path}': {repr(exc)}")
+
+        return {
+            'skipping_current_live': self._skipping_current_live,
+            'skipped_live_start_time': self._skipped_live_start_time,
+            'deleted_files': deleted_files,
+            'failed_deletes': failed_deletes,
+            'video_files': video_files,
+        }
+
+    async def cancel_skip_current_live(self) -> Dict[str, Any]:
+        was_skipping = self._skipping_current_live
+        self._clear_skip_state()
+        resumed = False
+        if not self.stopped and not self._recording and self._live.is_living():
+            self._stream_available = True
+            await self._start_recording()
+            resumed = True
+        if was_skipping:
+            self._logger.info(f'Cancelled skip_current_live (resumed_recording={resumed})')
+        return {
+            'skipping_current_live': False,
+            'skipped_live_start_time': None,
+            'resumed_recording': resumed,
+        }
+
     def get_recording_files(self) -> Iterator[str]:
         if self._stream_recorder.recording_path:
             yield self._stream_recorder.recording_path
@@ -155,12 +484,28 @@ class Recorder(
 
     async def on_live_began(self, live: Live) -> None:
         self._logger.info('The live has began')
+        if not self._maybe_clear_skip_for_new_live(live, live_began=True):
+            self._logger.info('Skipping current live; ignoring live_began for same live_start_time')
+            return
+        matched = self._match_title(live.room_info.title)
+        if matched is not None:
+            self._title_filtered = True
+            self._matched_title_filter = matched
+            self._logger.info(
+                f'Skipping recording on live_began because title matched filter pattern ({matched!r}): {live.room_info.title!r}'
+            )
+            return
+        self._clear_title_filter_state()
         self._live.reset_hevc_fallback()
         self._print_live_info()
         await self._start_recording()
 
     async def on_live_ended(self, live: Live) -> None:
         self._logger.info('The live has ended')
+        if self._skipping_current_live:
+            self._logger.info('Live ended; auto-clearing skip_current_live')
+            self._clear_skip_state()
+        self._clear_title_filter_state()
         self._live.reset_hevc_fallback()
         await asyncio.sleep(3)
         self._stream_available = False
@@ -170,38 +515,125 @@ class Recorder(
 
     async def on_live_stream_available(self, live: Live) -> None:
         self._logger.debug('The live stream becomes available')
+        if self._skipping_current_live:
+            if not self._maybe_clear_skip_for_new_live(live):
+                self._logger.debug('Skipping current live; ignoring live_stream_available')
+                return
+            matched = self._match_title(live.room_info.title)
+            if matched is not None:
+                self._title_filtered = True
+                self._matched_title_filter = matched
+                self._logger.info(
+                    f'Skipping recording on live_stream_available because title matched filter pattern ({matched!r}): {live.room_info.title!r}'
+                )
+                return
+            self._clear_title_filter_state()
+            self._stream_available = True
+            self._stream_recorder.stream_available_time = await live.get_timestamp()
+            if not self._recording:
+                await self._start_recording()
+                return
+        matched = self._match_title(live.room_info.title)
+        if matched is not None:
+            self._title_filtered = True
+            self._matched_title_filter = matched
+            self._logger.info(
+                f'Skipping recording on live_stream_available because title matched filter pattern ({matched!r}): {live.room_info.title!r}'
+            )
+            return
+        self._clear_title_filter_state()
         self._stream_available = True
         self._stream_recorder.stream_available_time = await live.get_timestamp()
+        if not self._recording:
+            await self._start_recording()
+            return
         await self._stream_recorder.start()
 
     async def on_live_stream_reset(self, live: Live) -> None:
         self._logger.warning('The live stream has been reset')
+        if self._skipping_current_live:
+            if not self._maybe_clear_skip_for_new_live(live):
+                self._logger.debug('Skipping current live (same live_start_time); ignoring live_stream_reset')
+                return
+        matched = self._match_title(live.room_info.title)
+        if matched is not None:
+            self._title_filtered = True
+            self._matched_title_filter = matched
+            self._logger.info(
+                f'Skipping recording on live_stream_reset because title matched filter pattern ({matched!r}): {live.room_info.title!r}'
+            )
+            return
+        self._clear_title_filter_state()
         if not self._recording:
+            self._stream_available = True
             await self._start_recording()
 
     async def on_room_changed(self, room_info: RoomInfo) -> None:
         self._print_changed_room_info(room_info)
         self._stream_recorder.update_progress_bar_info()
+        if not self.stopped and self._live.is_living() and not self._skipping_current_live:
+            matched = self._match_title(room_info.title)
+            if matched is not None:
+                self._title_filtered = True
+                self._matched_title_filter = matched
+                if self._recording:
+                    self._logger.info(
+                        f'Room title changed to {room_info.title!r}, matched filter pattern ({matched!r}); '
+                        'stopping recording and keeping recorded files'
+                    )
+                    await self._stop_recording()
+                else:
+                    self._logger.info(
+                        f'Room title changed to {room_info.title!r}, matched filter pattern ({matched!r}); '
+                        'continuing to skip recording'
+                    )
+            else:
+                self._clear_title_filter_state()
+                if not self._recording:
+                    self._logger.info(
+                        f'Room title changed to {room_info.title!r}, no longer matched filter patterns; '
+                        'starting recording'
+                    )
+                    self._stream_available = True
+                    await self._start_recording()
 
     async def on_video_file_created(self, path: str, record_start_time: int) -> None:
+        if self._suppressing_skip_events:
+            return
         await self._emit('video_file_created', self, path)
 
     async def on_video_file_completed(self, path: str) -> None:
+        if self._suppressing_skip_events:
+            return
         await self._emit('video_file_completed', self, path)
 
     async def on_danmaku_file_created(self, path: str) -> None:
+        if self._suppressing_skip_events:
+            return
         await self._emit('danmaku_file_created', self, path)
 
     async def on_danmaku_file_completed(self, path: str) -> None:
+        if self._suppressing_skip_events:
+            return
         await self._emit('danmaku_file_completed', self, path)
 
     async def on_raw_danmaku_file_created(self, path: str) -> None:
+        if path and path not in self._session_raw_danmaku_files:
+            self._session_raw_danmaku_files.append(path)
+        if self._suppressing_skip_events:
+            return
         await self._emit('raw_danmaku_file_created', self, path)
 
     async def on_raw_danmaku_file_completed(self, path: str) -> None:
+        if self._suppressing_skip_events:
+            return
         await self._emit('raw_danmaku_file_completed', self, path)
 
     async def on_cover_image_downloaded(self, path: str) -> None:
+        if path and path not in self._session_cover_files:
+            self._session_cover_files.append(path)
+        if self._suppressing_skip_events:
+            return
         await self._emit('cover_image_downloaded', self, path)
 
     async def on_stream_recording_completed(self) -> None:
@@ -214,12 +646,28 @@ class Recorder(
         self._logger.debug('Started recorder')
         self._print_live_info()
         if self._live.is_living():
-            self._stream_available = True
-            await self._start_recording()
+            if self._skipping_current_live and not self._maybe_clear_skip_for_new_live(self._live):
+                self._logger.info('Skipping current live; waiting for next live session')
+            else:
+                matched = self._match_title()
+                if matched is not None:
+                    self._title_filtered = True
+                    self._matched_title_filter = matched
+                    self._logger.info(
+                        f'Skipping recording because title matched filter pattern ({matched!r}): {self._live.room_info.title!r}'
+                    )
+                else:
+                    self._clear_title_filter_state()
+                    self._stream_available = True
+                    await self._start_recording()
         else:
+            self._clear_title_filter_state()
             self._print_waiting_message()
 
     async def _do_stop(self) -> None:
+        if self._title_filter_eval_task is not None and not self._title_filter_eval_task.done():
+            self._title_filter_eval_task.cancel()
+        self._clear_title_filter_state()
         await self._stop_recording()
         for emitter in (self._live_monitor, self._danmaku_dumper, self._raw_danmaku_dumper, self._cover_downloader):
             emitter.remove_listener(self)
@@ -228,6 +676,7 @@ class Recorder(
     async def _start_recording(self) -> None:
         if self._recording:
             return
+        self._clear_title_filter_state()
         self._recording = True
         if self.save_raw_danmaku:
             self._raw_danmaku_dumper.enable()
@@ -270,6 +719,8 @@ class Recorder(
         self._danmaku_dumper.set_live_start_time(self._live.room_info.live_start_time)
         self._danmaku_dumper.clear_files()
         self._stream_recorder.clear_files()
+        self._session_cover_files.clear()
+        self._session_raw_danmaku_files.clear()
 
     def _print_waiting_message(self) -> None:
         self._logger.info('Waiting... until the live starts')

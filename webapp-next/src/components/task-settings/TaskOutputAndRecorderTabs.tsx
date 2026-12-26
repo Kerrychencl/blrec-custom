@@ -157,6 +157,32 @@ export function TaskOutputTab({
 
       <div>
         <div className="mb-1 flex flex-wrap items-center justify-between gap-2 gap-y-1">
+          <label htmlFor="task-out-dir" className="text-xs font-medium">
+            自訂存檔目錄
+          </label>
+          <OverrideControl
+            inherited={isInherited('output', 'outDir')}
+            onEnableCustom={() => enableCustom('output', 'outDir')}
+            onResetGlobal={() => setField('output', 'outDir', null)}
+          />
+        </div>
+        <input
+          id="task-out-dir"
+          type="text"
+          disabled={isInherited('output', 'outDir')}
+          value={draft.output.outDir ?? globalSettings.output.outDir}
+          onChange={(e) => setField('output', 'outDir', e.target.value)}
+          placeholder={`跟隨全域設定（目前：${globalSettings.output.outDir}）`}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          className="font-mono-num w-full rounded-md border px-3 py-1.5 text-xs"
+          style={getOverrideInputStyle(isInherited('output', 'outDir'))}
+        />
+      </div>
+
+      <div>
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2 gap-y-1">
           <label htmlFor="task-path-template" className="text-xs font-medium">
             檔案路徑範本
           </label>
@@ -509,6 +535,41 @@ export function TaskRecorderTab({
             />
           </div>
         )}
+
+        <div>
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 gap-y-1">
+            <label htmlFor="task-title-filter-patterns" className="text-xs font-medium">
+              標題不錄製規則（每行一條）
+            </label>
+            <OverrideControl
+              inherited={isInherited('recorder', 'titleFilterPatterns')}
+              onEnableCustom={() =>
+                setField('recorder', 'titleFilterPatterns', globalSettings.recorder.titleFilterPatterns ?? '')
+              }
+              onResetGlobal={() => setField('recorder', 'titleFilterPatterns', null)}
+            />
+          </div>
+          <textarea
+            id="task-title-filter-patterns"
+            rows={4}
+            disabled={isInherited('recorder', 'titleFilterPatterns')}
+            value={
+              draft.recorder.titleFilterPatterns ??
+              globalSettings.recorder.titleFilterPatterns ??
+              ''
+            }
+            onChange={(e) => setField('recorder', 'titleFilterPatterns', e.target.value)}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder="留空代表停用；例如：雜談 或 ^(?!.*[歌唱]).*(?:王者|火影)"
+            className="font-mono w-full rounded-md border px-2.5 py-1.5 text-xs leading-relaxed"
+            style={getOverrideInputStyle(isInherited('recorder', 'titleFilterPatterns'))}
+          />
+          <p className="mt-1 break-words text-xs" style={{ color: 'var(--text-muted)' }}>
+            每行一條規則，支援一般關鍵字或正規表示式（不分大小寫）；留空代表停用。開播或中途改標題命中時會自動跳過，已錄檔案會保留。
+          </p>
+        </div>
       </div>
     </fieldset>
   );

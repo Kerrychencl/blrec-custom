@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import PurePath
 from functools import wraps
-from typing import Any, Callable, Dict, Final, List, Optional, Tuple
+from typing import Any, Callable, Dict, Final, Iterable, List, Optional, Tuple
 
 from loguru import logger
 
@@ -390,6 +390,25 @@ class PostprocessQueueStore:
             item.finished_at = now
             self._save_locked()
             return item.copy()
+
+    def remove_by_source_paths(self, source_paths: Iterable[str]) -> int:
+        """Remove persisted queue items matching any of the given source paths."""
+        keys = {
+            _normalize_path_key(str(p).strip())
+            for p in source_paths
+            if p and str(p).strip()
+        }
+        if not keys:
+            return 0
+        removed = 0
+        with self._lock:
+            for key in keys:
+                if key in self._items:
+                    self._items.pop(key, None)
+                    removed += 1
+            if removed > 0:
+                self._save_locked()
+        return removed
 
     def recover_for_room(self, room_id: int) -> List[PostprocessQueueItem]:
         """Recover unfinished items (pending/processing) for a room after restart."""

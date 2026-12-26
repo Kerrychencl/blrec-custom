@@ -130,6 +130,10 @@ class RecordTask:
             postprocessing_path=p.postprocessing_path,
             postprocessing_progress=p.postprocessing_progress,
             is_transcoded=bool(getattr(r, 'is_transcoded', False)),
+            skipping_current_live=bool(getattr(r, 'skipping_current_live', False)),
+            skipped_live_start_time=getattr(r, 'skipped_live_start_time', None),
+            title_filtered=bool(getattr(r, 'title_filtered', False)),
+            matched_title_filter=getattr(r, 'matched_title_filter', None),
         )
 
     @property
@@ -197,6 +201,34 @@ class RecordTask:
 
     def cut_stream(self) -> bool:
         return self._recorder.cut_stream()
+
+    async def skip_current_live(self, *, delete_files: bool = True) -> Dict[str, Any]:
+        def _cleanup_postprocess(video_files: List[str]) -> None:
+            if not video_files:
+                return
+            pp = getattr(self, '_postprocessor', None)
+            if pp is not None:
+                with suppress(Exception):
+                    pp.cancel_pending_paths(video_files)
+            if self._postprocess_queue_store is not None:
+                with suppress(Exception):
+                    self._postprocess_queue_store.remove_by_source_paths(video_files)
+
+        result = await self._recorder.skip_current_live(
+            delete_files=delete_files,
+            before_delete=_cleanup_postprocess if delete_files else None,
+        )
+        if delete_files:
+            video_files = result.get('video_files') or []
+            if video_files:
+                _cleanup_postprocess(list(video_files))
+        result['recorder_enabled'] = self.recorder_enabled
+        return result
+
+    async def cancel_skip_current_live(self) -> Dict[str, Any]:
+        result = await self._recorder.cancel_skip_current_live()
+        result['recorder_enabled'] = self.recorder_enabled
+        return result
 
     def get_health_snapshot(self) -> Dict[str, Any]:
         if hasattr(self, '_recorder'):
@@ -341,12 +373,16 @@ bind_properties(
 bind_properties(
     RecordTask,
     '_recorder',
-    readonly=('real_stream_format', 'real_quality_number', 'recording_path', 'metadata', 'stream_profile'),
+    readonly=(
+        'real_stream_format', 'real_quality_number', 'recording_path', 'metadata', 'stream_profile',
+        'skipping_current_live', 'skipped_live_start_time',
+        'title_filtered', 'matched_title_filter',
+    ),
     writable=(
         'danmu_uname', 'record_gift_send', 'record_free_gifts', 'record_guard_buy', 'record_super_chat',
         'save_cover', 'cover_save_strategy', 'cover_widescreen', 'save_raw_danmaku', 'stream_format', 'recording_mode',
         'quality_number', 'fmp4_stream_timeout', 'buffer_size', 'read_timeout', 'disconnection_timeout',
-        'out_dir', 'path_template', 'filesize_limit', 'duration_limit',
+        'out_dir', 'path_template', 'filesize_limit', 'duration_limit', 'title_filter_patterns',
     ),
 )
 bind_properties(

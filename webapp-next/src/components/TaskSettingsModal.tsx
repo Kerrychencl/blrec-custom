@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import { PATH_TEMPLATE_PATTERN } from '../lib/constants';
 import type { Settings, TaskOptions } from '../types/api';
+import { stripPathQuotes } from './history/historyHelpers';
 import { Modal } from './Modal';
 import {
   TaskDanmakuTab,
@@ -172,8 +173,12 @@ export function TaskSettingsModal({
       const keys = new Set([...Object.keys(curr), ...Object.keys(orig)]);
       const changed: Record<string, unknown> = {};
       for (const k of keys) {
-        const cv = curr[k] === undefined ? null : curr[k];
+        let cv = curr[k] === undefined ? null : curr[k];
         const ov = orig[k] === undefined ? null : orig[k];
+        if (sec === 'output' && k === 'outDir' && typeof cv === 'string') {
+          const cleaned = stripPathQuotes(cv);
+          cv = cleaned ? cleaned : null;
+        }
         if (cv !== ov) {
           changed[k] = cv;
         }

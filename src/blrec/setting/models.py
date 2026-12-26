@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import ClassVar, Collection, Final, List, Optional, TypeVar
+from typing import Any, ClassVar, Collection, Final, List, Optional, TypeVar
 
 import toml
 from pydantic import BaseModel as PydanticBaseModel
@@ -13,7 +13,7 @@ from typing_extensions import Annotated
 from blrec.bili.typing import QualityNumber, StreamFormat
 from blrec.core.cover_downloader import CoverSaveStrategy
 from blrec.logging.typing import LOG_LEVEL
-from blrec.postprocess import DeleteStrategy
+from blrec.postprocess.models import DeleteStrategy
 from blrec.utils.string import camel_case
 
 from .typing import (
@@ -184,6 +184,7 @@ class RecorderOptions(BaseModel):
     save_cover: Optional[bool]
     cover_save_strategy: Optional[CoverSaveStrategy]
     cover_widescreen: Optional[bool]
+    title_filter_patterns: Optional[str] = None
 
     @validator('fmp4_stream_timeout', 'read_timeout')
     def _validate_timeouts(cls, v: Optional[int]) -> Optional[int]:
@@ -197,6 +198,23 @@ class RecorderOptions(BaseModel):
             cls._validate_with_collection(value, frozenset(60 * i for i in (3, 5, 10, 15, 20, 30)))
         return value
 
+    @validator('title_filter_patterns')
+    def _validate_title_filter_patterns(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        normalized = value.replace('\r\n', '\n').replace('\r', '\n')
+        for lineno, raw_line in enumerate(normalized.split('\n'), start=1):
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                re.compile(line, re.IGNORECASE)
+            except re.error as exc:
+                raise ValueError(
+                    f'invalid title_filter_patterns regex at line {lineno}: {exc}'
+                ) from exc
+        return normalized
+
 
 class RecorderSettings(RecorderOptions):
     stream_format: StreamFormat = 'flv'
@@ -209,6 +227,7 @@ class RecorderSettings(RecorderOptions):
     save_cover: bool = False
     cover_save_strategy: CoverSaveStrategy = CoverSaveStrategy.DEFAULT
     cover_widescreen: bool = True
+    title_filter_patterns: str = ''
 
 
 class PostprocessingOptions(BaseModel):
@@ -224,9 +243,30 @@ class PostprocessingSettings(PostprocessingOptions):
 
 
 class OutputOptions(BaseModel):
+    out_dir: Optional[str] = None
     path_template: Optional[str]
     filesize_limit: Optional[int]
     duration_limit: Optional[int]
+
+    @validator('out_dir', pre=True)
+    def _normalize_optional_out_dir(cls, value: Any) -> Any:
+        if 'OutputSettings' in globals() and issubclass(cls, OutputSettings):
+            return value
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError('out_dir must be a string or null')
+        cleaned = value.strip().strip('"').strip("'")
+        if not cleaned:
+            return None
+        expanded = os.path.normpath(os.path.expanduser(cleaned))
+        if os.path.isfile(expanded):
+            raise ValueError(f"'{cleaned}' points to an existing file, not a directory")
+        try:
+            os.makedirs(expanded, exist_ok=True)
+        except OSError as exc:
+            raise ValueError(f"cannot create directory '{cleaned}': {exc}") from exc
+        return expanded
 
     @validator('path_template')
     def _validate_path_template(cls, value: Optional[str]) -> Optional[str]:

@@ -38,6 +38,30 @@ export function normalizePathKey(path: string): string {
   return path.replace(/\\/g, '/').trim().toLowerCase();
 }
 
+export function stripPathQuotes(raw: string): string {
+  const s = raw.trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+export function isRemuxableVideoPath(path: string | null | undefined): boolean {
+  if (!path) return false;
+  const lower = path.trim().toLowerCase();
+  return lower.endsWith('.m4s') || lower.endsWith('.flv');
+}
+
+export function formatRmb(yuan: number | null | undefined): string {
+  if (yuan == null || !Number.isFinite(yuan)) return '—';
+  const rounded = Math.round(yuan * 100) / 100;
+  const normalized = Object.is(rounded, -0) ? 0 : rounded;
+  return `¥${normalized.toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
 export function getSessionStatusBadge(session: HistorySession): {
   label: string;
   bg: string;

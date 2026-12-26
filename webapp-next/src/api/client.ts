@@ -16,7 +16,9 @@ import type {
   PostprocessFailedItem,
   PostprocessRetryAllData,
   ResponseMessage,
+  RoomCustomOptionsResponse,
   Settings,
+  SkipCurrentLiveData,
   StreamProfile,
   StreamerAudienceSearchResponse,
   StreamerHistoryResponse,
@@ -210,6 +212,23 @@ export const api = {
 
   cutStream: (roomId: number) =>
     request<ResponseMessage>(`/api/v1/tasks/${roomId}/cut`, { method: 'POST' }),
+
+  getRoomCustomOptions: (roomId: number) =>
+    request<RoomCustomOptionsResponse>(`/api/v1/tasks/${roomId}/options`),
+
+  skipCurrentLive: (roomId: number, deleteFiles = true) =>
+    request<ResponseMessage<SkipCurrentLiveData>>(
+      `/api/v1/tasks/${roomId}/skip-current-live`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ delete_files: deleteFiles }),
+      }
+    ),
+  cancelSkipCurrentLive: (roomId: number) =>
+    request<ResponseMessage<SkipCurrentLiveData>>(
+      `/api/v1/tasks/${roomId}/skip-current-live`,
+      { method: 'DELETE' }
+    ),
 
   getFailedPostprocessTasks: (roomId?: number) => {
     const query = roomId != null && roomId > 0 ? `?room_id=${roomId}` : '';

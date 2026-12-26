@@ -42,6 +42,10 @@ class TaskStatus:
     postprocessing_path: Optional[str] = None
     postprocessing_progress: Optional[Progress] = None
     is_transcoded: bool = False
+    skipping_current_live: bool = False
+    skipped_live_start_time: Optional[int] = None
+    title_filtered: bool = False
+    matched_title_filter: Optional[str] = None
 
 
 @attr.s(auto_attribs=True, slots=True, frozen=True)
@@ -80,6 +84,7 @@ class TaskParam:
     remux_to_mp4: bool
     inject_extra_metadata: bool
     delete_source: DeleteStrategy
+    title_filter_patterns: str = ''
 
 
 @attr.s(auto_attribs=True, slots=True, frozen=True)

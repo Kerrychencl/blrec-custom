@@ -2,8 +2,8 @@ from itertools import islice
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import attr
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, status
-from pydantic import PositiveInt, conint
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, status
+from pydantic import BaseModel, PositiveInt, ValidationError, conint
 
 from ...application import Application
 from ...exception import ForbiddenError, NotFoundError
@@ -20,6 +20,15 @@ from ..schemas import ResponseMessage
 
 app: Application = None  # type: ignore  # bypass flake8 F821
 router = APIRouter(prefix='/api/v1/tasks', tags=['tasks'])
+
+
+class TaskCustomOptionsPatch(BaseModel):
+    out_dir: Optional[str] = None
+    remux_to_mp4: Optional[bool] = None
+
+
+class SkipCurrentLiveRequest(BaseModel):
+    delete_files: bool = True
 
 
 async def _run_maybe_bg(
@@ -99,6 +108,53 @@ async def get_one_task_data(room_id: int) -> Dict[str, Any]:
 @router.get('/{room_id}/param', responses={**not_found_responses})
 async def get_task_param(room_id: int) -> Dict[str, Any]:
     return attr.asdict(app.get_task_param(room_id))
+
+
+@router.get('/{room_id}/options', responses={**not_found_responses})
+async def get_task_custom_options(room_id: int) -> Dict[str, Any]:
+    return app.get_task_custom_options(room_id)
+
+
+@router.patch('/{room_id}/options', responses={**not_found_responses})
+async def patch_task_custom_options(
+    room_id: int, payload: TaskCustomOptionsPatch
+) -> Dict[str, Any]:
+    kwargs: Dict[str, Any] = {}
+    if 'out_dir' in payload.__fields_set__:
+        kwargs['out_dir'] = payload.out_dir
+    if 'remux_to_mp4' in payload.__fields_set__:
+        kwargs['remux_to_mp4'] = payload.remux_to_mp4
+    try:
+        return await app.change_task_custom_options(room_id, **kwargs)
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+@router.post(
+    '/{room_id}/skip-current-live',
+    response_model=ResponseMessage,
+    responses={**not_found_responses},
+)
+async def skip_current_live(
+    room_id: int,
+    payload: Optional[SkipCurrentLiveRequest] = Body(default=None),
+) -> ResponseMessage:
+    delete_files = True if payload is None else payload.delete_files
+    try:
+        data = await app.skip_current_live(room_id, delete_files=delete_files)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return ResponseMessage(message='已跳過本場直播並停止錄製', data=data)
+
+
+@router.delete(
+    '/{room_id}/skip-current-live',
+    response_model=ResponseMessage,
+    responses={**not_found_responses},
+)
+async def cancel_skip_current_live(room_id: int) -> ResponseMessage:
+    data = await app.cancel_skip_current_live(room_id)
+    return ResponseMessage(message='已取消本場跳過', data=data)
 
 
 @router.get('/{room_id}/metadata', responses={**not_found_responses})

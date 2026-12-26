@@ -628,6 +628,18 @@ class HistoryService:
                     state.total_size = max(0, state.total_size - removed_size)
         self._store.remove_session_file(room_id, source_path)
 
+    def discard_skipped_session(self, room_id: int, deleted_paths: Optional[List[str]] = None) -> None:
+        if not self._enabled:
+            return
+        rid = int(room_id)
+        with self._state_lock:
+            state = self._active_sessions.pop(rid, None)
+        if state is not None:
+            self._store.delete_session(state.session_id)
+        for path in deleted_paths or ():
+            if path:
+                self._store.remove_session_file(rid, path)
+
     def on_postprocess_item_updated(self, item: Any) -> None:
         if not self._enabled or item is None:
             return
