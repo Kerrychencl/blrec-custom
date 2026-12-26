@@ -3,10 +3,13 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import subprocess
+import sys
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException, Query, status
+from pydantic import BaseModel
 
 from ...application import Application
 from ...logging import get_recent_alerts
@@ -271,4 +274,81 @@ async def get_log_tail(
         'cross_file': False,
         'files_scanned': 1,
         'matched_files': [target_name] if entries else [],
+    }
+
+
+class OpenLogRequest(BaseModel):
+    mode: Literal['file', 'folder'] = 'file'
+    file: Optional[str] = None
+
+
+def _launch_local_path(target_path: str, mode: Literal['file', 'folder'], select_file: bool) -> None:
+    if sys.platform == 'win32':
+        if mode == 'folder':
+            if select_file:
+                subprocess.Popen(['explorer.exe', '/select,', target_path])
+            else:
+                os.startfile(target_path)  # type: ignore[attr-defined]
+            return
+        try:
+            os.startfile(target_path)  # type: ignore[attr-defined]
+        except OSError as exc:
+            # Windows ERROR_NO_ASSOCIATION (1155): fall back to Notepad for .log files
+            if getattr(exc, 'winerror', None) == 1155:
+                subprocess.Popen(['notepad.exe', target_path])
+            else:
+                raise
+    elif sys.platform == 'darwin':
+        if mode == 'folder' and select_file:
+            subprocess.Popen(['open', '-R', target_path])
+        else:
+            subprocess.Popen(['open', target_path])
+    else:
+        open_target = os.path.dirname(target_path) if (mode == 'folder' and select_file) else target_path
+        subprocess.Popen(['xdg-open', open_target])
+
+
+@router.post('/open')
+async def open_local_log(payload: OpenLogRequest) -> Dict[str, Any]:
+    log_dir = _resolve_log_dir()
+    if not log_dir or not os.path.isdir(log_dir):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail='找不到本機日誌資料夾',
+        )
+
+    requested_file = (payload.file or '').strip()
+    resolved_name = ''
+    target_path = log_dir
+    select_file = False
+
+    if requested_file:
+        target_path = _safe_log_path(log_dir, requested_file)
+        resolved_name = requested_file
+        select_file = payload.mode == 'folder'
+    elif payload.mode == 'file':
+        files = _list_log_files(log_dir)
+        if not files:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail='日誌資料夾內目前沒有任何 .log 檔案',
+            )
+        blrec_files = [item for item in files if item['name'].startswith('blrec_')]
+        picked = blrec_files[0] if blrec_files else files[0]
+        resolved_name = picked['name']
+        target_path = _safe_log_path(log_dir, resolved_name)
+
+    try:
+        await asyncio.to_thread(_launch_local_path, target_path, payload.mode, select_file)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f'無法開啟本機路徑：{exc}',
+        )
+
+    return {
+        'ok': True,
+        'mode': payload.mode,
+        'path': target_path,
+        'file': resolved_name,
     }

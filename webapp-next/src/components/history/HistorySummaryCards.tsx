@@ -1,16 +1,6 @@
 import { formatBytes, formatRate } from '../../lib/format';
 import type { HistorySessionSummary } from '../../types/api';
 
-function formatRmb(yuan: number | null | undefined): string {
-  if (yuan == null || !Number.isFinite(yuan)) return '—';
-  const rounded = Math.round(yuan * 100) / 100;
-  const normalized = Object.is(rounded, -0) ? 0 : rounded;
-  return `¥${normalized.toLocaleString('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`;
-}
-
 interface HistorySummaryCardsProps {
   summary: HistorySessionSummary;
   currentRoomLabel: string;
@@ -29,13 +19,10 @@ export function HistorySummaryCards({
   isSingleSessionMode,
   activeStats,
 }: HistorySummaryCardsProps) {
-  const revenueSessionCount = summary.revenue_session_count ?? 0;
-  const hasRevenueData = revenueSessionCount > 0 && summary.total_revenue_yuan != null;
-
   return (
     <section
       aria-label="錄製歷史摘要"
-      className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5"
+      className="grid grid-cols-2 gap-3 lg:grid-cols-4"
     >
       <div
         className="min-w-0 rounded-lg border p-3.5"
@@ -133,46 +120,6 @@ export function HistorySummaryCards({
               {formatRate(activeStats.avgRec)} / {formatRate(activeStats.peakRec)}
             </span>
           </div>
-        </div>
-      </div>
-
-      <div
-        className="col-span-2 min-w-0 rounded-lg border p-3.5 sm:col-span-1"
-        style={{
-          background: 'var(--bg-surface)',
-          borderColor: 'var(--border-subtle)',
-          boxShadow: 'var(--shadow-card)',
-        }}
-      >
-        <div className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
-          預估總流水
-        </div>
-        <div
-          className="font-mono-num mt-1 text-lg font-bold sm:text-xl"
-          style={{
-            color: hasRevenueData ? 'var(--text-primary)' : 'var(--text-muted)',
-          }}
-        >
-          {hasRevenueData ? formatRmb(summary.total_revenue_yuan) : '—'}
-        </div>
-        <div
-          className="font-mono-num mt-1 text-xs leading-relaxed"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          {hasRevenueData ? (
-            <>
-              <div>
-                禮 {formatRmb(summary.gift_revenue_yuan ?? 0)} · SC{' '}
-                {formatRmb(summary.sc_revenue_yuan ?? 0)} · 艦{' '}
-                {formatRmb(summary.guard_revenue_yuan ?? 0)}
-              </div>
-              <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                計入 {revenueSessionCount.toLocaleString()} 場
-              </div>
-            </>
-          ) : (
-            <span style={{ color: 'var(--text-muted)' }}>區間內尚無流水統計</span>
-          )}
         </div>
       </div>
     </section>

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Pause, Radio, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { FileText, FolderOpen, Pause, Radio, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { api } from '../api/client';
+import { useToast } from '../context/ToastContext';
 import { formatBytes } from '../lib/format';
 import type { LogEntry, LogFileInfo } from '../types/api';
 
@@ -15,6 +16,7 @@ const LEVEL_BUTTONS = [
 const LINE_OPTIONS = [200, 300, 500, 1000] as const;
 
 export function LogsPage() {
+  const { notify } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialFile = searchParams.get('file') || '';
   const initialLevel = (searchParams.get('level') || 'INFO').toUpperCase();
@@ -51,6 +53,7 @@ export function LogsPage() {
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [openingMode, setOpeningMode] = useState<'file' | 'folder' | null>(null);
 
   const boxRef = useRef<HTMLDivElement>(null);
   const lastKeyRef = useRef('');
@@ -172,6 +175,28 @@ export function LogsPage() {
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
     if (dist > 48 && autoScroll) {
       setAutoScroll(false);
+    }
+  };
+
+  const activeLogFile = selectedFile || (meta.file && meta.file !== '-' ? meta.file : '');
+
+  const handleOpenLocal = async (mode: 'file' | 'folder') => {
+    setOpeningMode(mode);
+    try {
+      const targetFile = mode === 'file' ? activeLogFile || undefined : selectedFile || undefined;
+      const res = await api.openLocalLog({ mode, file: targetFile });
+      if (mode === 'file') {
+        notify(`已開啟日誌檔：${res.file || '最新日誌'}`, 'success');
+      } else {
+        notify(
+          res.file ? `已開啟日誌資料夾並定位至 ${res.file}` : '已開啟日誌資料夾',
+          'success'
+        );
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '開啟本機日誌失敗', 'error');
+    } finally {
+      setOpeningMode(null);
     }
   };
 
@@ -357,6 +382,38 @@ export function LogsPage() {
         >
           <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">立即重整</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={openingMode !== null}
+          onClick={() => void handleOpenLocal('file')}
+          title={
+            activeLogFile
+              ? `以本機預設程式開啟 ${activeLogFile}`
+              : '以本機預設程式開啟最新日誌檔'
+          }
+          className={`${filtersOpen ? 'inline-flex' : 'hidden'} order-9 h-10 min-w-0 flex-1 basis-[calc(50%-0.25rem)] items-center justify-center gap-1 rounded border px-2.5 text-[13px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 md:order-9 md:inline-flex md:h-8 md:flex-none md:basis-auto`}
+          style={controlStyle}
+        >
+          <FileText aria-hidden="true" className="h-3.5 w-3.5" />
+          <span>開啟檔案</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={openingMode !== null}
+          onClick={() => void handleOpenLocal('folder')}
+          title={
+            selectedFile
+              ? `在檔案總管開啟日誌資料夾並選取 ${selectedFile}`
+              : '在檔案總管開啟本機日誌資料夾'
+          }
+          className={`${filtersOpen ? 'inline-flex' : 'hidden'} order-10 h-10 min-w-0 flex-1 basis-[calc(50%-0.25rem)] items-center justify-center gap-1 rounded border px-2.5 text-[13px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 md:order-10 md:inline-flex md:h-8 md:flex-none md:basis-auto`}
+          style={controlStyle}
+        >
+          <FolderOpen aria-hidden="true" className="h-3.5 w-3.5" />
+          <span>開啟資料夾</span>
         </button>
       </search>
 

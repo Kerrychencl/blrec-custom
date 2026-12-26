@@ -21,27 +21,49 @@ import type {
 } from '../../types/api';
 import {
   DAYS_OPTIONS,
+  formatRmb,
   getPostprocessBadge,
   getSessionStatusBadge,
   STATUS_OPTIONS,
 } from './historyHelpers';
 
-function formatRmb(yuan: number | null | undefined): string {
-  if (yuan == null || !Number.isFinite(yuan)) return '—';
-  const rounded = Math.round(yuan * 100) / 100;
-  const normalized = Object.is(rounded, -0) ? 0 : rounded;
-  return `¥${normalized.toLocaleString('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`;
+function formatCompactAmount(yuan: number): string {
+  if (!Number.isFinite(yuan) || yuan <= 0) return '0';
+  if (yuan >= 10) {
+    return Math.round(yuan).toLocaleString();
+  }
+  const rounded = Math.round(yuan * 10) / 10;
+  return rounded.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+}
+
+interface RevenueSegment {
+  key: 'sc' | 'guard' | 'gift';
+  label: string;
+  amount: number;
+  color: string;
+}
+
+function getSortedRevenueSegments(
+  guard: number | null | undefined,
+  sc: number | null | undefined,
+  gift: number | null | undefined
+): RevenueSegment[] {
+  const raw: RevenueSegment[] = [
+    { key: 'sc', label: 'SC', amount: Number(sc ?? 0), color: 'var(--accent)' },
+    { key: 'guard', label: '艦', amount: Number(guard ?? 0), color: 'var(--live)' },
+    { key: 'gift', label: '禮', amount: Number(gift ?? 0), color: 'var(--ok)' },
+  ];
+  return raw
+    .filter((item) => Number.isFinite(item.amount) && item.amount > 0)
+    .sort((a, b) => b.amount - a.amount);
 }
 
 function formatRevenueBreakdown(
-  gift: number | null | undefined,
+  guard: number | null | undefined,
   sc: number | null | undefined,
-  guard: number | null | undefined
+  gift: number | null | undefined
 ): string {
-  return `禮 ${formatRmb(gift ?? 0)} · SC ${formatRmb(sc ?? 0)} · 艦 ${formatRmb(guard ?? 0)}`;
+  return `艦 ${formatRmb(guard ?? 0)} · SC ${formatRmb(sc ?? 0)} · 禮 ${formatRmb(gift ?? 0)}`;
 }
 
 interface HistorySessionsTableProps {
@@ -408,38 +430,78 @@ export function HistorySessionsTable({
 
                     <td data-label="總流水">
                       {item.total_revenue_yuan != null ? (
-                        <div
-                          className="font-mono-num max-w-[12rem] space-y-0.5 text-xs"
-                          title={formatRevenueBreakdown(
-                            item.gift_revenue_yuan,
+                        (() => {
+                          const revenueSegments = getSortedRevenueSegments(
+                            item.guard_revenue_yuan,
                             item.sc_revenue_yuan,
-                            item.guard_revenue_yuan
-                          )}
-                        >
-                          <div
-                            className="text-sm font-medium whitespace-nowrap"
-                            style={{
-                              color:
-                                item.total_revenue_yuan > 0
-                                  ? 'var(--text-primary)'
-                                  : 'var(--text-muted)',
-                            }}
-                          >
-                            {formatRmb(item.total_revenue_yuan)}
-                          </div>
-                          {item.total_revenue_yuan > 0 && (
+                            item.gift_revenue_yuan
+                          );
+                          const revenueSegTotal = revenueSegments.reduce(
+                            (sum, seg) => sum + seg.amount,
+                            0
+                          );
+                          return (
                             <div
-                              className="text-[11px] leading-snug"
-                              style={{ color: 'var(--text-muted)' }}
-                            >
-                              {formatRevenueBreakdown(
-                                item.gift_revenue_yuan,
+                              className="font-mono-num min-w-[144px] max-w-[196px] text-xs"
+                              title={formatRevenueBreakdown(
+                                item.guard_revenue_yuan,
                                 item.sc_revenue_yuan,
-                                item.guard_revenue_yuan
+                                item.gift_revenue_yuan
+                              )}
+                            >
+                              <div
+                                className="text-sm font-semibold whitespace-nowrap"
+                                style={{
+                                  color:
+                                    item.total_revenue_yuan > 0
+                                      ? 'var(--text-primary)'
+                                      : 'var(--text-muted)',
+                                }}
+                              >
+                                {formatRmb(item.total_revenue_yuan)}
+                              </div>
+                              {revenueSegments.length > 0 && revenueSegTotal > 0 && (
+                                <>
+                                  <div
+                                    aria-hidden="true"
+                                    className="mt-1 flex h-[3px] w-full overflow-hidden rounded-full"
+                                    style={{ background: 'var(--border-subtle)' }}
+                                  >
+                                    {revenueSegments.map((seg) => (
+                                      <span
+                                        key={seg.key}
+                                        style={{
+                                          width: `${Math.max(4, (seg.amount / revenueSegTotal) * 100)}%`,
+                                          background: seg.color,
+                                        }}
+                                      />
+                                    ))}
+                                  </div>
+                                  <div
+                                    className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] whitespace-nowrap"
+                                    style={{ color: 'var(--text-muted)' }}
+                                  >
+                                    {revenueSegments.map((seg) => (
+                                      <span
+                                        key={seg.key}
+                                        className="inline-flex items-center gap-1"
+                                      >
+                                        <span
+                                          aria-hidden="true"
+                                          className="inline-block h-1.5 w-1.5 rounded-full"
+                                          style={{ background: seg.color }}
+                                        />
+                                        <span>
+                                          {seg.label} {formatCompactAmount(seg.amount)}
+                                        </span>
+                                      </span>
+                                    ))}
+                                  </div>
+                                </>
                               )}
                             </div>
-                          )}
-                        </div>
+                          );
+                        })()
                       ) : (
                         <span
                           className="font-mono-num text-xs"
@@ -699,45 +761,90 @@ export function HistorySessionsTable({
                           </span>
                         </span>
                       </div>
-                      <div
-                        className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5"
-                        title={
-                          item.total_revenue_yuan != null
-                            ? formatRevenueBreakdown(
-                                item.gift_revenue_yuan,
-                                item.sc_revenue_yuan,
-                                item.guard_revenue_yuan
-                              )
-                            : undefined
-                        }
-                      >
-                        <span style={{ color: 'var(--text-muted)' }}>總流水</span>
-                        <span
-                          className="font-semibold"
-                          style={{
-                            color:
-                              item.total_revenue_yuan != null && item.total_revenue_yuan > 0
-                                ? 'var(--text-primary)'
-                                : 'var(--text-muted)',
-                          }}
-                        >
-                          {formatRmb(item.total_revenue_yuan)}
-                        </span>
-                        {item.total_revenue_yuan != null && item.total_revenue_yuan > 0 && (
-                          <span
-                            className="text-[11px]"
-                            style={{ color: 'var(--text-muted)' }}
+                      {(() => {
+                        const revenueSegments = getSortedRevenueSegments(
+                          item.guard_revenue_yuan,
+                          item.sc_revenue_yuan,
+                          item.gift_revenue_yuan
+                        );
+                        const revenueSegTotal = revenueSegments.reduce(
+                          (sum, seg) => sum + seg.amount,
+                          0
+                        );
+                        return (
+                          <div
+                            className="mt-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5"
+                            title={
+                              item.total_revenue_yuan != null
+                                ? formatRevenueBreakdown(
+                                    item.guard_revenue_yuan,
+                                    item.sc_revenue_yuan,
+                                    item.gift_revenue_yuan
+                                  )
+                                : undefined
+                            }
                           >
-                            (
-                            {formatRevenueBreakdown(
-                              item.gift_revenue_yuan,
-                              item.sc_revenue_yuan,
-                              item.guard_revenue_yuan
+                            <div className="flex items-baseline justify-between gap-2">
+                              <span
+                                className="text-[11px] whitespace-nowrap"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                總流水
+                              </span>
+                              <span
+                                className="text-sm font-semibold whitespace-nowrap"
+                                style={{
+                                  color:
+                                    item.total_revenue_yuan != null && item.total_revenue_yuan > 0
+                                      ? 'var(--text-primary)'
+                                      : 'var(--text-muted)',
+                                }}
+                              >
+                                {formatRmb(item.total_revenue_yuan)}
+                              </span>
+                            </div>
+                            {revenueSegments.length > 0 && revenueSegTotal > 0 && (
+                              <>
+                                <div
+                                  aria-hidden="true"
+                                  className="mt-1 flex h-[3px] w-full overflow-hidden rounded-full"
+                                  style={{ background: 'var(--border-subtle)' }}
+                                >
+                                  {revenueSegments.map((seg) => (
+                                    <span
+                                      key={seg.key}
+                                      style={{
+                                        width: `${Math.max(4, (seg.amount / revenueSegTotal) * 100)}%`,
+                                        background: seg.color,
+                                      }}
+                                    />
+                                  ))}
+                                </div>
+                                <div
+                                  className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] whitespace-nowrap"
+                                  style={{ color: 'var(--text-muted)' }}
+                                >
+                                  {revenueSegments.map((seg) => (
+                                    <span
+                                      key={seg.key}
+                                      className="inline-flex items-center gap-1"
+                                    >
+                                      <span
+                                        aria-hidden="true"
+                                        className="inline-block h-1.5 w-1.5 rounded-full"
+                                        style={{ background: seg.color }}
+                                      />
+                                      <span>
+                                        {seg.label} {formatCompactAmount(seg.amount)}
+                                      </span>
+                                    </span>
+                                  ))}
+                                </div>
+                              </>
                             )}
-                            )
-                          </span>
-                        )}
-                      </div>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div className="space-y-1 text-xs">
