@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -49,13 +49,270 @@ function formatLastResultTime(ts: number | string | null | undefined): string {
   return String(ts);
 }
 
+const INLINE_MD_RE =
+  /`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*\*([^\n]+?)\*\*|(https?:\/\/[^\s<>()]+)|\*([^*\n]+)\*/g;
+const TRAILING_URL_PUNCT_RE = /[.,;:!?)\]）】。，、；：]+$/;
+
+function renderInlineMarkdown(text: string, keyPrefix: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  let lastIndex = 0;
+  let tokenIdx = 0;
+  const re = new RegExp(INLINE_MD_RE.source, 'g');
+  let match: RegExpExecArray | null;
+
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(text.slice(lastIndex, match.index));
+    }
+    const key = `${keyPrefix}-${tokenIdx++}`;
+    if (match[1] !== undefined) {
+      nodes.push(
+        <code
+          key={key}
+          className="rounded px-1 py-0.5 font-mono text-[11px]"
+          style={{
+            background: 'var(--bg-subtle)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          {match[1]}
+        </code>
+      );
+    } else if (match[2] !== undefined && match[3] !== undefined) {
+      nodes.push(
+        <a
+          key={key}
+          href={match[3]}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline underline-offset-2 hover:opacity-85"
+          style={{ color: 'var(--accent-strong)' }}
+        >
+          {renderInlineMarkdown(match[2], `${key}-a`)}
+        </a>
+      );
+    } else if (match[4] !== undefined) {
+      nodes.push(
+        <strong key={key} className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+          {renderInlineMarkdown(match[4], `${key}-b`)}
+        </strong>
+      );
+    } else if (match[5] !== undefined) {
+      const rawUrl = match[5];
+      const punctMatch = rawUrl.match(TRAILING_URL_PUNCT_RE);
+      const url = punctMatch ? rawUrl.slice(0, -punctMatch[0].length) : rawUrl;
+      const trailing = punctMatch ? punctMatch[0] : '';
+      nodes.push(
+        <Fragment key={key}>
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="break-all underline underline-offset-2 hover:opacity-85"
+            style={{ color: 'var(--accent-strong)' }}
+          >
+            {url}
+          </a>
+          {trailing}
+        </Fragment>
+      );
+    } else if (match[6] !== undefined) {
+      nodes.push(
+        <em key={key} className="italic">
+          {renderInlineMarkdown(match[6], `${key}-i`)}
+        </em>
+      );
+    }
+    lastIndex = re.lastIndex;
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex));
+  }
+  return nodes;
+}
+
+function ReleaseNotesMarkdown({ content }: { content: string }) {
+  const lines = content.replace(/\r\n?/g, '\n').split('\n');
+  const blocks: ReactNode[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    // Fenced code block
+    if (trimmed.startsWith('```')) {
+      const codeLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      blocks.push(
+        <pre
+          key={`code-${i}`}
+          className="scroller overflow-x-auto rounded-md border px-3 py-2 font-mono text-[11px] leading-relaxed"
+          style={{
+            background: 'var(--bg-subtle)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <code>{codeLines.join('\n')}</code>
+        </pre>
+      );
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      blocks.push(
+        <hr key={`hr-${i}`} className="my-2 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+      );
+      i += 1;
+      continue;
+    }
+
+    // Heading (# .. ####)
+    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      const headingText = headingMatch[2].trim();
+      const headingClass =
+        level === 1
+          ? 'text-sm font-bold pt-1'
+          : level === 2
+            ? 'text-[13px] font-semibold pt-1.5 border-b pb-1'
+            : 'text-xs font-semibold pt-1';
+      blocks.push(
+        <div
+          key={`h-${i}`}
+          className={headingClass}
+          style={{
+            color: 'var(--text-primary)',
+            borderColor: level === 2 ? 'var(--border-subtle)' : undefined,
+          }}
+        >
+          {renderInlineMarkdown(headingText, `h-${i}`)}
+        </div>
+      );
+      i += 1;
+      continue;
+    }
+
+    // Blockquote
+    if (trimmed.startsWith('>')) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && lines[i].trim().startsWith('>')) {
+        quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
+        i += 1;
+      }
+      blocks.push(
+        <blockquote
+          key={`q-${i}`}
+          className="border-l-2 pl-3 text-xs leading-relaxed"
+          style={{ borderColor: 'var(--border-strong)', color: 'var(--text-muted)' }}
+        >
+          {quoteLines.map((ql, qIdx) => (
+            <div key={qIdx}>{renderInlineMarkdown(ql, `q-${i}-${qIdx}`)}</div>
+          ))}
+        </blockquote>
+      );
+      continue;
+    }
+
+    // Unordered list
+    if (/^\s*[-*+]\s+/.test(rawLine)) {
+      const items: Array<{ indent: number; text: string }> = [];
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        const m = lines[i].match(/^(\s*)[-*+]\s+(.*)$/);
+        if (m) {
+          items.push({ indent: m[1].length, text: m[2].trim() });
+        }
+        i += 1;
+      }
+      blocks.push(
+        <ul key={`ul-${i}`} className="list-disc space-y-1.5 pl-4 text-xs leading-relaxed">
+          {items.map((item, idx) => (
+            <li
+              key={idx}
+              className={item.indent >= 2 ? 'ml-3 list-[circle]' : undefined}
+            >
+              {renderInlineMarkdown(item.text, `ul-${i}-${idx}`)}
+            </li>
+          ))}
+        </ul>
+      );
+      continue;
+    }
+
+    // Ordered list
+    if (/^\s*\d+\.\s+/.test(rawLine)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*\d+\.\s+/, '').trim());
+        i += 1;
+      }
+      blocks.push(
+        <ol key={`ol-${i}`} className="list-decimal space-y-1.5 pl-5 text-xs leading-relaxed">
+          {items.map((itemText, idx) => (
+            <li key={idx}>{renderInlineMarkdown(itemText, `ol-${i}-${idx}`)}</li>
+          ))}
+        </ol>
+      );
+      continue;
+    }
+
+    // Paragraph
+    const paraLines: string[] = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() !== '' &&
+      !lines[i].trim().startsWith('```') &&
+      !/^(#{1,4})\s+/.test(lines[i].trim()) &&
+      !/^(?:-{3,}|\*{3,}|_{3,})$/.test(lines[i].trim()) &&
+      !lines[i].trim().startsWith('>') &&
+      !/^\s*[-*+]\s+/.test(lines[i]) &&
+      !/^\s*\d+\.\s+/.test(lines[i])
+    ) {
+      paraLines.push(lines[i].trim());
+      i += 1;
+    }
+    blocks.push(
+      <p key={`p-${i}`} className="text-xs leading-relaxed">
+        {paraLines.map((pl, pIdx) => (
+          <Fragment key={pIdx}>
+            {pIdx > 0 && <br />}
+            {renderInlineMarkdown(pl, `p-${i}-${pIdx}`)}
+          </Fragment>
+        ))}
+      </p>
+    );
+  }
+
+  return <div className="space-y-2.5">{blocks}</div>;
+}
+
 export function AboutPage() {
   const { appStatus } = useLiveMonitor();
   const { notify } = useToast();
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [updateStatus, setUpdateStatusState] = useState<UpdateStatus | null>(null);
+  const setUpdateStatus = useCallback((next: UpdateStatus | null) => {
+    setUpdateStatusState(next);
+    if (next) {
+      window.dispatchEvent(new CustomEvent('blrec:update-status', { detail: next }));
+    }
+  }, []);
   const [updateLoading, setUpdateLoading] = useState(true);
   const [checkingAction, setCheckingAction] = useState(false);
   const [applyingAction, setApplyingAction] = useState<'now' | 'on_idle' | 'cancel' | null>(null);
@@ -495,7 +752,7 @@ export function AboutPage() {
                 )}
               </div>
 
-              {/* Release notes (plain text, safe) */}
+              {/* Release notes (formatted Markdown, safe) */}
               {updateStatus.release_notes && (
                 <div
                   className="rounded-md border"
@@ -516,13 +773,13 @@ export function AboutPage() {
                   </button>
                   {notesExpanded && (
                     <div
-                      className="scroller max-h-64 overflow-y-auto border-t px-3 py-2.5 text-xs leading-relaxed whitespace-pre-wrap break-words"
+                      className="scroller max-h-80 overflow-y-auto border-t px-3.5 py-3 break-words"
                       style={{
                         borderColor: 'var(--border-subtle)',
                         color: 'var(--text-secondary)',
                       }}
                     >
-                      {updateStatus.release_notes}
+                      <ReleaseNotesMarkdown content={updateStatus.release_notes} />
                     </div>
                   )}
                 </div>

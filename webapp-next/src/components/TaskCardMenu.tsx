@@ -224,6 +224,8 @@ export function TaskCardMenu({
                     <span>刷新直播資訊</span>
                   </button>
 
+                  <div className="my-1.5 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+
                   <button
                     type="button"
                     role="menuitem"
@@ -305,6 +307,8 @@ export function TaskCardMenu({
             <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
             <span>刷新直播資訊</span>
           </button>
+
+          <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
 
           {/* 3. 房間設定 */}
           <button

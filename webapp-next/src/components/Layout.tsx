@@ -61,26 +61,36 @@ export function Layout() {
   const alertRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const applyBadge = (status: { scheduled?: boolean; update_available?: boolean }) => {
+      if (status.scheduled) {
+        setUpdateBadge('scheduled');
+      } else if (status.update_available) {
+        setUpdateBadge('available');
+      } else {
+        setUpdateBadge('none');
+      }
+    };
+
+    const onUpdateStatusEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ scheduled?: boolean; update_available?: boolean }>).detail;
+      if (detail) applyBadge(detail);
+    };
+    window.addEventListener('blrec:update-status', onUpdateStatusEvent);
+
     let cancelled = false;
     api
       .getUpdateStatus()
       .then((status) => {
-        if (cancelled) return;
-        if (status.scheduled) {
-          setUpdateBadge('scheduled');
-        } else if (status.update_available) {
-          setUpdateBadge('available');
-        } else {
-          setUpdateBadge('none');
-        }
+        if (!cancelled) applyBadge(status);
       })
       .catch(() => {
         // silently ignore transient errors
       });
     return () => {
       cancelled = true;
+      window.removeEventListener('blrec:update-status', onUpdateStatusEvent);
     };
-  }, []);
+  }, [connected]);
 
   useEffect(() => {
     if (!menuOpen && !alertOpen) return;

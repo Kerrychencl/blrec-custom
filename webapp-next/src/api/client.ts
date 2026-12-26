@@ -332,6 +332,14 @@ export const api = {
     if (params.q) qs.set('q', params.q);
     return request<LogTailResponse>(`/api/v1/logs/tail?${qs.toString()}`);
   },
+  openLocalLog: (payload: { mode: 'file' | 'folder'; file?: string }) =>
+    request<{ ok: boolean; mode: 'file' | 'folder'; path: string; file: string }>(
+      '/api/v1/logs/open',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 
   /* Settings */
   getSettings: () => request<Settings>('/api/v1/settings'),
