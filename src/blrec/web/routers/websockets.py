@@ -4,7 +4,7 @@ import logging
 from contextlib import suppress
 from typing import Any, Callable, Set, Tuple
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, WebSocketException
 from loguru import logger
 from reactivex import Observable
 from websockets.exceptions import ConnectionClosed
@@ -12,6 +12,7 @@ from websockets.exceptions import ConnectionClosed
 from ...application import Application
 from ...event import EventCenter
 from ...exception import ExceptionCenter, format_exception
+from .. import security
 
 logging.getLogger('websockets').setLevel(logging.WARNING)
 
@@ -65,6 +66,14 @@ def request_close_all_websockets(
 async def _stream_ws(
     websocket: WebSocket, label: str, observable: Observable[Any], serialize: Callable[[Any], str]
 ) -> None:
+    if security.api_key:
+        try:
+            await security.authenticate_websocket(websocket)
+        except WebSocketException as exc:
+            with suppress(Exception):
+                await websocket.accept()
+            await _close_ws_safely(websocket, exc.code, exc.reason or 'Policy Violation')
+            return
     await websocket.accept()
     logger.debug(f'{label} websocket accepted')
     future: asyncio.Future[None] = asyncio.Future()

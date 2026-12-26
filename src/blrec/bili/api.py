@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 
 import aiohttp
 from loguru import logger
-from tenacity import retry, stop_after_delay, wait_exponential
+from tenacity import retry, retry_if_exception, stop_after_delay, wait_exponential
 
 from . import wbi
 from .exceptions import ApiRequestError
@@ -26,6 +26,12 @@ BASE_HEADERS: Final = {
     'Pragma': 'no-cache',
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36',
 }
+
+
+def _should_retry_base_request(exc: BaseException) -> bool:
+    if isinstance(exc, ApiRequestError) and exc.code == -352:
+        return False
+    return True
 
 
 class BaseApi(ABC):
@@ -59,7 +65,12 @@ class BaseApi(ABC):
                 json_res['code'], json_res.get('message') or json_res.get('msg') or ''
             )
 
-    @retry(reraise=True, stop=stop_after_delay(5), wait=wait_exponential(0.1))
+    @retry(
+        reraise=True,
+        retry=retry_if_exception(_should_retry_base_request),
+        stop=stop_after_delay(5),
+        wait=wait_exponential(0.1),
+    )
     async def _get_json_res(self, *args: Any, **kwds: Any) -> JsonResponse:
         should_check = kwds.pop('check_response', True)
         kwds = {'timeout': self.timeout, 'headers': self.headers, **kwds}
@@ -137,7 +148,7 @@ class AppApi(BaseApi):
         return ordered
 
     def _app_params(self, extra: Dict[str, Any], *, with_device: bool = True) -> Dict[str, Any]:
-        base: Dict[str, Any] = {**self._COMMON_PARAMS, 'ts': int(datetime.utcnow().timestamp()), **extra}
+        base: Dict[str, Any] = {**self._COMMON_PARAMS, 'ts': int(time.time()), **extra}
         if with_device:
             base.update(actionKey='appkey', device='android')
         return self.signed(base)
@@ -187,7 +198,10 @@ class WebApi(BaseApi):
         try:
             return await super()._get_json_res(url, *args, **kwds)
         except ApiRequestError as e:
-            if e.code == -352 and time.monotonic() - self.__class__._wbi_key_mtime > 60:
+            if e.code == -352 and (
+                self.__class__._wbi_key_mtime == 0.0
+                or time.monotonic() - self.__class__._wbi_key_mtime > 60
+            ):
                 await self._update_wbi_key()
             raise
 

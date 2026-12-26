@@ -8,7 +8,7 @@ from pydantic import BaseModel, ValidationError
 from ... import __prog__
 from ...application import Application
 from ...setting.models import SettingsIn, UpdateSettings
-from ...update.helpers import get_github_latest_version_string, get_latest_version_string
+from ...update.helpers import get_github_latest_version_string
 from ...update.manager import (
     UpdateBusyError,
     UpdateError,
@@ -63,7 +63,7 @@ async def get_latest_version() -> str:
                 return manager.latest_version
             info = await manager.check_for_updates()
             return str(info.get('latest_version') or '')
-        return await get_github_latest_version_string() or await get_latest_version_string(__prog__) or ''
+        return await get_github_latest_version_string() or ''
     except asyncio.TimeoutError:
         logger.warning('Timeout error occurred while getting the latest version string')
         return ''

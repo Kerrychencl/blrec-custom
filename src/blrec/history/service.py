@@ -426,6 +426,7 @@ class HistoryService:
                         archive_dir=self._store.danmaku_archive_dir,
                         room_id=room_id,
                         session_id=session_id,
+                        force=True,
                     )
             user_keys = set()
             danmu_count = 0

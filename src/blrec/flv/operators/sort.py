@@ -56,12 +56,21 @@ def sort() -> Callable[[FLVStream], FLVStream]:
                     script_tags.append(tag)
 
             sorted_tags: List[FlvTag] = []
-            i = len(audio_tags) - 1
-            for vtag in reversed(video_tags):
-                sorted_tags.insert(0, vtag)
-                while i >= 0 and audio_tags[i].timestamp >= vtag.timestamp:
-                    sorted_tags.insert(1, audio_tags[i])
-                    i -= 1
+            vi = 0
+            ai = 0
+            v_len = len(video_tags)
+            a_len = len(audio_tags)
+            while vi < v_len and ai < a_len:
+                if video_tags[vi].timestamp <= audio_tags[ai].timestamp:
+                    sorted_tags.append(video_tags[vi])
+                    vi += 1
+                else:
+                    sorted_tags.append(audio_tags[ai])
+                    ai += 1
+            if vi < v_len:
+                sorted_tags.extend(video_tags[vi:])
+            if ai < a_len:
+                sorted_tags.extend(audio_tags[ai:])
 
             for tag in (*script_tags, *sorted_tags):
                 observer.on_next(tag)

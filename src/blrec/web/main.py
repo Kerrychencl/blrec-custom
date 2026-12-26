@@ -1,5 +1,6 @@
 import asyncio
 import os
+from pathlib import Path
 import sys
 from typing import Any, Dict, Optional, Tuple
 
@@ -8,7 +9,6 @@ from fastapi import Depends, FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pkg_resources import resource_filename
 from pydantic import ValidationError
 from starlette.responses import Response
 
@@ -102,7 +102,7 @@ async def on_startup() -> None:
 
 
 @api.on_event('shutdown')
-async def on_shuntdown() -> None:
+async def on_shutdown() -> None:
     _settings.dump()
     await app.exit()
 
@@ -127,5 +127,5 @@ class WebAppFiles(StaticFiles):
         return response
 
 
-directory = resource_filename(__name__, '../data/webapp')
+directory = str(Path(__file__).resolve().parent.parent / 'data' / 'webapp')
 api.mount('/', WebAppFiles(directory=directory, html=True), name='webapp')

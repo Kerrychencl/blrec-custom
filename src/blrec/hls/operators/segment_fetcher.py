@@ -34,7 +34,7 @@ from blrec.utils.hash import cksum
 from ..cdn_pool import (
     MultiCDNHostPool,
     SharedCDNPool,
-    get_thread_session,
+    ThreadLocalSessionPool,
     hostname_of,
     is_multi_cdn_enabled,
     swap_host,
@@ -100,8 +100,12 @@ class SegmentFetcher:
         self._session = session
         self._stream_url_resolver = stream_url_resolver
         self._cdn_pool = cdn_pool or SharedCDNPool()
+        self._session_pool = ThreadLocalSessionPool()
         self._sticky_lock = threading.Lock()
         self._sticky_host: Optional[str] = None
+
+    def close_sessions(self) -> int:
+        return self._session_pool.close_all()
 
     def __call__(
         self, source: Observable[m3u8.Segment]
@@ -416,6 +420,8 @@ class SegmentFetcher:
                     cond.notify_all()
                 worker_pool.shutdown(wait=False, cancel_futures=True)
                 hedge_pool.shutdown(wait=False, cancel_futures=True)
+                self._session_pool.close_all()
+                self._cdn_pool.close_sessions()
 
             subscription.disposable = source.subscribe(
                 on_next, on_error, on_completed, scheduler=scheduler
@@ -462,7 +468,9 @@ class SegmentFetcher:
         chunks: List[bytes] = []
 
         try:
-            with get_thread_session().get(
+            if cancel_event.is_set():
+                raise RuntimeError('Cancelled')
+            with self._session_pool.get().get(
                 target_url, headers=self._live.headers, timeout=(2.5, 4), stream=True
             ) as resp:
                 status_code = resp.status_code

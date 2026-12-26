@@ -7,7 +7,7 @@ from ..exception import NotFoundError
 from ..utils.url import is_transcoded_stream_url
 from .api import WebApi
 from .exceptions import ApiRequestError
-from .net import connector, timeout
+from .net import get_connector, timeout
 from .typing import QualityNumber, ResponseData, StreamCodec, StreamFormat
 
 __all__ = 'room_init', 'ensure_room_id', 'is_transcoded_stream_url'
@@ -15,7 +15,7 @@ __all__ = 'room_init', 'ensure_room_id', 'is_transcoded_stream_url'
 
 async def room_init(room_id: int) -> ResponseData:
     async with aiohttp.ClientSession(
-        connector=connector,
+        connector=get_connector(),
         connector_owner=False,
         raise_for_status=True,
         trust_env=True,
@@ -40,7 +40,7 @@ async def ensure_room_id(room_id: int) -> int:
 
 async def get_nav(cookie: str) -> ResponseData:
     async with aiohttp.ClientSession(
-        connector=connector,
+        connector=get_connector(),
         connector_owner=False,
         raise_for_status=True,
         trust_env=True,

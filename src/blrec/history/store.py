@@ -485,6 +485,11 @@ class HistoryStore:
             )
         )
 
+    def delete_session(self, session_id: int) -> None:
+        if self._closed:
+            return
+        self._queue.put(('delete_session', {'id': int(session_id)}))
+
     def record_metrics(
         self,
         rows: Sequence[Tuple[Any, ...]],
@@ -1015,6 +1020,27 @@ class HistoryStore:
             )
             return
 
+        if op == 'delete_session':
+            sid = int(payload['id'])
+            row = conn.execute(
+                'SELECT room_id FROM recording_sessions WHERE id = ?',
+                (sid,),
+            ).fetchone()
+            room_id = int(row['room_id']) if row is not None and row['room_id'] is not None else None
+            conn.execute('DELETE FROM rate_metrics WHERE session_id = ?', (sid,))
+            conn.execute('DELETE FROM recording_session_files WHERE session_id = ?', (sid,))
+            conn.execute('DELETE FROM recording_sessions WHERE id = ?', (sid,))
+            if room_id is not None:
+                room_archive_dir = os.path.join(self.danmaku_archive_dir, str(room_id))
+                if os.path.isdir(room_archive_dir):
+                    prefix = f'session_{sid}_'
+                    with suppress(OSError):
+                        for fname in os.listdir(room_archive_dir):
+                            if fname.startswith(prefix) and fname.endswith('.xml.gz'):
+                                with suppress(OSError):
+                                    os.remove(os.path.join(room_archive_dir, fname))
+            return
+
         if op == 'insert_metrics':
             conn.executemany(
                 """
@@ -1186,6 +1212,7 @@ class HistoryStore:
         archive_dir = self.danmaku_archive_dir
         for item in candidates:
             sid = int(item['id'])
+            is_recording = str(item.get('status') or '') == 'recording'
             raw_rid = item.get('room_id')
             rid: Optional[int] = int(raw_rid) if raw_rid is not None else None
             xml_paths = discover_session_danmaku_xmls(
@@ -1196,7 +1223,7 @@ class HistoryStore:
             )
             if not xml_paths:
                 continue
-            if rid is not None:
+            if not is_recording and rid is not None:
                 raw_xmls = [p for p in xml_paths if p.lower().endswith('.xml')]
                 if raw_xmls:
                     archive_session_danmaku_xmls(
@@ -1230,14 +1257,35 @@ class HistoryStore:
             if readable <= 0:
                 continue
             interacting = len(user_keys)
-            eff_dm = max(dm_cnt, int(item.get('danmu_count') or 0))
-            eff_sc = max(sc_cnt, int(item.get('sc_count') or 0))
-            eff_guard = max(guard_cnt, int(item.get('guard_count') or 0))
-            eff_gift = max(gift_cnt, int(item.get('gift_count') or 0))
+            stored_dm = int(item.get('danmu_count') or 0)
+            stored_sc = int(item.get('sc_count') or 0)
+            stored_guard = int(item.get('guard_count') or 0)
+            stored_gift = int(item.get('gift_count') or 0)
+            eff_dm = max(dm_cnt, stored_dm)
+            eff_sc = max(sc_cnt, stored_sc)
+            eff_guard = max(guard_cnt, stored_guard)
+            eff_gift = max(gift_cnt, stored_gift)
             gift_rev_r = round(gift_rev, 2)
             sc_rev_r = round(sc_rev, 2)
             guard_rev_r = round(guard_rev, 2)
             total_rev_r = round(gift_rev_r + sc_rev_r + guard_rev_r, 2)
+
+            stored_total_raw = item.get('total_revenue_yuan')
+            xml_looks_truncated = (
+                dm_cnt < stored_dm
+                or sc_cnt < stored_sc
+                or guard_cnt < stored_guard
+                or gift_cnt < stored_gift
+            )
+            if (
+                xml_looks_truncated
+                and stored_total_raw is not None
+                and total_rev_r < float(stored_total_raw)
+            ):
+                total_rev_r = round(float(stored_total_raw), 2)
+                gift_rev_r = round(float(item.get('gift_revenue_yuan') or 0.0), 2)
+                sc_rev_r = round(float(item.get('sc_revenue_yuan') or 0.0), 2)
+                guard_rev_r = round(float(item.get('guard_revenue_yuan') or 0.0), 2)
 
             item['interacting_users'] = interacting
             item['danmu_count'] = eff_dm
@@ -1248,20 +1296,21 @@ class HistoryStore:
             item['gift_revenue_yuan'] = gift_rev_r
             item['sc_revenue_yuan'] = sc_rev_r
             item['guard_revenue_yuan'] = guard_rev_r
-            backfill.append(
-                {
-                    'session_id': sid,
-                    'interacting_users': interacting,
-                    'danmu_count': eff_dm,
-                    'sc_count': eff_sc,
-                    'guard_count': eff_guard,
-                    'gift_count': eff_gift,
-                    'total_revenue_yuan': total_rev_r,
-                    'gift_revenue_yuan': gift_rev_r,
-                    'sc_revenue_yuan': sc_rev_r,
-                    'guard_revenue_yuan': guard_rev_r,
-                }
-            )
+            if not is_recording:
+                backfill.append(
+                    {
+                        'session_id': sid,
+                        'interacting_users': interacting,
+                        'danmu_count': eff_dm,
+                        'sc_count': eff_sc,
+                        'guard_count': eff_guard,
+                        'gift_count': eff_gift,
+                        'total_revenue_yuan': total_rev_r,
+                        'gift_revenue_yuan': gift_rev_r,
+                        'sc_revenue_yuan': sc_rev_r,
+                        'guard_revenue_yuan': guard_rev_r,
+                    }
+                )
         return backfill
 
     def _enqueue_danmaku_backfill(self, backfill: Sequence[Dict[str, Any]]) -> None:

@@ -282,7 +282,7 @@ async def recycle_files(req: RecycleRequest) -> Dict[str, Any]:
                 include_sidecars=req.include_sidecars,
             ),
         )
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f'移至資源回收桶失敗：{exc}')

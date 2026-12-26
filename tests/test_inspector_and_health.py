@@ -420,9 +420,8 @@ class TestInspectorEngine(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             code_file = Path(tmp) / 'important.py'
             code_file.write_text('print(1)', encoding='utf-8')
-            res = move_files_to_recycle_bin([str(code_file)])
-            self.assertEqual(res['recycled'], [])
-            self.assertEqual(len(res['skipped']), 1)
+            with self.assertRaises(ValueError):
+                move_files_to_recycle_bin([str(code_file)])
             self.assertTrue(code_file.exists())
 
     def test_ffmpeg_synthetic_clean_vs_longer_and_midstream_gap_detection(self) -> None:

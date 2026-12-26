@@ -8,7 +8,14 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { api, resolveWsUrl } from '../api/client';
+import {
+  api,
+  API_KEY_CHANGED_EVENT,
+  API_KEY_STORAGE_KEY,
+  ApiError,
+  getStoredApiKey,
+  resolveWsUrl,
+} from '../api/client';
 import type { AppStatus, LogEntry, TaskData } from '../types/api';
 
 export interface AlertItem {
@@ -80,6 +87,14 @@ function nowTimeString(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+function isAuthHttpError(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 401 || err.status === 403);
+}
+
+function isAuthWsCloseCode(code: number): boolean {
+  return code === 1008 || code === 4401 || code === 4403;
+}
+
 export function LiveMonitorProvider({ children }: { children: ReactNode }) {
   const [tasks, setTasks] = useState<TaskData[]>([]);
   const [appStatus, setAppStatus] = useState<AppStatus | null>(null);
@@ -97,20 +112,47 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
   const mountedRef = useRef(true);
   const tasksInFlightRef = useRef(false);
   const resetTaskPollRef = useRef<(() => void) | null>(null);
+  const authBlockedKeyRef = useRef<string | null>(null);
+  const wsReconnectHandlersRef = useRef<Set<() => void>>(new Set());
+
+  const isAuthBlocked = useCallback(() => {
+    return authBlockedKeyRef.current !== null && authBlockedKeyRef.current === getStoredApiKey();
+  }, []);
+
+  const markAuthBlocked = useCallback((attemptedKey: string) => {
+    authBlockedKeyRef.current = attemptedKey;
+    if (mountedRef.current) {
+      setConnected(false);
+    }
+  }, []);
+
+  const triggerWsReconnect = useCallback(() => {
+    wsReconnectHandlersRef.current.forEach((fn) => fn());
+  }, []);
 
   const refreshTasks = useCallback(async () => {
     if (tasksInFlightRef.current) return;
     tasksInFlightRef.current = true;
     resetTaskPollRef.current?.();
+    const attemptedKey = getStoredApiKey();
     try {
       const data = await api.getAllTasks();
       if (!mountedRef.current) return;
+      const wasBlocked = authBlockedKeyRef.current !== null;
+      authBlockedKeyRef.current = null;
       setTasks(data);
       setConnected(true);
       setLastUpdatedAt(Date.now());
-    } catch {
+      if (wasBlocked) {
+        triggerWsReconnect();
+      }
+    } catch (err) {
       if (!mountedRef.current) return;
-      setConnected(false);
+      if (isAuthHttpError(err)) {
+        markAuthBlocked(attemptedKey);
+      } else {
+        setConnected(false);
+      }
     } finally {
       tasksInFlightRef.current = false;
       if (mountedRef.current) {
@@ -118,19 +160,24 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
         resetTaskPollRef.current?.();
       }
     }
-  }, []);
+  }, [markAuthBlocked, triggerWsReconnect]);
 
   const refreshAppStatus = useCallback(async () => {
+    const attemptedKey = getStoredApiKey();
     try {
       const status = await api.getAppStatus();
       if (!mountedRef.current) return;
       setAppStatus(status);
-    } catch {
+    } catch (err) {
+      if (isAuthHttpError(err)) {
+        markAuthBlocked(attemptedKey);
+      }
       // handled by tasks poll connectivity state
     }
-  }, []);
+  }, [markAuthBlocked]);
 
   const refreshAlerts = useCallback(async () => {
+    const attemptedKey = getStoredApiKey();
     try {
       const res = await api.getLogAlerts(15);
       if (!mountedRef.current) return;
@@ -152,10 +199,13 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
           };
         });
       setLogAlerts(mapped);
-    } catch {
+    } catch (err) {
+      if (isAuthHttpError(err)) {
+        markAuthBlocked(attemptedKey);
+      }
       // keep existing alerts on transient failure
     }
-  }, []);
+  }, [markAuthBlocked]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -169,10 +219,11 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
         window.clearTimeout(taskTimer);
         taskTimer = null;
       }
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || isAuthBlocked()) return;
       const delay = hasPostprocessingRef.current ? 1200 : 1500;
       taskTimer = window.setTimeout(async () => {
         taskTimer = null;
+        if (isAuthBlocked()) return;
         if (document.visibilityState === 'visible') {
           await refreshTasks();
         } else if (mountedRef.current) {
@@ -184,24 +235,56 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
     scheduleTaskPoll();
 
     const statusTimer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && !isAuthBlocked()) {
         void refreshAppStatus();
       }
     }, 2500);
 
     const alertTimer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && !isAuthBlocked()) {
         void refreshAlerts();
       }
     }, 6000);
 
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
+    const resumeIfKeyChanged = (forceReconnect = false): boolean => {
+      const currentKey = getStoredApiKey();
+      const wasBlockedWithDifferentKey =
+        authBlockedKeyRef.current !== null && authBlockedKeyRef.current !== currentKey;
+      if (forceReconnect || wasBlockedWithDifferentKey) {
+        authBlockedKeyRef.current = null;
+        triggerWsReconnect();
         void refreshTasks();
         void refreshAppStatus();
+        void refreshAlerts();
+        return true;
+      }
+      return false;
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        if (!resumeIfKeyChanged(false) && !isAuthBlocked()) {
+          void refreshTasks();
+          void refreshAppStatus();
+        }
       }
     };
+    const onFocus = () => {
+      resumeIfKeyChanged(false);
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === API_KEY_STORAGE_KEY) {
+        resumeIfKeyChanged(true);
+      }
+    };
+    const onApiKeyChanged = () => {
+      resumeIfKeyChanged(true);
+    };
+
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('storage', onStorage);
+    window.addEventListener(API_KEY_CHANGED_EVENT, onApiKeyChanged);
 
     return () => {
       mountedRef.current = false;
@@ -210,8 +293,11 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
       window.clearInterval(statusTimer);
       window.clearInterval(alertTimer);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener(API_KEY_CHANGED_EVENT, onApiKeyChanged);
     };
-  }, [refreshTasks, refreshAppStatus, refreshAlerts]);
+  }, [refreshTasks, refreshAppStatus, refreshAlerts, isAuthBlocked, triggerWsReconnect]);
 
   // WebSocket for live events (triggers immediate task refresh on state transitions)
   useEffect(() => {
@@ -221,13 +307,25 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
     let closedByCleanup = false;
     let refreshQueued = false;
 
+    const clearReconnectTimer = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+    };
+
     const connect = () => {
+      clearReconnectTimer();
+      if (closedByCleanup || isAuthBlocked()) return;
+      const attemptedKey = getStoredApiKey();
+      let socket: WebSocket;
       try {
-        ws = new WebSocket(resolveWsUrl('/ws/v1/events'));
+        socket = new WebSocket(resolveWsUrl('/ws/v1/events'));
       } catch {
         return;
       }
-      ws.onmessage = () => {
+      ws = socket;
+      socket.onmessage = () => {
         if (refreshQueued) return;
         refreshQueued = true;
         debounceTimer = window.setTimeout(() => {
@@ -236,24 +334,47 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
           void refreshTasks();
         }, 250);
       };
-      ws.onclose = () => {
-        if (!closedByCleanup) {
-          reconnectTimer = window.setTimeout(connect, 4000);
+      socket.onclose = (evt) => {
+        if (ws !== socket) return;
+        ws = null;
+        if (closedByCleanup) return;
+        if (isAuthWsCloseCode(evt.code)) {
+          markAuthBlocked(attemptedKey);
+          return;
         }
+        if (isAuthBlocked()) return;
+        reconnectTimer = window.setTimeout(connect, 4000);
       };
-      ws.onerror = () => {
-        ws?.close();
+      socket.onerror = () => {
+        if (socket.readyState !== WebSocket.CLOSED && socket.readyState !== WebSocket.CLOSING) {
+          socket.close();
+        }
       };
     };
 
+    const reconnectNow = () => {
+      if (closedByCleanup || isAuthBlocked()) return;
+      clearReconnectTimer();
+      const prev = ws;
+      ws = null;
+      if (prev && prev.readyState !== WebSocket.CLOSED && prev.readyState !== WebSocket.CLOSING) {
+        prev.close();
+      }
+      connect();
+    };
+
+    wsReconnectHandlersRef.current.add(reconnectNow);
     connect();
     return () => {
       closedByCleanup = true;
+      wsReconnectHandlersRef.current.delete(reconnectNow);
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
-      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      ws?.close();
+      clearReconnectTimer();
+      const current = ws;
+      ws = null;
+      current?.close();
     };
-  }, [refreshTasks]);
+  }, [refreshTasks, isAuthBlocked, markAuthBlocked]);
 
   // WebSocket for live exceptions
   useEffect(() => {
@@ -261,13 +382,25 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
     let reconnectTimer: number | null = null;
     let closedByCleanup = false;
 
+    const clearReconnectTimer = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+    };
+
     const connect = () => {
+      clearReconnectTimer();
+      if (closedByCleanup || isAuthBlocked()) return;
+      const attemptedKey = getStoredApiKey();
+      let socket: WebSocket;
       try {
-        ws = new WebSocket(resolveWsUrl('/ws/v1/exceptions'));
+        socket = new WebSocket(resolveWsUrl('/ws/v1/exceptions'));
       } catch {
         return;
       }
-      ws.onmessage = (evt) => {
+      ws = socket;
+      socket.onmessage = (evt) => {
         const raw = typeof evt.data === 'string' ? evt.data.trim() : '';
         if (!raw) return;
         const firstLine = raw.split('\n').filter(Boolean).pop() || raw.slice(0, 180);
@@ -281,23 +414,46 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
         };
         setWsExceptions((prev) => [item, ...prev].slice(0, 10));
       };
-      ws.onclose = () => {
-        if (!closedByCleanup) {
-          reconnectTimer = window.setTimeout(connect, 5000);
+      socket.onclose = (evt) => {
+        if (ws !== socket) return;
+        ws = null;
+        if (closedByCleanup) return;
+        if (isAuthWsCloseCode(evt.code)) {
+          markAuthBlocked(attemptedKey);
+          return;
         }
+        if (isAuthBlocked()) return;
+        reconnectTimer = window.setTimeout(connect, 5000);
       };
-      ws.onerror = () => {
-        ws?.close();
+      socket.onerror = () => {
+        if (socket.readyState !== WebSocket.CLOSED && socket.readyState !== WebSocket.CLOSING) {
+          socket.close();
+        }
       };
     };
 
+    const reconnectNow = () => {
+      if (closedByCleanup || isAuthBlocked()) return;
+      clearReconnectTimer();
+      const prev = ws;
+      ws = null;
+      if (prev && prev.readyState !== WebSocket.CLOSED && prev.readyState !== WebSocket.CLOSING) {
+        prev.close();
+      }
+      connect();
+    };
+
+    wsReconnectHandlersRef.current.add(reconnectNow);
     connect();
     return () => {
       closedByCleanup = true;
-      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      ws?.close();
+      wsReconnectHandlersRef.current.delete(reconnectNow);
+      clearReconnectTimer();
+      const current = ws;
+      ws = null;
+      current?.close();
     };
-  }, []);
+  }, [isAuthBlocked, markAuthBlocked]);
 
   const clearExceptionAlerts = useCallback(() => {
     setWsExceptions([]);
