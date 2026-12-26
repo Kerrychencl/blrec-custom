@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
+  Ban,
   ExternalLink,
   History,
   Play,
   RefreshCw,
+  RotateCcw,
   Scissors,
   ScrollText,
   Settings2,
@@ -16,6 +18,7 @@ import {
 import { api } from '../api/client';
 import { BiliImage } from '../components/BiliImage';
 import { isTaskPostprocessing, PostprocessProgress } from '../components/PostprocessProgress';
+import { SkipLiveConfirmModal } from '../components/SkipLiveConfirmModal';
 import { RecordedFilesSection } from '../components/task-detail/RecordedFilesSection';
 import { EffectiveParamCard, StreamInfoCard } from '../components/task-detail/StreamInfoCard';
 import { TaskSettingsModal } from '../components/TaskSettingsModal';
@@ -34,6 +37,7 @@ import {
 import type {
   DanmakuFileDetail,
   LogEntry,
+  RoomCustomOptionsResponse,
   StreamProfile,
   TaskData,
   TaskParam,
@@ -58,6 +62,9 @@ export function TaskDetailPage() {
   const [busy, setBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notFound, setNotFound] = useState(false);
+  const [roomOptions, setRoomOptions] = useState<RoomCustomOptionsResponse | null>(null);
+  const [skipConfirmOpen, setSkipConfirmOpen] = useState(false);
+  const [skipSubmitting, setSkipSubmitting] = useState(false);
 
   const task = useMemo(
     () => tasks.find((t) => t.room_info.room_id === roomId) ?? fallbackTask,
@@ -92,6 +99,20 @@ export function TaskDetailPage() {
     }
   }, [roomId]);
 
+  const loadRoomOptions = useCallback(async () => {
+    if (!Number.isFinite(roomId) || roomId <= 0) return;
+    try {
+      const opts = await api.getRoomCustomOptions(roomId);
+      setRoomOptions(opts);
+    } catch {
+      // ignore if room not found; loadDetails handles notFound
+    }
+  }, [roomId]);
+
+  useEffect(() => {
+    void loadRoomOptions();
+  }, [loadRoomOptions]);
+
   useEffect(() => {
     void loadDetails();
     const timer = window.setInterval(() => {
@@ -105,7 +126,51 @@ export function TaskDetailPage() {
   const closeSettingsModal = useCallback(() => setSettingsOpen(false), []);
   const handleSettingsSaved = useCallback(() => {
     void loadDetails();
-  }, [loadDetails]);
+    void loadRoomOptions();
+  }, [loadDetails, loadRoomOptions]);
+
+  const handleConfirmSkipLive = async () => {
+    setSkipSubmitting(true);
+    try {
+      const res = await api.skipCurrentLive(roomId, true);
+      const deletedCount = res.data?.deleted_files?.length ?? 0;
+      const failedCount = res.data?.failed_deletes?.length ?? 0;
+      if (failedCount > 0) {
+        notify(
+          `已跳過本場錄製（已清理 ${deletedCount} 個檔案，另有 ${failedCount} 個檔案刪除失敗）`,
+          'warning'
+        );
+      } else if (deletedCount > 0) {
+        notify(`已跳過本場錄製並清理 ${deletedCount} 個半成品檔案`, 'success');
+      } else {
+        notify('已設定本場不錄，下次開播或重新推流時將自動恢復', 'success');
+      }
+      setSkipConfirmOpen(false);
+      await Promise.all([refreshTasks(), loadDetails()]);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '設定本場不錄失敗', 'error');
+    } finally {
+      setSkipSubmitting(false);
+    }
+  };
+
+  const handleResumeSkippedLive = async () => {
+    setBusy(true);
+    try {
+      const res = await api.cancelSkipCurrentLive(roomId);
+      notify(
+        res.data?.resumed_recording
+          ? '已取消本場跳過並恢復錄製'
+          : '已取消本場跳過狀態',
+        'success'
+      );
+      await Promise.all([refreshTasks(), loadDetails()]);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '恢復錄製失敗', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const runAction = async (fn: () => Promise<void>, successMsg: string) => {
     setBusy(true);
@@ -155,6 +220,12 @@ export function TaskDetailPage() {
   const { user_info: user, room_info: room, task_status: st } = task;
   const isRecording = st.running_status === 'recording';
   const isPost = isTaskPostprocessing(st);
+  const isLive = room.live_status === 1;
+  const isSkipping = Boolean(st.skipping_current_live);
+  const isTitleFiltered = Boolean(st.title_filtered) && !isSkipping;
+  const canSkipLive = !isSkipping && (isLive || isRecording);
+  const customOutDir = roomOptions?.overrides.out_dir ?? null;
+  const customRemux = roomOptions?.overrides.remux_to_mp4 ?? null;
 
   return (
     <div className="space-y-4">
@@ -239,6 +310,32 @@ export function TaskDetailPage() {
             <Scissors aria-hidden="true" className="h-3.5 w-3.5" />
             手動分段
           </button>
+
+          {isSkipping ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleResumeSkippedLive()}
+              className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors hover:bg-[var(--ok-soft)] disabled:opacity-50 sm:h-8 sm:min-h-0"
+              style={{ borderColor: 'var(--ok)', color: 'var(--ok)' }}
+            >
+              <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
+              恢復錄製
+            </button>
+          ) : (
+            canSkipLive && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setSkipConfirmOpen(true)}
+                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors hover:bg-[var(--danger-soft)] disabled:opacity-50 sm:h-8 sm:min-h-0"
+                style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
+              >
+                <Ban aria-hidden="true" className="h-3.5 w-3.5" />
+                本場不錄
+              </button>
+            )
+          )}
 
           <button
             type="button"
@@ -337,6 +434,24 @@ export function TaskDetailPage() {
             >
               {formatLiveStatus(room.live_status)}
             </span>
+            {isSkipping && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}
+                title="下次開播或重新推流時會自動恢復錄製"
+              >
+                本場已跳過（下次開播／重推流自動恢復）
+              </span>
+            )}
+            {isTitleFiltered && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}
+                title={st.matched_title_filter ?? undefined}
+              >
+                標題已跳過
+              </span>
+            )}
             <a
               href={`https://live.bilibili.com/${room.room_id}`}
               target="_blank"
@@ -350,6 +465,17 @@ export function TaskDetailPage() {
           </div>
 
           <p className="text-sm font-medium">{room.title || '（無標題）'}</p>
+
+          {isTitleFiltered && (
+            <div
+              className="rounded-md px-2.5 py-1.5 text-xs"
+              style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}
+              title={st.matched_title_filter ?? undefined}
+            >
+              因標題規則跳過錄製（改標題後自動開始）
+              {st.matched_title_filter ? `・命中規則：${st.matched_title_filter}` : ''}
+            </div>
+          )}
 
           <div
             className="flex flex-wrap gap-x-4 gap-y-1 text-xs"
@@ -376,6 +502,42 @@ export function TaskDetailPage() {
               style={{ background: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
             >
               寫入路徑：{st.recording_path}
+            </div>
+          )}
+
+          {(customOutDir || customRemux !== null) && (
+            <div
+              className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border px-2.5 py-1.5 text-xs"
+              style={{
+                background: 'var(--bg-canvas)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              {customOutDir && (
+                <span className="min-w-0 break-all">
+                  自訂存檔目錄：
+                  <strong className="font-mono-num" style={{ color: 'var(--text-primary)' }}>
+                    {customOutDir}
+                  </strong>
+                </span>
+              )}
+              {customRemux === false && (
+                <span
+                  className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold"
+                  style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}
+                >
+                  已關閉自動轉 MP4
+                </span>
+              )}
+              {customRemux === true && roomOptions?.global_defaults.remux_to_mp4 === false && (
+                <span
+                  className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold"
+                  style={{ background: 'var(--ok-soft)', color: 'var(--ok)' }}
+                >
+                  單房強制啟用自動轉 MP4
+                </span>
+              )}
             </div>
           )}
 
@@ -555,6 +717,13 @@ export function TaskDetailPage() {
         roomLabel={`${user.name} (#${roomId})`}
         onClose={closeSettingsModal}
         onSaved={handleSettingsSaved}
+      />
+
+      <SkipLiveConfirmModal
+        task={skipConfirmOpen ? task : null}
+        submitting={skipSubmitting}
+        onClose={() => setSkipConfirmOpen(false)}
+        onConfirm={() => void handleConfirmSkipLive()}
       />
     </div>
   );

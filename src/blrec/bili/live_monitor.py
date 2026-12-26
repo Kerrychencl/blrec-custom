@@ -41,6 +41,7 @@ class LiveMonitor(EventEmitter[LiveEventListener], DanmakuListener, SwitchableMi
         living = self._live.is_living()
         self._status_count = 2 if living else 0
         self._stream_available = living
+        self._last_live_start_time = int(self._live.room_info.live_start_time or 0) if living else 0
 
     def _do_enable(self) -> None:
         self._init_status()
@@ -116,10 +117,20 @@ class LiveMonitor(EventEmitter[LiveEventListener], DanmakuListener, SwitchableMi
         if current_status != LiveStatus.LIVE:
             self._status_count = 0
             self._stream_available = False
+            self._last_live_start_time = 0
             if prev_status == LiveStatus.LIVE:
                 await self._emit('live_ended', self._live)
             await self._cancel_task('_checking_task')
         else:
+            new_live_start_time = int(self._live.room_info.live_start_time or 0)
+            prev_live_start_time = getattr(self, '_last_live_start_time', 0)
+            live_start_changed = (
+                new_live_start_time > 0
+                and prev_live_start_time > 0
+                and new_live_start_time != prev_live_start_time
+            )
+            if new_live_start_time > 0:
+                self._last_live_start_time = new_live_start_time
             self._status_count += 1
             if self._status_count == 1:
                 assert prev_status != LiveStatus.LIVE
@@ -128,6 +139,12 @@ class LiveMonitor(EventEmitter[LiveEventListener], DanmakuListener, SwitchableMi
                 self._start_checking()
             elif self._status_count == 2:
                 assert prev_status == LiveStatus.LIVE
+                if live_start_changed:
+                    self._logger.info(
+                        f'Detected live_start_time change ({prev_live_start_time} -> {new_live_start_time}); '
+                        'emitting live_stream_reset'
+                    )
+                    await self._emit('live_stream_reset', self._live)
             elif self._status_count > 2:
                 assert prev_status == LiveStatus.LIVE
                 await self._emit('live_stream_reset', self._live)
@@ -148,6 +165,22 @@ class LiveMonitor(EventEmitter[LiveEventListener], DanmakuListener, SwitchableMi
         if current_status != self._previous_status:
             await self._handle_status_change(current_status)
         else:
+            if current_status == LiveStatus.LIVE:
+                new_live_start_time = int(self._live.room_info.live_start_time or 0)
+                prev_live_start_time = getattr(self, '_last_live_start_time', 0)
+                if (
+                    new_live_start_time > 0
+                    and prev_live_start_time > 0
+                    and new_live_start_time != prev_live_start_time
+                ):
+                    self._logger.info(
+                        f'Detected live_start_time change during polling '
+                        f'({prev_live_start_time} -> {new_live_start_time}); emitting live_stream_reset'
+                    )
+                    self._last_live_start_time = new_live_start_time
+                    await self._emit('live_stream_reset', self._live)
+                elif new_live_start_time > 0:
+                    self._last_live_start_time = new_live_start_time
             await self._live.update_user_info()
 
     @async_task_with_logger_context

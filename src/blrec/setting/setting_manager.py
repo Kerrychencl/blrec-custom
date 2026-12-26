@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Any, Iterable, Optional, cast
+from typing import TYPE_CHECKING, Any, Dict, Iterable, Optional, cast
 
 from ..exception import NotFoundError
 from ..logging import configure_logger
@@ -32,6 +32,9 @@ _NOTIFIER_FIELDS = (
     'space_message_type', 'space_message_title', 'space_message_content',
     'error_message_type', 'error_message_title', 'error_message_content',
 )
+
+
+_UNSET = object()
 
 
 def _copy_attrs(dst: Any, src: Any, fields: Iterable[str]) -> None:
@@ -77,7 +80,8 @@ class SettingsManager:
 
     async def change_task_options(self, room_id: int, options: TaskOptions) -> TaskOptions:
         settings = self.find_task_settings(room_id)
-        assert settings is not None
+        if settings is None:
+            raise NotFoundError(f'task settings of room {room_id} not found')
         changed = False
         for name in options.__fields_set__:
             src, dst = getattr(options, name), getattr(settings, name)
@@ -93,6 +97,57 @@ class SettingsManager:
         if changed:
             await self.dump_settings()
         return TaskOptions.from_settings(settings)
+
+    def get_task_custom_options(self, room_id: int) -> Dict[str, Any]:
+        settings = self.find_task_settings(room_id)
+        if settings is None:
+            raise NotFoundError(f'task settings of room {room_id} not found')
+        global_out_dir = self._settings.output.out_dir
+        global_remux = bool(self._settings.postprocessing.remux_to_mp4)
+        override_out_dir = settings.output.out_dir
+        override_remux = settings.postprocessing.remux_to_mp4
+        eff_out_dir = override_out_dir if override_out_dir is not None else global_out_dir
+        eff_remux = override_remux if override_remux is not None else global_remux
+        if self._app._task_manager.has_task(room_id):
+            try:
+                param = self._app._task_manager.get_task_param(room_id)
+                eff_out_dir = param.out_dir
+                eff_remux = bool(param.remux_to_mp4)
+            except NotFoundError:
+                pass
+        return {
+            'room_id': room_id,
+            'overrides': {
+                'out_dir': override_out_dir,
+                'remux_to_mp4': override_remux,
+            },
+            'effective': {
+                'out_dir': eff_out_dir,
+                'remux_to_mp4': eff_remux,
+            },
+            'global_defaults': {
+                'out_dir': global_out_dir,
+                'remux_to_mp4': global_remux,
+            },
+        }
+
+    async def change_task_custom_options(
+        self,
+        room_id: int,
+        *,
+        out_dir: Any = _UNSET,
+        remux_to_mp4: Any = _UNSET,
+    ) -> Dict[str, Any]:
+        if self.find_task_settings(room_id) is None:
+            raise NotFoundError(f'task settings of room {room_id} not found')
+        opts_kwargs: Dict[str, Any] = {}
+        if out_dir is not _UNSET:
+            opts_kwargs['output'] = OutputOptions(out_dir=out_dir)
+        if remux_to_mp4 is not _UNSET:
+            opts_kwargs['postprocessing'] = PostprocessingOptions(remux_to_mp4=remux_to_mp4)
+        if opts_kwargs:
+            await self.change_task_options(room_id, TaskOptions(**opts_kwargs))
+        return self.get_task_custom_options(room_id)
 
     async def dump_settings(self) -> None:
         await asyncio.get_running_loop().run_in_executor(None, self._settings.dump)
@@ -182,10 +237,27 @@ class SettingsManager:
     def apply_task_recorder_settings(self, room_id: int, options: RecorderOptions) -> None:
         self._app._task_manager.apply_task_recorder_settings(room_id, self._shadow('recorder', options))
 
+    def _sync_space_monitor_extra_paths(self) -> None:
+        space_monitor = getattr(self._app, '_space_monitor', None)
+        if space_monitor is None:
+            return
+        extra = [
+            str(s.output.out_dir).strip()
+            for s in self._settings.tasks
+            if getattr(getattr(s, 'output', None), 'out_dir', None) and str(s.output.out_dir).strip()
+        ]
+        space_monitor.extra_paths = extra
+
     def apply_task_output_settings(self, room_id: int, options: OutputOptions) -> None:
+        if not self._app._task_manager.has_task(room_id):
+            self._sync_space_monitor_extra_paths()
+            return
         self._app._task_manager.apply_task_output_settings(room_id, self._shadow('output', options))
+        self._sync_space_monitor_extra_paths()
 
     def apply_task_postprocessing_settings(self, room_id: int, options: PostprocessingOptions) -> None:
+        if not self._app._task_manager.has_task(room_id):
+            return
         self._app._task_manager.apply_task_postprocessing_settings(
             room_id, self._shadow('postprocessing', options)
         )
@@ -195,6 +267,7 @@ class SettingsManager:
             self.apply_task_output_settings(s.room_id, s.output)
         out_dir = self._settings.output.out_dir
         self._app._out_dir = self._app._space_monitor.path = self._app._space_reclaimer.path = out_dir
+        self._sync_space_monitor_extra_paths()
 
     def apply_logging_settings(self) -> None:
         log = self._settings.logging
@@ -229,6 +302,7 @@ class SettingsManager:
         self._app._space_monitor.check_interval = s.check_interval
         self._app._space_monitor.space_threshold = s.space_threshold
         self._app._space_monitor.early_remux_headroom = s.early_remux_headroom
+        self._sync_space_monitor_extra_paths()
 
     def apply_space_reclaimer_settings(self) -> None:
         s = self._settings.space

@@ -13,7 +13,7 @@ from tqdm import tqdm
 from blrec.path.helpers import video_path
 from blrec.utils.job_object import assign_process_to_job
 
-__all__ = 'RemuxingResult', 'remux_video'
+__all__ = 'RemuxingResult', 'remux_video', 'summarize_remux_error'
 
 _ERROR_PATTERN = re.compile(
     r'\b(error|missing|invalid|corrupt|illegal|overflow|out of range)\b', re.IGNORECASE
@@ -72,6 +72,24 @@ class RemuxingResult:
 
     def may_timestamps_incorrect(self) -> bool:
         return 'Non-monotonous DTS in output stream' in self.output
+
+
+def summarize_remux_error(
+    remux_result: Optional[RemuxingResult],
+    fallback: str = 'ffmpeg remux failed',
+) -> str:
+    if remux_result is None:
+        return fallback
+    lines = [line.strip() for line in (remux_result.output or '').splitlines() if line.strip()]
+    for line in reversed(lines):
+        if any(
+            kw in line.lower()
+            for kw in ('error', 'invalid', 'corrupt', 'fail', 'no space', 'denied', 'cannot', 'unable', 'missing')
+        ):
+            return f'rc={remux_result.return_code}: {line[:300]}'
+    if lines:
+        return f'rc={remux_result.return_code}: {lines[-1][:300]}'
+    return f'{fallback} (rc={remux_result.return_code})'
 
 
 def _parse_size(line: str) -> int:

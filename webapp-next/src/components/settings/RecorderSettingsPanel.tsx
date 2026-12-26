@@ -295,6 +295,35 @@ export function RecorderSettingsPanel({
             </div>
           )}
         </div>
+
+        <div
+          className="space-y-2 rounded-lg border px-3 py-2.5 sm:px-4 sm:py-3"
+          style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
+        >
+          <label htmlFor="set-title-filter-patterns" className="block text-sm font-medium">
+            標題不錄製規則（每行一條）
+          </label>
+          <textarea
+            id="set-title-filter-patterns"
+            rows={4}
+            value={recorder.titleFilterPatterns ?? ''}
+            onChange={(e) =>
+              onChange({
+                ...recorder,
+                titleFilterPatterns: e.target.value,
+              })
+            }
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder="留空代表停用；例如：雜談 或 ^(?!.*[歌唱]).*(?:王者|火影)"
+            className="font-mono w-full rounded-md border px-3 py-2 text-xs leading-relaxed"
+            style={inputStyle}
+          />
+          <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+            每行一條規則，支援一般關鍵字或正規表示式（不分大小寫）；留空代表停用。開播或中途改標題命中時會自動跳過，已錄檔案會保留。
+          </p>
+        </div>
       </div>
 
       <div className="flex justify-end pt-2">

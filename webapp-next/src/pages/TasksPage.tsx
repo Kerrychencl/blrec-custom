@@ -18,6 +18,7 @@ import {
 import { api } from '../api/client';
 import { AddTaskModal } from '../components/AddTaskModal';
 import { isTaskPostprocessing } from '../components/PostprocessProgress';
+import { SkipLiveConfirmModal } from '../components/SkipLiveConfirmModal';
 import { TaskCard } from '../components/TaskCard';
 import { TaskSettingsModal } from '../components/TaskSettingsModal';
 import { TaskTable } from '../components/TaskTable';
@@ -57,6 +58,8 @@ export function TasksPage() {
   const [busyRoomIds, setBusyRoomIds] = useState<Set<number>>(() => new Set());
   const [addOpen, setAddOpen] = useState(false);
   const [settingsTarget, setSettingsTarget] = useState<{ roomId: number; label: string } | null>(null);
+  const [skipConfirmTask, setSkipConfirmTask] = useState<TaskData | null>(null);
+  const [skipSubmitting, setSkipSubmitting] = useState(false);
   const [failedItems, setFailedItems] = useState<PostprocessFailedItem[]>([]);
   const [failedExpanded, setFailedExpanded] = useState(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
@@ -194,6 +197,48 @@ export function TasksPage() {
     });
   };
 
+  const handleConfirmSkipLive = async (task: TaskData) => {
+    const rid = task.room_info.room_id;
+    setSkipSubmitting(true);
+    try {
+      const res = await api.skipCurrentLive(rid, true);
+      const deletedCount = res.data?.deleted_files?.length ?? 0;
+      const failedCount = res.data?.failed_deletes?.length ?? 0;
+      if (failedCount > 0) {
+        notify(
+          `已跳過 ${task.user_info.name} 本場錄製（已清理 ${deletedCount} 個檔案，另有 ${failedCount} 個刪除失敗）`,
+          'warning'
+        );
+      } else if (deletedCount > 0) {
+        notify(
+          `已跳過 ${task.user_info.name} 本場錄製並清理 ${deletedCount} 個半成品檔案`,
+          'success'
+        );
+      } else {
+        notify(`已設定 ${task.user_info.name} 本場不錄，下次開播將自動恢復`, 'success');
+      }
+      setSkipConfirmTask(null);
+      await refreshTasks();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '設定本場不錄失敗', 'error');
+    } finally {
+      setSkipSubmitting(false);
+    }
+  };
+
+  const handleResumeSkippedLive = (task: TaskData) => {
+    const rid = task.room_info.room_id;
+    void withRoomBusy(rid, async () => {
+      const res = await api.cancelSkipCurrentLive(rid);
+      notify(
+        res.data?.resumed_recording
+          ? `已取消 ${task.user_info.name} 本場跳過並恢復錄製`
+          : `已取消 ${task.user_info.name} 的本場跳過狀態`,
+        'success'
+      );
+    });
+  };
+
   const handleRemoveImmediate = (task: TaskData) => {
     const rid = task.room_info.room_id;
     void withRoomBusy(rid, async () => {
@@ -286,6 +331,8 @@ export function TasksPage() {
     onToggleRecorder: handleToggleRecorder,
     onRefreshRoomInfo: handleRefreshRoomInfo,
     onCut: handleCut,
+    onRequestSkipLive: (task: TaskData) => setSkipConfirmTask(task),
+    onResumeSkippedLive: handleResumeSkippedLive,
     onOpenSettings: (task: TaskData) =>
       setSettingsTarget({
         roomId: task.room_info.room_id,
@@ -700,6 +747,13 @@ export function TasksPage() {
         roomLabel={settingsTarget?.label ?? ''}
         onClose={closeSettingsModal}
         onSaved={handleSettingsSaved}
+      />
+
+      <SkipLiveConfirmModal
+        task={skipConfirmTask}
+        submitting={skipSubmitting}
+        onClose={() => setSkipConfirmTask(null)}
+        onConfirm={(task) => void handleConfirmSkipLive(task)}
       />
     </div>
   );

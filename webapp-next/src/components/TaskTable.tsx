@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { History, Scissors, ScrollText } from 'lucide-react';
+import { Ban, History, RotateCcw, Scissors, ScrollText } from 'lucide-react';
 import { BiliImage } from './BiliImage';
 import { isTaskPostprocessing, PostprocessProgress } from './PostprocessProgress';
 import type { TaskActionHandlers } from './TaskCard';
@@ -25,6 +25,8 @@ export function TaskTable({
   onToggleRecorder,
   onRefreshRoomInfo,
   onCut,
+  onRequestSkipLive,
+  onResumeSkippedLive,
   onOpenSettings,
   onViewLogs,
   onRemoveImmediate,
@@ -44,6 +46,9 @@ export function TaskTable({
           const isPost = isTaskPostprocessing(st);
           const isLive = room.live_status === 1;
           const isStopped = st.running_status === 'stopped' || !st.monitor_enabled;
+          const isSkipping = Boolean(st.skipping_current_live);
+          const isTitleFiltered = Boolean(st.title_filtered) && !isSkipping;
+          const canSkipLive = !isSkipping && (isLive || isRecording);
 
           return (
             <article
@@ -81,25 +86,38 @@ export function TaskTable({
                     <span
                       className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold"
                       style={{
-                        color: isRecording
-                          ? 'var(--live)'
-                          : isPost
-                            ? 'var(--warn)'
-                            : isStopped
-                              ? 'var(--text-muted)'
-                              : isLive
-                                ? 'var(--live)'
-                                : 'var(--ok)',
+                        color: isSkipping || isTitleFiltered
+                          ? 'var(--warn)'
+                          : isRecording
+                            ? 'var(--live)'
+                            : isPost
+                              ? 'var(--warn)'
+                              : isStopped
+                                ? 'var(--text-muted)'
+                                : isLive
+                                  ? 'var(--live)'
+                                  : 'var(--ok)',
                       }}
+                      title={
+                        isSkipping
+                          ? '下次開播／重推流自動恢復'
+                          : isTitleFiltered
+                            ? (st.matched_title_filter ?? '因標題規則跳過錄製')
+                            : undefined
+                      }
                     >
                       <span className="h-2 w-2 rounded-full" style={{ background: 'currentColor' }} />
-                      {isStopped
-                        ? '已停止'
-                        : isRecording || isPost
-                          ? formatRunningStatus(st.running_status)
-                          : isLive
-                            ? '直播中・未錄'
-                            : formatRunningStatus(st.running_status)}
+                      {isSkipping
+                        ? '本場已跳過'
+                        : isTitleFiltered
+                          ? '標題已跳過'
+                          : isStopped
+                            ? '已停止'
+                            : isRecording || isPost
+                              ? formatRunningStatus(st.running_status)
+                              : isLive
+                                ? '直播中・未錄'
+                                : formatRunningStatus(st.running_status)}
                     </span>
                   </div>
                   <p
@@ -113,6 +131,25 @@ export function TaskTable({
               </div>
 
               {isPost && <PostprocessProgress status={st} />}
+
+              {isSkipping && (
+                <div
+                  className="rounded-md px-2.5 py-1.5 text-[11px]"
+                  style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}
+                >
+                  本場已跳過・下次開播或重新推流時自動恢復錄製
+                </div>
+              )}
+
+              {isTitleFiltered && (
+                <div
+                  className="rounded-md px-2.5 py-1.5 text-[11px]"
+                  style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}
+                  title={st.matched_title_filter ?? undefined}
+                >
+                  因標題規則跳過錄製（改標題後自動開始）
+                </div>
+              )}
 
               <div
                 className="grid grid-cols-2 gap-2 rounded-md p-2 text-xs"
@@ -219,6 +256,32 @@ export function TaskTable({
                     <Scissors aria-hidden="true" className="h-3.5 w-3.5" />
                     分段
                   </button>
+
+                  {isSkipping ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onResumeSkippedLive(task)}
+                      className="flex min-h-[38px] items-center gap-1 rounded border px-2.5 text-xs font-semibold transition-colors hover:bg-[var(--ok-soft)] disabled:opacity-50"
+                      style={{ borderColor: 'var(--ok)', color: 'var(--ok)' }}
+                    >
+                      <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
+                      恢復錄製
+                    </button>
+                  ) : (
+                    canSkipLive && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => onRequestSkipLive(task)}
+                        className="flex min-h-[38px] items-center gap-1 rounded border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--danger-soft)] disabled:opacity-50"
+                        style={{ borderColor: 'var(--border-strong)', color: 'var(--danger)' }}
+                      >
+                        <Ban aria-hidden="true" className="h-3.5 w-3.5" />
+                        本場不錄
+                      </button>
+                    )
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1">
@@ -287,6 +350,9 @@ export function TaskTable({
             const isPost = isTaskPostprocessing(st);
             const isLive = room.live_status === 1;
             const isStopped = st.running_status === 'stopped' || !st.monitor_enabled;
+            const isSkipping = Boolean(st.skipping_current_live);
+            const isTitleFiltered = Boolean(st.title_filtered) && !isSkipping;
+            const canSkipLive = !isSkipping && (isLive || isRecording);
 
             return (
               <tr
@@ -334,29 +400,56 @@ export function TaskTable({
                     <span
                       className="inline-flex items-center gap-1.5 font-semibold"
                       style={{
-                        color: isRecording
-                          ? 'var(--live)'
-                          : isPost
-                            ? 'var(--warn)'
-                            : isStopped
-                              ? 'var(--text-muted)'
-                              : isLive
-                                ? 'var(--live)'
-                                : 'var(--ok)',
+                        color: isSkipping || isTitleFiltered
+                          ? 'var(--warn)'
+                          : isRecording
+                            ? 'var(--live)'
+                            : isPost
+                              ? 'var(--warn)'
+                              : isStopped
+                                ? 'var(--text-muted)'
+                                : isLive
+                                  ? 'var(--live)'
+                                  : 'var(--ok)',
                       }}
+                      title={
+                        isSkipping
+                          ? '下次開播／重推流自動恢復'
+                          : isTitleFiltered
+                            ? (st.matched_title_filter ?? '因標題規則跳過錄製')
+                            : undefined
+                      }
                     >
                       <span
                         className="h-2 w-2 rounded-full"
                         style={{ background: 'currentColor' }}
                       />
-                      {isStopped
-                        ? '已停止'
-                        : isRecording || isPost
-                          ? formatRunningStatus(st.running_status)
-                          : isLive
-                            ? '直播中・未錄'
-                            : formatRunningStatus(st.running_status)}
+                      {isSkipping
+                        ? '本場已跳過'
+                        : isTitleFiltered
+                          ? '標題已跳過'
+                          : isStopped
+                            ? '已停止'
+                            : isRecording || isPost
+                              ? formatRunningStatus(st.running_status)
+                              : isLive
+                                ? '直播中・未錄'
+                                : formatRunningStatus(st.running_status)}
                     </span>
+                    {isSkipping && (
+                      <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        下次開播自動恢復
+                      </span>
+                    )}
+                    {isTitleFiltered && (
+                      <span
+                        className="text-[11px]"
+                        style={{ color: 'var(--text-muted)' }}
+                        title={st.matched_title_filter ?? undefined}
+                      >
+                        改標題後自動開始
+                      </span>
+                    )}
                     {isPost && <PostprocessProgress status={st} compact />}
                   </div>
                 </td>
@@ -434,6 +527,34 @@ export function TaskTable({
                     >
                       <span className="app-switch-thumb" />
                     </button>
+
+                    {isSkipping ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => onResumeSkippedLive(task)}
+                        title="取消本場跳過並恢復錄製"
+                        className="inline-flex h-7 items-center gap-1 rounded border px-2 text-xs font-semibold transition-colors hover:bg-[var(--ok-soft)] disabled:opacity-50"
+                        style={{ borderColor: 'var(--ok)', color: 'var(--ok)' }}
+                      >
+                        <RotateCcw aria-hidden="true" className="h-3 w-3" />
+                        恢復錄製
+                      </button>
+                    ) : (
+                      canSkipLive && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => onRequestSkipLive(task)}
+                          title="停止本場錄製並刪除半成品，下次開播自動恢復"
+                          className="inline-flex h-7 items-center gap-1 rounded border px-2 text-xs font-medium transition-colors hover:bg-[var(--danger-soft)] disabled:opacity-50"
+                          style={{ borderColor: 'var(--border-strong)', color: 'var(--danger)' }}
+                        >
+                          <Ban aria-hidden="true" className="h-3 w-3" />
+                          本場不錄
+                        </button>
+                      )
+                    )}
 
                     <button
                       type="button"

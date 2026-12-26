@@ -336,6 +336,36 @@ class Application:
     def cut_stream(self, room_id: int) -> bool:
         return self._task_manager.cut_stream(room_id)
 
+    async def skip_current_live(self, room_id: int, *, delete_files: bool = True) -> Dict[str, Any]:
+        result = await self._task_manager.skip_current_live(room_id, delete_files=delete_files)
+        if delete_files:
+            video_files = result.get('video_files') or []
+            queue_store = getattr(self, '_postprocess_queue_store', None)
+            if queue_store is not None and video_files:
+                with suppress(Exception):
+                    queue_store.remove_by_source_paths(video_files)
+            service = getattr(self, '_history_service', None)
+            if service is not None:
+                service.discard_skipped_session(room_id, video_files)
+        return {
+            'room_id': room_id,
+            'skipping_current_live': bool(result.get('skipping_current_live', True)),
+            'skipped_live_start_time': result.get('skipped_live_start_time'),
+            'recorder_enabled': bool(result.get('recorder_enabled', False)),
+            'deleted_files': list(result.get('deleted_files') or []),
+            'failed_deletes': list(result.get('failed_deletes') or []),
+        }
+
+    async def cancel_skip_current_live(self, room_id: int) -> Dict[str, Any]:
+        result = await self._task_manager.cancel_skip_current_live(room_id)
+        return {
+            'room_id': room_id,
+            'skipping_current_live': bool(result.get('skipping_current_live', False)),
+            'skipped_live_start_time': result.get('skipped_live_start_time'),
+            'recorder_enabled': bool(result.get('recorder_enabled', False)),
+            'resumed_recording': bool(result.get('resumed_recording', False)),
+        }
+
     async def update_task_info(self, room_id: int) -> None:
         await self._logged_op(
             f'Updating info for task {room_id}', f'updated info for task {room_id}',
@@ -361,6 +391,14 @@ class Application:
 
     async def change_task_options(self, room_id: int, options: TaskOptions) -> TaskOptions:
         return await self._settings_manager.change_task_options(room_id, options)
+
+    def get_task_custom_options(self, room_id: int) -> Dict[str, Any]:
+        return self._settings_manager.get_task_custom_options(room_id)
+
+    async def change_task_custom_options(
+        self, room_id: int, **kwargs: Any
+    ) -> Dict[str, Any]:
+        return await self._settings_manager.change_task_custom_options(room_id, **kwargs)
 
     def _resolve_postprocess_queue_path(self) -> str:
         env_path = os.environ.get('BLREC_POSTPROCESS_QUEUE_PATH', '').strip()

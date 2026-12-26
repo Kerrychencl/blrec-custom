@@ -253,6 +253,14 @@ class RecordTaskManager:
     def cut_stream(self, room_id: int) -> bool:
         return self._get_task(room_id, check_ready=True).cut_stream()
 
+    async def skip_current_live(self, room_id: int, *, delete_files: bool = True) -> Dict[str, Any]:
+        return await self._get_task(room_id, check_ready=True).skip_current_live(
+            delete_files=delete_files
+        )
+
+    async def cancel_skip_current_live(self, room_id: int) -> Dict[str, Any]:
+        return await self._get_task(room_id, check_ready=True).cancel_skip_current_live()
+
     def can_enqueue_postprocess(self, room_id: int) -> bool:
         task = self._tasks.get(room_id)
         if task is None:
@@ -308,7 +316,8 @@ class RecordTaskManager:
             settings,
             (
                 'stream_format', 'recording_mode', 'quality_number', 'fmp4_stream_timeout',
-                'read_timeout', 'disconnection_timeout', 'buffer_size', 'save_cover', 'cover_save_strategy', 'cover_widescreen',
+                'read_timeout', 'disconnection_timeout', 'buffer_size', 'save_cover', 'cover_save_strategy',
+                'cover_widescreen', 'title_filter_patterns',
             ),
         )
 

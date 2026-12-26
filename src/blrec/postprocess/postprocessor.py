@@ -4,7 +4,7 @@ import asyncio
 import os
 from contextlib import suppress
 from pathlib import PurePath
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, Final, Iterator, List, Optional, Tuple, TypeVar, Union
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, Final, Iterable, Iterator, List, Optional, Set, Tuple, TypeVar, Union
 
 from loguru import logger
 from reactivex import Observable
@@ -31,7 +31,7 @@ from .ffmpeg_metadata import make_metadata_file
 from .helpers import discard_file, files_related, get_extra_metadata
 from .models import DeleteStrategy, PostprocessorStatus
 from .queue_store import PostprocessQueueStore
-from .remux import RemuxingProgress, RemuxingResult, remux_video
+from .remux import RemuxingProgress, RemuxingResult, remux_video, summarize_remux_error
 from .typing import Progress
 
 if TYPE_CHECKING:
@@ -54,19 +54,6 @@ _T = TypeVar('_T')
 class PostprocessorEventListener(EventListener):
     async def on_video_postprocessing_completed(self, postprocessor: Postprocessor, path: str) -> None: ...
     async def on_postprocessing_completed(self, postprocessor: Postprocessor, files: List[str]) -> None: ...
-
-
-def _summarize_remux_failure(remux_result: RemuxingResult) -> str:
-    lines = [line.strip() for line in (remux_result.output or '').splitlines() if line.strip()]
-    for line in reversed(lines):
-        if any(
-            kw in line.lower()
-            for kw in ('error', 'invalid', 'corrupt', 'fail', 'no space', 'denied', 'cannot', 'unable', 'missing')
-        ):
-            return f'rc={remux_result.return_code}: {line[:300]}'
-    if lines:
-        return f'rc={remux_result.return_code}: {lines[-1][:300]}'
-    return f'ffmpeg remux failed (rc={remux_result.return_code})'
 
 
 class Postprocessor(
@@ -105,6 +92,7 @@ class Postprocessor(
         self._postprocessing_progress: Optional[Progress] = None
         self._completed_files: List[str] = []
         self._queued_paths: Dict[str, int] = {}
+        self._cancelled_paths: Set[str] = set()
         self._last_failure_reason: Optional[str] = None
         self._last_empty_output: bool = False
 
@@ -167,9 +155,20 @@ class Postprocessor(
                 self._queue_store.enqueue(self._live.room_id, path)
             except Exception as exc:
                 self._logger.warning(f'Failed to persist postprocess enqueue for {path}: {repr(exc)}')
+        self._cancelled_paths.discard(os.path.normcase(os.path.abspath(path)))
         self._track_queued_path(path)
         queue.put_nowait(path)
         return True
+
+    def cancel_pending_paths(self, paths: Iterable[str]) -> int:
+        cancelled = 0
+        for p in paths:
+            if not p or not str(p).strip():
+                continue
+            norm = os.path.normcase(os.path.abspath(str(p).strip()))
+            self._cancelled_paths.add(norm)
+            cancelled += 1
+        return cancelled
 
     def recover_persisted_queue(self) -> List[str]:
         if self._queue_store is None or self.stopped:
@@ -190,6 +189,7 @@ class Postprocessor(
         self._recorder.add_listener(self)
         self._queue: asyncio.Queue[str] = asyncio.Queue()
         self._queued_paths.clear()
+        self._cancelled_paths.clear()
         self._scheduler = ThreadPoolScheduler()
         self._task = asyncio.create_task(self._worker())
         self._task.add_done_callback(exception_callback)
@@ -202,6 +202,7 @@ class Postprocessor(
         with suppress(asyncio.CancelledError):
             await self._task
         self._queued_paths.clear()
+        self._cancelled_paths.clear()
         del self._queue, self._scheduler, self._task
         self._logger.debug('Stopped postprocessor')
 
@@ -215,6 +216,13 @@ class Postprocessor(
         self._postprocessing_path = None
         self._postprocessing_progress = None
         video_path = await self._queue.get()
+        norm_video = os.path.normcase(os.path.abspath(video_path))
+        if norm_video in self._cancelled_paths:
+            self._cancelled_paths.discard(norm_video)
+            self._logger.info(f"Skipping cancelled postprocess path: '{video_path}'")
+            self._untrack_queued_path(video_path)
+            self._queue.task_done()
+            return
         self._completed_files.append(video_path)
 
         async with self._worker_semaphore:
@@ -286,7 +294,7 @@ class Postprocessor(
             self._status = PostprocessorStatus.REMUXING
             result_path, remux_result = await self._remux_video_to_mp4(video_path)
             if remux_result.is_failed() and not remux_result.is_empty_output():
-                self._last_failure_reason = _summarize_remux_failure(remux_result)
+                self._last_failure_reason = summarize_remux_error(remux_result)
             if not self._debug and self._should_delete_source_files(remux_result):
                 await discard_file(video_path)
         elif self.inject_extra_metadata:
@@ -325,7 +333,7 @@ class Postprocessor(
             return result_path
 
         if remux_result.is_failed():
-            self._last_failure_reason = _summarize_remux_failure(remux_result)
+            self._last_failure_reason = summarize_remux_error(remux_result)
 
         if not self._debug and self._should_delete_source_files(remux_result):
             await self._discard_m4s_sources(video_path)

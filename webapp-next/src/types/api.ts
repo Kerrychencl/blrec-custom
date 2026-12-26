@@ -80,6 +80,37 @@ export interface TaskStatus {
   postprocessor_status: PostprocessorStatus;
   postprocessing_path: string | null;
   postprocessing_progress: Progress | null;
+  skipping_current_live?: boolean;
+  skipped_live_start_time?: number | null;
+  title_filtered?: boolean;
+  matched_title_filter?: string | null;
+}
+
+export interface RoomCustomOptionsValues {
+  out_dir: string | null;
+  remux_to_mp4: boolean | null;
+}
+
+export interface RoomEffectiveOptionsValues {
+  out_dir: string;
+  remux_to_mp4: boolean;
+}
+
+export interface RoomCustomOptionsResponse {
+  room_id: number;
+  overrides: RoomCustomOptionsValues;
+  effective: RoomEffectiveOptionsValues;
+  global_defaults: RoomEffectiveOptionsValues;
+}
+
+export interface SkipCurrentLiveData {
+  room_id: number;
+  skipping_current_live: boolean;
+  skipped_live_start_time: number | null;
+  recorder_enabled: boolean;
+  deleted_files?: string[];
+  failed_deletes?: string[];
+  resumed_recording?: boolean;
 }
 
 export interface TaskData {
@@ -117,6 +148,7 @@ export interface TaskParam {
   remux_to_mp4: boolean;
   inject_extra_metadata: boolean;
   delete_source: DeleteStrategy;
+  title_filter_patterns?: string;
 }
 
 export interface StreamProfileStream {
@@ -246,7 +278,7 @@ export interface OutputSettings {
   mpvPath?: string;
 }
 
-export type OutputOptions = Nullable<Omit<OutputSettings, 'outDir' | 'mpvPath'>>;
+export type OutputOptions = Nullable<Omit<OutputSettings, 'mpvPath'>>;
 
 export interface LoggingSettings {
   logDir: string;
@@ -289,6 +321,7 @@ export interface RecorderSettings {
   saveCover: boolean;
   coverSaveStrategy: CoverSaveStrategy;
   coverWidescreen?: boolean;
+  titleFilterPatterns: string;
 }
 
 export type RecorderOptions = Nullable<RecorderSettings>;
