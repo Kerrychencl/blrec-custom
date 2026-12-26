@@ -24,10 +24,106 @@ from .probe import (
 
 _VIDEO_EXTS = frozenset(('.mp4', '.flv', '.ts', '.m4s'))
 _VIDEO_EXT_PRIORITY = {'.mp4': 0, '.m4s': 1, '.ts': 2, '.flv': 3}
+_MPV_PREVIEW_EXTS = frozenset(('.mp4', '.flv', '.m4s', '.mkv', '.ts', '.m3u8'))
 _RECYCLABLE_EXTS = frozenset(
-    ('.mp4', '.flv', '.ts', '.m4s', '.xml', '.jpg', '.png', '.json', '.meta', '.jsonl', '.m3u8')
+    (
+        '.mp4',
+        '.flv',
+        '.m4s',
+        '.mkv',
+        '.ts',
+        '.m3u8',
+        '.xml',
+        '.gz',
+        '.json',
+        '.jsonl',
+        '.meta',
+        '.jpg',
+        '.jpeg',
+        '.png',
+        '.webp',
+    )
 )
 _SIDECAR_EXTS = ('.xml', '.jpg', '.png', '.jsonl', '.meta.json', '.flv.meta.json', '.mp4.meta.json')
+
+_WINDOWS_SYSTEM_ROOT_DIRS = (
+    '/windows',
+    '/program files',
+    '/program files (x86)',
+    '/programdata',
+    '/system volume information',
+    '/$recycle.bin',
+    '/recovery',
+)
+_POSIX_SYSTEM_ROOT_DIRS = (
+    '/etc',
+    '/bin',
+    '/sbin',
+    '/usr',
+    '/boot',
+    '/sys',
+    '/proc',
+    '/dev',
+    '/system',
+)
+
+
+def _is_drive_or_fs_root(path: str) -> bool:
+    cleaned = os.path.normpath(path)
+    drive, tail = os.path.splitdrive(cleaned)
+    if drive and tail in ('', '\\', '/'):
+        return True
+    return os.path.dirname(cleaned) == cleaned
+
+
+def _check_system_or_root_path(abs_path: str, *, action_label: str) -> None:
+    candidates = [abs_path]
+    with suppress(OSError):
+        real_p = os.path.realpath(abs_path)
+        if real_p and real_p != abs_path:
+            candidates.append(real_p)
+
+    env_prefixes: List[str] = []
+    for env_key in ('SystemRoot', 'WINDIR', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData'):
+        val = (os.environ.get(env_key) or '').strip()
+        if val:
+            env_prefixes.append(os.path.normcase(os.path.normpath(os.path.abspath(val))))
+
+    for cand in candidates:
+        if _is_drive_or_fs_root(cand):
+            raise ValueError(f'禁止對磁碟根目錄執行{action_label}：{abs_path}')
+        norm = os.path.normcase(os.path.normpath(cand))
+        for prefix in env_prefixes:
+            if norm == prefix or norm.startswith(prefix + os.sep):
+                raise ValueError(f'禁止對系統目錄內的路徑執行{action_label}：{abs_path}')
+        drive, tail = os.path.splitdrive(cand)
+        tail_unix = tail.replace('\\', '/').lower()
+        for sys_dir in _WINDOWS_SYSTEM_ROOT_DIRS:
+            if tail_unix == sys_dir or tail_unix.startswith(sys_dir + '/'):
+                raise ValueError(f'禁止對系統目錄內的路徑執行{action_label}：{abs_path}')
+        if not drive and os.name != 'nt':
+            for sys_dir in _POSIX_SYSTEM_ROOT_DIRS:
+                if tail_unix == sys_dir or tail_unix.startswith(sys_dir + '/'):
+                    raise ValueError(f'禁止對系統目錄內的路徑執行{action_label}：{abs_path}')
+
+
+def _validate_inspector_target_path(
+    raw_path: str,
+    allowed_exts: frozenset,
+    *,
+    action_label: str,
+) -> str:
+    cleaned = str(raw_path or '').strip().strip('"').strip("'")
+    if not cleaned:
+        raise ValueError(f'請提供有效的檔案路徑以執行{action_label}')
+    abs_p = os.path.abspath(os.path.expanduser(cleaned))
+    _check_system_or_root_path(abs_p, action_label=action_label)
+    if os.path.isdir(abs_p):
+        raise ValueError(f'不允許對資料夾本身執行{action_label}：{abs_p}')
+    _, ext = os.path.splitext(abs_p.lower())
+    if ext not in allowed_exts:
+        raise ValueError(f'不允許對此檔案類型執行{action_label}（{ext or "無副檔名"}）')
+    return abs_p
 
 # Bitrate tie-break thresholds (avoid false triggers from ~1-2% FLV/MP4 container overhead)
 _BITRATE_REL_THRESHOLD = 0.05
@@ -1165,24 +1261,28 @@ def move_files_to_recycle_bin(
     for raw in paths:
         if not raw or not str(raw).strip():
             continue
-        abs_p = os.path.abspath(os.path.expanduser(str(raw).strip()))
+        abs_p = _validate_inspector_target_path(
+            str(raw), _RECYCLABLE_EXTS, action_label='移至資源回收桶'
+        )
         if not os.path.isfile(abs_p):
             skipped.append({'path': abs_p, 'reason': '檔案不存在'})
             continue
         _, ext = os.path.splitext(abs_p.lower())
-        if ext not in _RECYCLABLE_EXTS:
-            skipped.append({'path': abs_p, 'reason': f'不允許移除非錄播檔案類型（{ext}）'})
-            continue
         norm = os.path.normcase(abs_p)
         if norm not in seen:
             seen.add(norm)
             targets.append(abs_p)
-        if include_sidecars and ext in _VIDEO_EXTS:
+        if include_sidecars and ext in _MPV_PREVIEW_EXTS:
             for sc in _collect_sidecars(abs_p):
-                sc_norm = os.path.normcase(sc)
-                if sc_norm not in seen:
-                    seen.add(sc_norm)
-                    targets.append(sc)
+                _, sc_ext = os.path.splitext(sc.lower())
+                if sc_ext not in _RECYCLABLE_EXTS or not os.path.isfile(sc):
+                    continue
+                with suppress(ValueError):
+                    _check_system_or_root_path(sc, action_label='移至資源回收桶')
+                    sc_norm = os.path.normcase(sc)
+                    if sc_norm not in seen:
+                        seen.add(sc_norm)
+                        targets.append(sc)
 
     if not targets:
         return {'recycled': [], 'skipped': skipped, 'message': '沒有可移至資源回收桶的檔案'}
@@ -1292,12 +1392,11 @@ def launch_mpv_preview(
     duration_sec: float = 0.0,
     mpv_path: Optional[str] = None,
 ) -> Dict[str, Any]:
-    abs_path = os.path.abspath(os.path.expanduser(str(path or '').strip()))
-    if not abs_path or not os.path.isfile(abs_path):
+    abs_path = _validate_inspector_target_path(
+        path, _MPV_PREVIEW_EXTS, action_label='MPV 預覽'
+    )
+    if not os.path.isfile(abs_path):
         raise FileNotFoundError(f'找不到影片檔案：{path}')
-    _, ext = os.path.splitext(abs_path.lower())
-    if ext not in _VIDEO_EXTS:
-        raise ValueError(f'僅支援開啟錄播影片檔案（{ext or "無副檔名"}）')
 
     mpv_bin = find_mpv_binary(preferred_path=mpv_path)
     if not mpv_bin:

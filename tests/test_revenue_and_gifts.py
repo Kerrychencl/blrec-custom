@@ -527,6 +527,21 @@ class TestDanmakuIndexAndRevenueSummary(unittest.TestCase):
             # Standalone toast user must be included in unique_user_keys
             self.assertIn('uid:22', summary.unique_user_keys)
 
+            # Audience search must reflect paired toast paid price (¥138) and standalone toast (¥1998)
+            paired_matches = di.search_danmaku_xml_audience(xml_path, '打折艦長')
+            self.assertEqual(len(paired_matches), 1)
+            self.assertEqual(paired_matches[0].extra, 'Lv.3 · ¥138')
+
+            unmatched_matches = di.search_danmaku_xml_audience(xml_path, '無Toast艦長')
+            self.assertEqual(len(unmatched_matches), 1)
+            self.assertEqual(unmatched_matches[0].extra, 'Lv.3 · ¥396')
+
+            toast_only_matches = di.search_danmaku_xml_audience(xml_path, '純Toast提督')
+            self.assertEqual(len(toast_only_matches), 1)
+            self.assertEqual(toast_only_matches[0].kind, 'guard')
+            self.assertEqual(toast_only_matches[0].text, '提督')
+            self.assertEqual(toast_only_matches[0].extra, 'Lv.2 · ¥1998')
+
     def test_guard_toast_outside_5s_window_not_paired(self) -> None:
         di = _get_mods().danmaku_index
         xml_content = """<?xml version="1.0" encoding="UTF-8"?>
@@ -1133,6 +1148,161 @@ class TestDanmakuArchiveAndPeriodRevenueSummary(unittest.TestCase):
                 self.assertEqual(hempty['gift_revenue_yuan'], 0.0)
                 self.assertEqual(hempty['sc_revenue_yuan'], 0.0)
                 self.assertEqual(hempty['guard_revenue_yuan'], 0.0)
+            finally:
+                store.close()
+
+    def test_recording_session_not_prematurely_archived_and_stale_archive_refreshed(self) -> None:
+        mods = _get_mods()
+        di = mods.danmaku_index
+        HistoryStore = mods.HistoryStore
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, 'history.db')
+            store = HistoryStore(db_path)
+            try:
+                room_id = 23075997
+                video_path = os.path.join(tmpdir, 'live_mid.m4s')
+                xml_path = os.path.join(tmpdir, 'live_mid.xml')
+                with open(video_path, 'wb') as fh:
+                    fh.write(b'video')
+                # Mid-stream partial XML (unclosed, only gifts worth ¥59.1, no guards yet)
+                partial_xml = (
+                    '<?xml version="1.0" encoding="UTF-8"?>\n<i>\n'
+                    '  <d p="10.0,1,25,16777215,1700000010000,0,a,1" uid="101" user="早鳥觀眾">來了</d>\n'
+                    '  <gift ts="20.0" uid="101" user="早鳥觀眾" giftname="花" giftcount="1" cointype="金瓜子" price="59100" />\n'
+                )
+                with open(xml_path, 'wt', encoding='utf-8') as fh:
+                    fh.write(partial_xml)
+
+                sid = store.start_session(
+                    room_id=room_id,
+                    user_name='測試主播',
+                    title='錄製中場次',
+                    started_at=time.time() - 3600.0,
+                )
+                store.record_file(sid, room_id, video_path, file_size=100)
+                self.assertTrue(store.flush(timeout=5.0))
+
+                # Viewing global history, streamer history, and audience search while still recording
+                # must NOT create a premature partial archive in danmaku_archive/.
+                store.list_sessions(limit=10)
+                store.get_streamer_history(room_id)
+                store.search_streamer_audience(room_id, query='早鳥觀眾')
+                self.assertTrue(store.flush(timeout=5.0))
+
+                gz_path = os.path.join(
+                    store.danmaku_archive_dir, str(room_id), f'session_{sid}_0.xml.gz'
+                )
+                self.assertFalse(os.path.exists(gz_path))
+
+                # Simulate an older partial archive existing on disk before stream finishes
+                di.archive_session_danmaku_xmls(
+                    [xml_path],
+                    archive_dir=store.danmaku_archive_dir,
+                    room_id=room_id,
+                    session_id=sid,
+                )
+                self.assertTrue(os.path.isfile(gz_path))
+                self.assertEqual(di.summarize_danmaku_xml(gz_path).guard_count, 0)
+
+                # Stream finishes and writes 3 guards (¥198 * 3 = ¥594) + closing </i>
+                full_xml = (
+                    partial_xml
+                    + '  <guard ts="5633.0" uid="201" user="艦長一" giftname="舰长" count="1" price="198000" level="3" />\n'
+                    + '  <toast ts="5633.0" uid="201" user="艦長一" unit="月" count="1" price="198000" role="舰长" level="3">上艦</toast>\n'
+                    + '  <guard ts="5643.0" uid="201" user="艦長一" giftname="舰长" count="1" price="198000" level="3" />\n'
+                    + '  <toast ts="5643.0" uid="201" user="艦長一" unit="月" count="1" price="198000" role="舰长" level="3">上艦</toast>\n'
+                    + '  <guard ts="11882.0" uid="202" user="艦長二" giftname="舰长" count="1" price="198000" level="3" />\n'
+                    + '  <toast ts="11882.0" uid="202" user="艦長二" unit="月" count="1" price="198000" role="舰长" level="3">上艦</toast>\n'
+                    + '</i>\n'
+                )
+                with open(xml_path, 'wt', encoding='utf-8') as fh:
+                    fh.write(full_xml)
+
+                store.finish_session(sid, status='finished', ended_at=time.time(), duration_sec=12000.0)
+                self.assertTrue(store.flush(timeout=5.0))
+
+                # Calling archive_session_danmaku_xmls after XML grew must refresh the stale .xml.gz
+                di.archive_session_danmaku_xmls(
+                    [xml_path],
+                    archive_dir=store.danmaku_archive_dir,
+                    room_id=room_id,
+                    session_id=sid,
+                )
+                # Remove original XML (simulating user moving it to BililiveRecorder folder)
+                os.remove(xml_path)
+                di.clear_danmaku_cache()
+
+                hist = store.get_streamer_history(room_id)
+                sess = hist['sessions'][0]
+                self.assertEqual(sess['guard_count'], 3)
+                self.assertAlmostEqual(sess['guard_revenue_yuan'], 594.0, places=2)
+                self.assertAlmostEqual(sess['gift_revenue_yuan'], 59.1, places=2)
+                self.assertAlmostEqual(sess['total_revenue_yuan'], 653.1, places=2)
+            finally:
+                store.close()
+
+    def test_truncated_archive_does_not_clobber_higher_stored_revenue(self) -> None:
+        mods = _get_mods()
+        di = mods.danmaku_index
+        HistoryStore = mods.HistoryStore
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, 'history.db')
+            store = HistoryStore(db_path)
+            try:
+                room_id = 638257
+                video_path = os.path.join(tmpdir, 'live_trunc.m4s')
+                xml_path = os.path.join(tmpdir, 'live_trunc.xml')
+                with open(video_path, 'wb') as fh:
+                    fh.write(b'video')
+                partial_xml = (
+                    '<?xml version="1.0" encoding="UTF-8"?>\n<i>\n'
+                    '  <d p="10.0,1,25,16777215,1700000010000,0,a,1" uid="301" user="觀眾甲">hi</d>\n'
+                    '  <gift ts="20.0" uid="301" user="觀眾甲" giftname="花" giftcount="1" cointype="金瓜子" price="2500" />\n'
+                )
+                with open(xml_path, 'wt', encoding='utf-8') as fh:
+                    fh.write(partial_xml)
+
+                sid = store.start_session(
+                    room_id=room_id,
+                    user_name='秋葵測試',
+                    title='截斷保護測試',
+                    started_at=time.time() - 7200.0,
+                )
+                store.record_file(sid, room_id, video_path, file_size=100)
+                store.finish_session(sid, status='finished', ended_at=time.time(), duration_sec=7000.0)
+                # DB already persisted complete finished stats (1 guard ¥168 + ¥156 SC + ¥2.5 gift = ¥326.5)
+                store.update_session_danmaku_stats(
+                    sid,
+                    interacting_users=50,
+                    danmu_count=300,
+                    sc_count=9,
+                    guard_count=1,
+                    gift_count=48,
+                    total_revenue_yuan=326.5,
+                    gift_revenue_yuan=2.5,
+                    sc_revenue_yuan=156.0,
+                    guard_revenue_yuan=168.0,
+                )
+                self.assertTrue(store.flush(timeout=5.0))
+
+                # Suppose only a truncated archive survived after original XML was moved
+                di.archive_session_danmaku_xmls(
+                    [xml_path],
+                    archive_dir=store.danmaku_archive_dir,
+                    room_id=room_id,
+                    session_id=sid,
+                )
+                os.remove(xml_path)
+                di.clear_danmaku_cache()
+
+                hist = store.get_streamer_history(room_id)
+                self.assertTrue(store.flush(timeout=5.0))
+                sess = hist['sessions'][0]
+                self.assertEqual(sess['guard_count'], 1)
+                self.assertAlmostEqual(sess['guard_revenue_yuan'], 168.0, places=2)
+                self.assertAlmostEqual(sess['total_revenue_yuan'], 326.5, places=2)
             finally:
                 store.close()
 

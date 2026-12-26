@@ -45,17 +45,41 @@ function resolveApiUrl(path: string): string {
   return new URL(clean, document.baseURI).toString();
 }
 
-export function resolveWsUrl(path: string): string {
-  const httpUrl = resolveApiUrl(path);
-  return httpUrl.replace(/^http/, 'ws');
-}
+export const API_KEY_STORAGE_KEY = 'app-api-key';
+export const API_KEY_CHANGED_EVENT = 'blrec:api-key-changed';
+const TASKS_PAGE_SIZE = 100;
+// shortcut: max 20 pages (2000 rooms) to guard against runaway pagination; upgrade if total rooms > 2000 or backend adds cursor/all endpoint
+const MAX_TASKS_PAGES = 20;
 
-function getStoredApiKey(): string {
+export function getStoredApiKey(): string {
   try {
-    return localStorage.getItem('app-api-key') || '';
+    return localStorage.getItem(API_KEY_STORAGE_KEY) || '';
   } catch {
     return '';
   }
+}
+
+export function setStoredApiKey(apiKey: string): void {
+  try {
+    if (apiKey) {
+      localStorage.setItem(API_KEY_STORAGE_KEY, apiKey);
+    } else {
+      localStorage.removeItem(API_KEY_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  window.dispatchEvent(new CustomEvent(API_KEY_CHANGED_EVENT));
+}
+
+export function resolveWsUrl(path: string): string {
+  const url = new URL(resolveApiUrl(path));
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  const apiKey = getStoredApiKey();
+  if (apiKey && !url.searchParams.has('api_key')) {
+    url.searchParams.set('api_key', apiKey);
+  }
+  return url.toString();
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -124,7 +148,29 @@ export const api = {
     }),
 
   /* Tasks */
-  getAllTasks: () => request<TaskData[]>('/api/v1/tasks/data?page=1&size=100&select=all'),
+  getAllTasks: async (): Promise<TaskData[]> => {
+    const all: TaskData[] = [];
+    const seenRoomIds = new Set<number>();
+    for (let page = 1; page <= MAX_TASKS_PAGES; page += 1) {
+      const batch = await request<TaskData[]>(
+        `/api/v1/tasks/data?page=${page}&size=${TASKS_PAGE_SIZE}&select=all`
+      );
+      if (!Array.isArray(batch) || batch.length === 0) break;
+      if (page === 1 && batch.length < TASKS_PAGE_SIZE) {
+        return batch;
+      }
+      for (const item of batch) {
+        const rid = item?.room_info?.room_id;
+        if (typeof rid === 'number') {
+          if (seenRoomIds.has(rid)) continue;
+          seenRoomIds.add(rid);
+        }
+        all.push(item);
+      }
+      if (batch.length < TASKS_PAGE_SIZE) break;
+    }
+    return all;
+  },
   getTaskData: (roomId: number) => request<TaskData>(`/api/v1/tasks/${roomId}/data`),
   getTaskParam: (roomId: number) => request<TaskParam>(`/api/v1/tasks/${roomId}/param`),
   getTaskMetadata: (roomId: number) => request<Record<string, unknown>>(`/api/v1/tasks/${roomId}/metadata`),

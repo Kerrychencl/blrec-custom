@@ -23,7 +23,7 @@ from blrec.utils.url import compact_exc, compact_url, is_http_status
 from ..cdn_pool import (
     MultiCDNHostPool,
     SharedCDNPool,
-    get_thread_session,
+    ThreadLocalSessionPool,
     hostname_of,
     is_multi_cdn_enabled,
 )
@@ -59,6 +59,10 @@ class PlaylistFetcher(SupportDebugMixin):
         self._session = session
         self._stream_url_resolver = stream_url_resolver
         self._cdn_pool = cdn_pool or SharedCDNPool()
+        self._session_pool = ThreadLocalSessionPool()
+
+    def close_sessions(self) -> int:
+        return self._session_pool.close_all()
 
     def __call__(self, source: Observable[str]) -> Observable[m3u8.M3U8]:
         return self._fetch(source)
@@ -131,6 +135,7 @@ class PlaylistFetcher(SupportDebugMixin):
             def dispose() -> None:
                 stop_event.set()
                 hedge_pool.shutdown(wait=False, cancel_futures=True)
+                self._session_pool.close_all()
                 if playlist_debug_file is not None:
                     playlist_debug_file.close()
 
@@ -151,7 +156,7 @@ class PlaylistFetcher(SupportDebugMixin):
         t0 = time.monotonic()
         status_code: Optional[int] = None
         try:
-            with get_thread_session().get(cand_url, headers=self._live.headers, timeout=(1.5, 2.0)) as response:
+            with self._session_pool.get().get(cand_url, headers=self._live.headers, timeout=(1.5, 2.0)) as response:
                 status_code = response.status_code
                 response.raise_for_status()
                 response.encoding = 'utf-8'

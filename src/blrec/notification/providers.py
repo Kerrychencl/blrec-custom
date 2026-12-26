@@ -23,8 +23,12 @@ __all__ = (
 )
 
 
+_HTTP_TIMEOUT: Final[aiohttp.ClientTimeout] = aiohttp.ClientTimeout(total=15)
+_SMTP_TIMEOUT: Final[float] = 15.0
+
+
 async def _post_json(url: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-    async with aiohttp.ClientSession(raise_for_status=True) as session:
+    async with aiohttp.ClientSession(raise_for_status=True, timeout=_HTTP_TIMEOUT) as session:
         async with session.post(url, json=payload) as res:
             return await res.json()
 
@@ -77,11 +81,11 @@ class EmailService(MessagingProvider):
         msg['To'] = self.dst_addr
         msg.set_content(content, subtype='html' if msg_type == 'html' else 'plain', charset='utf-8')
         try:
-            with smtplib.SMTP_SSL(self.smtp_host, self.smtp_port) as smtp:
+            with smtplib.SMTP_SSL(self.smtp_host, self.smtp_port, timeout=_SMTP_TIMEOUT) as smtp:
                 smtp.login(self.src_addr, self.auth_code)
                 smtp.send_message(msg, self.src_addr, self.dst_addr)
         except ssl.SSLError:
-            with smtplib.SMTP(self.smtp_host, self.smtp_port) as smtp:
+            with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=_SMTP_TIMEOUT) as smtp:
                 smtp.starttls(context=ssl.create_default_context())
                 smtp.login(self.src_addr, self.auth_code)
                 smtp.send_message(msg, self.src_addr, self.dst_addr)
@@ -95,7 +99,7 @@ class Serverchan(MessagingProvider):
     async def send_message(self, title: str, content: str, msg_type: MessageType) -> None:
         _require(self, ('sendkey', 'sendkey'))
         url = f'https://sctapi.ftqq.com/{self.sendkey}.send'
-        async with aiohttp.ClientSession(raise_for_status=True) as session:
+        async with aiohttp.ClientSession(raise_for_status=True, timeout=_HTTP_TIMEOUT) as session:
             async with session.post(url, data={'text': title, 'desp': content}):
                 pass
 
@@ -118,7 +122,7 @@ class Pushdeer(MessagingProvider):
 
 
 class Pushplus(MessagingProvider):
-    url = 'http://www.pushplus.plus/send'
+    url = 'https://www.pushplus.plus/send'
 
     def __init__(self, token: str = '', topic: str = '') -> None:
         super().__init__()
@@ -154,8 +158,8 @@ class Telegram(MessagingProvider):
             'disable_web_page_preview': True,
         }
         res = await _post_json(url, payload)
-        if not res['ok']:
-            raise HTTPException(res['result']['error_code'], res['result']['description'])
+        if not res.get('ok'):
+            raise HTTPException(res.get('error_code'), res.get('description'))
 
 
 class Bark(MessagingProvider):

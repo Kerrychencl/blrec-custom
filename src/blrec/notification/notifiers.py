@@ -1,7 +1,7 @@
 import asyncio
-import os
 from abc import ABC, abstractmethod
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, Final, Optional, Tuple
 
 import attr
@@ -9,7 +9,6 @@ import humanize
 from liquid import Environment
 from liquid.filter import math_filter
 from loguru import logger
-from pkg_resources import resource_string
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_delay, wait_exponential
 
 from ..event import Error, ErrorData, EventCenter, LiveBeganEvent, LiveEndedEvent, SpaceNoEnoughEvent
@@ -45,6 +44,9 @@ _TYPE_DIR_EXT: Dict[str, Tuple[str, str]] = {
     'markdown': ('markdown', 'md'),
     'html': ('html', 'html'),
 }
+_TEMPLATE_ROOT: Final[Path] = (
+    Path(__file__).resolve().parent.parent / 'data' / 'message_templates'
+)
 
 
 class Notifier(SwitchableMixin, ABC):
@@ -170,7 +172,7 @@ class MessageNotifier(Notifier, ABC):
         self._send_message(*self._make_error_message(event), self.error_message_type)
 
     def _render_message(self, kind: str, event: Any, fallback_title: str) -> Tuple[str, str]:
-        env = os.environ.copy()
+        env: Dict[str, str] = {}
         event_dict = attr.asdict(event)
         try:
             title_tpl = getattr(self, f'_get_{kind}_message_title')()
@@ -219,8 +221,8 @@ class MessageNotifier(Notifier, ABC):
             return custom
         mt = self._forced_template_type or msg_type or getattr(self, f'{kind}_message_type')
         subdir, ext = _TYPE_DIR_EXT.get(mt, ('text', 'txt'))
-        relpath = f'../data/message_templates/{subdir}/{_TEMPLATE_NAMES[kind][1]}.{ext}'
-        return resource_string(__name__, relpath).decode('utf-8')
+        template_path = _TEMPLATE_ROOT / subdir / f'{_TEMPLATE_NAMES[kind][1]}.{ext}'
+        return template_path.read_text(encoding='utf-8')
 
     def _get_began_message_title(self) -> str:
         return self._get_message_title('began')

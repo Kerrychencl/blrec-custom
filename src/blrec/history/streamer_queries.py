@@ -63,6 +63,7 @@ def _summarize_session_xmls(
     archive_dir: Optional[str] = None,
     room_id: Optional[int] = None,
     session_id: Optional[int] = None,
+    allow_archive: bool = True,
 ) -> Tuple[
     Optional[int],
     int,
@@ -87,7 +88,7 @@ def _summarize_session_xmls(
     if xml_count == 0:
         return None, 0, 0, 0, 0, 0, set(), None, None, None, None
 
-    if archive_dir and room_id is not None and session_id is not None:
+    if allow_archive and archive_dir and room_id is not None and session_id is not None:
         raw_xmls = [p for p in xml_paths if p.lower().endswith('.xml')]
         if raw_xmls:
             archive_session_danmaku_xmls(
@@ -247,12 +248,14 @@ def get_streamer_history(
         needed_ids = [int(r['id']) for r in filtered_rows]
         needed_ids.extend(int(r['id']) for r, _ in calendar_rows)
         files_by_session = _fetch_files_by_session(conn, needed_ids)
+        status_by_sid = {int(r['id']): str(r['status'] or '') for r in all_rows}
         for sid in dict.fromkeys(needed_ids):
             session_xml_stats[sid] = _summarize_session_xmls(
                 files_by_session.get(sid, ()),
                 archive_dir=archive_dir,
                 room_id=safe_room_id,
                 session_id=sid,
+                allow_archive=(status_by_sid.get(sid, '') != 'recording'),
             )
 
     backfilled_sids: Set[int] = set()
@@ -312,12 +315,35 @@ def get_streamer_history(
             sid, (None, 0, 0, 0, 0, 0, set(), None, None, None, None)
         )
         if xml_int is not None:
+            is_recording = str(row['status'] or '') == 'recording'
             eff_dm = max(xml_dm, stored_dm)
             eff_sc = max(xml_sc, stored_sc)
             eff_guard = max(xml_guard, stored_guard)
             eff_gift = max(xml_gift, stored_gift)
+            xml_looks_truncated = (
+                xml_dm < stored_dm
+                or xml_sc < stored_sc
+                or xml_guard < stored_guard
+                or xml_gift < stored_gift
+            )
             if (
-                backfill_out is not None
+                xml_looks_truncated
+                and stored_total_rev is not None
+                and xml_total_rev is not None
+                and xml_total_rev < stored_total_rev
+            ):
+                eff_total_rev = stored_total_rev
+                eff_gift_rev = stored_gift_rev
+                eff_sc_rev = stored_sc_rev
+                eff_guard_rev = stored_guard_rev
+            else:
+                eff_total_rev = xml_total_rev
+                eff_gift_rev = xml_gift_rev
+                eff_sc_rev = xml_sc_rev
+                eff_guard_rev = xml_guard_rev
+            if (
+                not is_recording
+                and backfill_out is not None
                 and sid not in backfilled_sids
                 and (
                     stored_interacting is None
@@ -327,7 +353,7 @@ def get_streamer_history(
                     or eff_sc > stored_sc
                     or eff_guard > stored_guard
                     or eff_gift > stored_gift
-                    or (xml_total_rev is not None and stored_total_rev != xml_total_rev)
+                    or (eff_total_rev is not None and stored_total_rev != eff_total_rev)
                 )
             ):
                 backfilled_sids.add(sid)
@@ -339,10 +365,10 @@ def get_streamer_history(
                         'sc_count': eff_sc,
                         'guard_count': eff_guard,
                         'gift_count': eff_gift,
-                        'total_revenue_yuan': xml_total_rev,
-                        'gift_revenue_yuan': xml_gift_rev,
-                        'sc_revenue_yuan': xml_sc_rev,
-                        'guard_revenue_yuan': xml_guard_rev,
+                        'total_revenue_yuan': eff_total_rev,
+                        'gift_revenue_yuan': eff_gift_rev,
+                        'sc_revenue_yuan': eff_sc_rev,
+                        'guard_revenue_yuan': eff_guard_rev,
                     }
                 )
             return (
@@ -353,10 +379,10 @@ def get_streamer_history(
                 eff_guard,
                 eff_gift,
                 ukeys,
-                xml_total_rev,
-                xml_gift_rev,
-                xml_sc_rev,
-                xml_guard_rev,
+                eff_total_rev,
+                eff_gift_rev,
+                eff_sc_rev,
+                eff_guard_rev,
             )
         return (
             stored_interacting,
@@ -584,7 +610,7 @@ def search_streamer_audience(
 
     session_rows = conn.execute(
         """
-        SELECT id, title, started_at, ended_at, duration_sec
+        SELECT id, title, started_at, ended_at, duration_sec, status
         FROM recording_sessions
         WHERE room_id = ?
         ORDER BY started_at DESC, id DESC
@@ -611,7 +637,7 @@ def search_streamer_audience(
         )
         if not xml_paths:
             continue
-        if archive_dir:
+        if archive_dir and str(row['status'] or '') != 'recording':
             raw_xmls = [p for p in xml_paths if p.lower().endswith('.xml')]
             if raw_xmls:
                 archive_session_danmaku_xmls(

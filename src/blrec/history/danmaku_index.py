@@ -6,6 +6,7 @@ import math
 import os
 import re
 import shutil
+import struct
 import threading
 import zlib
 from collections import OrderedDict
@@ -146,17 +147,47 @@ def _discover_archived_danmaku_xmls(
     return [path for _, path in matched]
 
 
+def _gzip_isize(path: str) -> Optional[int]:
+    try:
+        with open(path, 'rb') as fp:
+            fp.seek(-4, os.SEEK_END)
+            tail = fp.read(4)
+        if len(tail) != 4:
+            return None
+        return int(struct.unpack('<I', tail)[0])
+    except OSError:
+        return None
+
+
+def _archive_is_up_to_date(src_path: str, target_path: str) -> bool:
+    try:
+        src_stat = os.stat(src_path)
+        target_stat = os.stat(target_path)
+    except OSError:
+        return False
+    if target_stat.st_size < 18:
+        return False
+    if src_stat.st_mtime_ns > target_stat.st_mtime_ns:
+        return False
+    archived_isize = _gzip_isize(target_path)
+    if archived_isize is None:
+        return False
+    return archived_isize == (src_stat.st_size & 0xFFFFFFFF)
+
+
 def archive_session_danmaku_xmls(
     xml_paths: Sequence[str],
     *,
     archive_dir: str,
     room_id: int,
     session_id: int,
+    force: bool = False,
 ) -> List[str]:
     """Store gzip-compressed copies of session danmaku XMLs in `<archive_dir>/<room_id>/`.
 
-    Files are written atomically via a temporary file + `os.replace`. Existing non-empty
-    archives are preserved without rewriting; missing or empty sources are ignored cleanly.
+    Files are written atomically via a temporary file + `os.replace`. Existing archives
+    are preserved without rewriting only when up-to-date with the source `.xml` (same
+    uncompressed size and not older than the source), unless `force=True`.
     """
     if not archive_dir or not xml_paths:
         return []
@@ -196,12 +227,9 @@ def archive_session_danmaku_xmls(
     sid = int(session_id)
     for idx, src_path in enumerate(valid_sources):
         target_path = os.path.join(room_dir, f'session_{sid}_{idx}.xml.gz')
-        try:
-            if os.path.isfile(target_path) and os.path.getsize(target_path) > 0:
-                archived.append(os.path.abspath(target_path))
-                continue
-        except OSError:
-            pass
+        if not force and _archive_is_up_to_date(src_path, target_path):
+            archived.append(os.path.abspath(target_path))
+            continue
 
         tmp_path = f'{target_path}.{os.getpid()}.{threading.get_ident()}.tmp'
         try:
@@ -355,6 +383,15 @@ def _format_yuan(yuan: float) -> str:
     return f'¥{text}'
 
 
+def _format_guard_extra(level: str, yuan: float) -> str:
+    extra_parts: List[str] = []
+    if level:
+        extra_parts.append(f'Lv.{level}')
+    if yuan > 0:
+        extra_parts.append(_format_yuan(yuan))
+    return ' · '.join(extra_parts)
+
+
 def _normalize_sc_yuan(raw_price: float) -> float:
     # Legacy XML tools occasionally wrote SC price in gold seeds (e.g. 30000 = ¥30).
     # Bilibili SC cap is ¥2000, so >= 10000 multiples of 1000 are unambiguously gold seeds.
@@ -408,13 +445,9 @@ def _extract_event(elem: etree._Element) -> Optional[Tuple[str, float, str, str,
         count = (elem.get('count') or '').strip()
         count_num = max(1, int(_safe_float(count, 1.0))) if count else 1
         text = f'{giftname} x{count}' if count and count != '1' else giftname
-        extra_parts = []
-        if level:
-            extra_parts.append(f'Lv.{level}')
         price_val = _safe_float(elem.get('price'), 0.0)
-        if price_val > 0:
-            extra_parts.append(_format_yuan((price_val * count_num) / 1000.0))
-        return ('guard', time_sec, uid, user, text, ' · '.join(extra_parts), user_key)
+        yuan = (price_val * count_num) / 1000.0 if price_val > 0 else 0.0
+        return ('guard', time_sec, uid, user, text, _format_guard_extra(level, yuan), user_key)
 
     # gift
     giftname = (elem.get('giftname') or '').strip() or '禮物'
@@ -449,8 +482,8 @@ def _parse_file_for_summary_and_matches(
     sc_revenue_yuan = 0.0
     gift_revenue_yuan = 0.0
     guard_revenue_yuan = 0.0
-    guard_events: List[Tuple[float, str, str, float, int]] = []
-    toast_events: List[Tuple[float, str, str, float, str, str]] = []
+    guard_events: List[Tuple[float, str, str, float, int, Optional[int]]] = []
+    toast_events: List[Tuple[float, str, str, float, str, str, str, str]] = []
     unique_user_keys: Set[str] = set()
     user_names_map: Dict[str, str] = {}
     all_user_names: Set[str] = set()
@@ -464,13 +497,20 @@ def _parse_file_for_summary_and_matches(
             t_level = (child.get('level') or '').strip()
             t_price = _safe_float(child.get('price'), 0.0)
             t_ukey = _make_user_key(t_uid, t_user)
-            toast_events.append((t_ts, t_uid, t_level, t_price, t_user, t_ukey))
+            t_role = (child.get('role') or '').strip()
+            t_count = (child.get('count') or '').strip()
+            toast_events.append(
+                (t_ts, t_uid, t_level, t_price, t_user, t_ukey, t_role, t_count)
+            )
             continue
 
         extracted = _extract_event(child)
         if extracted is None:
             continue
         kind, time_sec, uid, user, text, extra, user_key = extracted
+        g_level = ''
+        g_price = 0.0
+        g_count = 1
         if kind == 'd':
             danmu_count += 1
         elif kind == 'sc':
@@ -483,7 +523,6 @@ def _parse_file_for_summary_and_matches(
             g_level = (child.get('level') or '').strip()
             g_price = _safe_float(child.get('price'), 0.0)
             g_count = max(1, int(_safe_float(child.get('count'), 1.0)))
-            guard_events.append((time_sec, uid, g_level, g_price, g_count))
         elif kind == 'gift':
             gift_count += 1
             g_coin = (child.get('cointype') or '').strip()
@@ -496,10 +535,12 @@ def _parse_file_for_summary_and_matches(
             if user:
                 user_names_map[user_key] = user
                 all_user_names.add(user.lower())
+        match_idx: Optional[int] = None
         if query_lower is not None:
             uid_hit = bool(uid) and query_lower in uid.lower()
             user_hit = bool(user) and query_lower in user.lower()
             if uid_hit or user_hit:
+                match_idx = len(matches)
                 matches.append(
                     DanmakuMatchItem(
                         kind=kind,
@@ -511,12 +552,23 @@ def _parse_file_for_summary_and_matches(
                         user_key=user_key or f'anon:{user.lower()}',
                     )
                 )
+        if kind == 'guard':
+            guard_events.append((time_sec, uid, g_level, g_price, g_count, match_idx))
 
     matched_toast_indices: Set[int] = set()
-    for g_ts, g_uid, g_level, g_price, g_count in guard_events:
+    for g_ts, g_uid, g_level, g_price, g_count, g_match_idx in guard_events:
         best_idx: Optional[int] = None
         best_diff = 5.000001
-        for idx, (t_ts, t_uid, t_level, _t_price, _t_user, _t_ukey) in enumerate(toast_events):
+        for idx, (
+            t_ts,
+            t_uid,
+            t_level,
+            _t_price,
+            _t_user,
+            _t_ukey,
+            _t_role,
+            _t_count,
+        ) in enumerate(toast_events):
             if idx in matched_toast_indices:
                 continue
             if g_uid != t_uid:
@@ -529,25 +581,72 @@ def _parse_file_for_summary_and_matches(
                 best_idx = idx
         if best_idx is not None:
             matched_toast_indices.add(best_idx)
+            t_level_matched = toast_events[best_idx][2]
             t_price = toast_events[best_idx][3]
             if t_price > 0:
-                guard_revenue_yuan += t_price / 1000.0
+                paid_yuan = t_price / 1000.0
+                guard_revenue_yuan += paid_yuan
+                if g_match_idx is not None:
+                    prev = matches[g_match_idx]
+                    matches[g_match_idx] = DanmakuMatchItem(
+                        kind=prev.kind,
+                        time_sec=prev.time_sec,
+                        uid=prev.uid,
+                        user=prev.user,
+                        text=prev.text,
+                        extra=_format_guard_extra(g_level or t_level_matched, paid_yuan),
+                        user_key=prev.user_key,
+                    )
             elif g_price > 0:
                 guard_revenue_yuan += (g_price * g_count) / 1000.0
         elif g_price > 0:
             guard_revenue_yuan += (g_price * g_count) / 1000.0
 
-    for idx, (_t_ts, _t_uid, _t_level, t_price, t_user, t_ukey) in enumerate(toast_events):
+    added_toast_match = False
+    for idx, (
+        t_ts,
+        t_uid,
+        t_level,
+        t_price,
+        t_user,
+        t_ukey,
+        t_role,
+        t_count,
+    ) in enumerate(toast_events):
         if idx in matched_toast_indices:
             continue
         guard_count += 1
-        if t_price > 0:
-            guard_revenue_yuan += t_price / 1000.0
+        paid_yuan = t_price / 1000.0 if t_price > 0 else 0.0
+        if paid_yuan > 0:
+            guard_revenue_yuan += paid_yuan
         if t_ukey:
             unique_user_keys.add(t_ukey)
             if t_user:
                 user_names_map[t_ukey] = t_user
                 all_user_names.add(t_user.lower())
+        if query_lower is not None:
+            uid_hit = bool(t_uid) and query_lower in t_uid.lower()
+            user_hit = bool(t_user) and query_lower in t_user.lower()
+            if uid_hit or user_hit:
+                role_name = t_role or _GUARD_LEVEL_NAMES.get(t_level, '') or '上艦'
+                t_text = (
+                    f'{role_name} x{t_count}' if t_count and t_count != '1' else role_name
+                )
+                matches.append(
+                    DanmakuMatchItem(
+                        kind='guard',
+                        time_sec=t_ts,
+                        uid=t_uid,
+                        user=t_user,
+                        text=t_text,
+                        extra=_format_guard_extra(t_level, paid_yuan),
+                        user_key=t_ukey or f'anon:{t_user.lower()}',
+                    )
+                )
+                added_toast_match = True
+
+    if added_toast_match:
+        matches.sort(key=lambda m: m.time_sec)
 
     gift_rev = round(gift_revenue_yuan, 2)
     sc_rev = round(sc_revenue_yuan, 2)

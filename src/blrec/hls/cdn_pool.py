@@ -17,6 +17,7 @@ __all__ = (
     'KNOWN_FMP4_HOSTS',
     'MultiCDNHostPool',
     'SharedCDNPool',
+    'ThreadLocalSessionPool',
     'is_multi_cdn_enabled',
     'is_cn_host',
     'is_overseas_host',
@@ -26,6 +27,7 @@ __all__ = (
     'directory_of',
     'swap_host',
     'get_thread_session',
+    'close_thread_sessions',
 )
 
 KNOWN_FMP4_HOSTS: Tuple[str, ...] = (
@@ -42,7 +44,59 @@ _P2P_HOST_RE = re.compile(
     r'(?:^|\.)(?:mcdn\.bilivideo\.(?:com|cn|net)|szbdyd\.com|nexusedgeio\.com|ahdohpiechei\.com)$',
     re.IGNORECASE,
 )
-_thread_local = threading.local()
+
+
+class ThreadLocalSessionPool:
+    """Thread-local requests.Session pool with thread-safe tracking for explicit close."""
+
+    def __init__(self, *, pool_connections: int = 16, pool_maxsize: int = 16) -> None:
+        self._pool_connections = pool_connections
+        self._pool_maxsize = pool_maxsize
+        self._local = threading.local()
+        self._lock = threading.Lock()
+        self._sessions: Dict[int, requests.Session] = {}
+
+    def get(self) -> requests.Session:
+        session: Optional[requests.Session] = getattr(self._local, 'session', None)
+        if session is not None:
+            with self._lock:
+                if id(session) in self._sessions:
+                    return session
+            self._local.session = None
+
+        session = requests.Session()
+        adapter = HTTPAdapter(
+            pool_connections=self._pool_connections,
+            pool_maxsize=self._pool_maxsize,
+        )
+        session.mount('http://', adapter)
+        session.mount('https://', adapter)
+        with self._lock:
+            self._sessions[id(session)] = session
+        self._local.session = session
+        return session
+
+    def tracked_count(self) -> int:
+        with self._lock:
+            return len(self._sessions)
+
+    def close_all(self) -> int:
+        with self._lock:
+            sessions = list(self._sessions.values())
+            self._sessions.clear()
+        if getattr(self._local, 'session', None) is not None:
+            self._local.session = None
+        closed = 0
+        for session in sessions:
+            try:
+                session.close()
+                closed += 1
+            except Exception as exc:
+                logger.debug(f'Failed to close thread-local requests.Session: {repr(exc)}')
+        return closed
+
+
+_default_session_pool = ThreadLocalSessionPool()
 
 
 def is_multi_cdn_enabled() -> bool:
@@ -94,14 +148,11 @@ def swap_host(url: str, host: str) -> str:
 
 
 def get_thread_session() -> requests.Session:
-    session: Optional[requests.Session] = getattr(_thread_local, 'session', None)
-    if session is None:
-        session = requests.Session()
-        adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
-        session.mount('http://', adapter)
-        session.mount('https://', adapter)
-        _thread_local.session = session
-    return session
+    return _default_session_pool.get()
+
+
+def close_thread_sessions() -> int:
+    return _default_session_pool.close_all()
 
 
 @dataclass
@@ -151,6 +202,10 @@ class MultiCDNHostPool:
         self._probing: bool = False
         self._probed_hosts: set[str] = set()
         self._prefer_overseas: bool = False
+        self._session_pool = ThreadLocalSessionPool(pool_connections=4, pool_maxsize=4)
+
+    def close_sessions(self) -> int:
+        return self._session_pool.close_all()
 
     def _entry(self, host: str) -> _HostHealth:
         h = host.lower()
@@ -511,7 +566,7 @@ class MultiCDNHostPool:
             req_headers = {**headers, 'Range': 'bytes=0-2047'}
             t0 = self._now()
             try:
-                resp = get_thread_session().get(swap_host(sample_url, host), headers=req_headers, timeout=3)
+                resp = self._session_pool.get().get(swap_host(sample_url, host), headers=req_headers, timeout=3)
                 status, body_len = resp.status_code, len(resp.content)
                 resp.close()
                 if status in (200, 206) and body_len > 0:
@@ -536,6 +591,7 @@ class MultiCDNHostPool:
                 with ThreadPoolExecutor(max_workers=min(4, len(targets)), thread_name_prefix='MultiCDNProbe') as pool:
                     list(pool.map(_probe_one, targets))
             finally:
+                self._session_pool.close_all()
                 with self._lock:
                     self._probing = False
 
@@ -554,10 +610,19 @@ class SharedCDNPool:
         self, url: str, candidate_urls: Iterable[str] = (), *, include_known_fmp4: bool = True
     ) -> MultiCDNHostPool:
         url_dir = directory_of(url)
+        old_pool: Optional[MultiCDNHostPool] = None
         with self._lock:
             if url_dir and url_dir != self._current_dir:
+                old_pool = self._pool
                 self._current_dir = url_dir
                 self._pool = MultiCDNHostPool()
             pool = self._pool
+        if old_pool is not None:
+            old_pool.close_sessions()
         pool.register_candidates(url, candidate_urls, include_known_fmp4=include_known_fmp4)
         return pool
+
+    def close_sessions(self) -> int:
+        with self._lock:
+            pool = self._pool
+        return pool.close_sessions()

@@ -24,7 +24,7 @@ from .exceptions import (
 )
 from .helpers import extract_codecs, extract_formats, extract_streams
 from .models import LiveStatus, RoomInfo, UserInfo
-from .net import connector, timeout
+from .net import get_connector, timeout
 from .typing import ApiPlatform, QualityNumber, ResponseData, StreamCodec, StreamFormat
 
 __all__ = ('Live',)
@@ -78,7 +78,7 @@ class Live:
         self._update_headers()
         self._html_page_url = f'https://live.bilibili.com/{room_id}'
         self._session = aiohttp.ClientSession(
-            connector=connector, connector_owner=False, raise_for_status=True, trust_env=True, timeout=timeout
+            connector=get_connector(), connector_owner=False, raise_for_status=True, trust_env=True, timeout=timeout
         )
         self._appapi = AppApi(self._session, self.headers, room_id=room_id)
         self._webapi = WebApi(self._session, self.headers, room_id=room_id)
@@ -208,10 +208,10 @@ class Live:
 
     async def check_connectivity(self) -> bool:
         try:
-            await self._session.head(
+            async with self._session.head(
                 'https://live.bilibili.com/', timeout=3, headers={'User-Agent': self._headers['User-Agent']}
-            )
-            return True
+            ):
+                return True
         except Exception as e:
             self._logger.warning(f'Check connectivity failed: {repr(e)}')
             return False

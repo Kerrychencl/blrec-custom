@@ -1,5 +1,5 @@
 import asyncio
-from typing import Any, Dict, List
+from typing import Any, Dict, Final, List, Optional, Sequence
 
 import aiohttp
 from loguru import logger
@@ -14,11 +14,13 @@ from .models import WebHook
 
 __all__ = ('WebHookEmitter',)
 
+_HTTP_TIMEOUT: Final[aiohttp.ClientTimeout] = aiohttp.ClientTimeout(total=15)
+
 
 class WebHookEmitter(SwitchableMixin):
-    def __init__(self, webhooks: List[WebHook] = []) -> None:
+    def __init__(self, webhooks: Optional[Sequence[WebHook]] = None) -> None:
         super().__init__()
-        self.webhooks = webhooks
+        self.webhooks: List[WebHook] = list(webhooks) if webhooks is not None else []
         self.headers = {'User-Agent': f'{__prog__}/{__version__}'}
 
     def _do_enable(self) -> None:
@@ -63,7 +65,7 @@ class WebHookEmitter(SwitchableMixin):
 
     async def _post(self, url: str, payload: Dict[str, Any]) -> None:
         async with aiohttp.ClientSession(
-            headers=self.headers, raise_for_status=True
+            headers=self.headers, raise_for_status=True, timeout=_HTTP_TIMEOUT
         ) as session:
             async with session.post(url, json=payload):
                 pass

@@ -22,7 +22,8 @@ async def get_history_sessions(
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ) -> Dict[str, Any]:
-    return app.get_history_sessions(
+    return await asyncio.to_thread(
+        app.get_history_sessions,
         room_id=room_id,
         status=status,
         days=days,
@@ -36,7 +37,11 @@ async def get_history_session_detail(
     session_id: int,
     max_points: int = Query(240, ge=10, le=2000),
 ) -> Dict[str, Any]:
-    return app.get_history_session_detail(session_id, max_points=max_points)
+    return await asyncio.to_thread(
+        app.get_history_session_detail,
+        session_id,
+        max_points=max_points,
+    )
 
 
 @router.get('/metrics')
@@ -48,7 +53,8 @@ async def get_history_metrics(
     end_ts: Optional[float] = Query(None),
     max_points: int = Query(240, ge=10, le=2000),
 ) -> Dict[str, Any]:
-    return app.get_history_metrics(
+    return await asyncio.to_thread(
+        app.get_history_metrics,
         room_id=room_id,
         session_id=session_id,
         hours=hours,
