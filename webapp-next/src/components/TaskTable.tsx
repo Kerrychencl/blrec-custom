@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Ban, History, RotateCcw, Scissors, ScrollText } from 'lucide-react';
+import { Ban, ExternalLink, History, RotateCcw, Scissors, ScrollText } from 'lucide-react';
 import { BiliImage } from './BiliImage';
 import { isTaskPostprocessing, PostprocessProgress } from './PostprocessProgress';
 import type { TaskActionHandlers } from './TaskCard';
@@ -79,6 +79,20 @@ export function TaskTable({
                       >
                         {user.name}
                       </Link>
+                      {isLive && (
+                        <a
+                          href={`https://live.bilibili.com/${room.room_id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          title="前往 Bilibili 直播間"
+                          aria-label={`開啟 ${user.name} 的 Bilibili 直播間`}
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)] sm:h-6 sm:w-6"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
+                        </a>
+                      )}
                       <span className="font-mono-num shrink-0 text-xs" style={{ color: 'var(--text-muted)' }}>
                         #{room.room_id}
                       </span>
@@ -380,6 +394,20 @@ export function TaskTable({
                         >
                           {user.name}
                         </Link>
+                        {isLive && (
+                          <a
+                            href={`https://live.bilibili.com/${room.room_id}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            title="前往 Bilibili 直播間"
+                            aria-label={`開啟 ${user.name} 的 Bilibili 直播間`}
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)]"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
+                          </a>
+                        )}
                         <span className="font-mono-num text-xs" style={{ color: 'var(--text-muted)' }}>
                           #{room.room_id}
                         </span>

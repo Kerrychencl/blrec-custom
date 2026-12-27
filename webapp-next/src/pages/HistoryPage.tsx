@@ -420,8 +420,6 @@ export function HistoryPage() {
         onStatusChange={handleStatusChange}
         rooms={rooms}
         onNavigateStreamer={handleNavigateStreamer}
-        daysFilter={daysFilter}
-        onDaysChange={handleDaysChange}
         isAnyLoading={isAnyLoading}
         onRefreshAll={handleRefreshAll}
         sessionsLoading={sessionsLoading}

@@ -76,13 +76,29 @@ export function TaskCard({
           </Link>
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
-              <Link
-                to={`/tasks/${room.room_id}`}
-                className="truncate text-sm font-semibold no-underline hover:underline"
-                style={{ color: isStopped ? 'var(--text-muted)' : 'var(--text-primary)' }}
-              >
-                {user.name}
-              </Link>
+              <div className="flex min-w-0 items-center gap-1">
+                <Link
+                  to={`/tasks/${room.room_id}`}
+                  className="truncate text-sm font-semibold no-underline hover:underline"
+                  style={{ color: isStopped ? 'var(--text-muted)' : 'var(--text-primary)' }}
+                >
+                  {user.name}
+                </Link>
+                {isLive && (
+                  <a
+                    href={`https://live.bilibili.com/${room.room_id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    title="前往 Bilibili 直播間"
+                    aria-label={`開啟 ${user.name} 的 Bilibili 直播間`}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)] sm:h-6 sm:w-6"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    <ExternalLink aria-hidden="true" className="h-4 w-4" />
+                  </a>
+                )}
+              </div>
               <span
                 className="shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold"
                 style={{
@@ -139,23 +155,10 @@ export function TaskCard({
 
         {isSkipping && (
           <div
-            className="flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[11px]"
+            className="rounded-md px-2.5 py-1.5 text-[11px]"
             style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}
           >
-            <span>下次開播／重推流自動恢復</span>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => onResumeSkippedLive(task)}
-              className="inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:bg-[var(--bg-surface)] disabled:opacity-50"
-              style={{
-                borderColor: 'var(--warn)',
-                color: 'var(--warn)',
-              }}
-            >
-              <RotateCcw aria-hidden="true" className="h-3 w-3" />
-              恢復錄製
-            </button>
+            下次開播／重推流自動恢復
           </div>
         )}
 
@@ -196,18 +199,32 @@ export function TaskCard({
               </span>
             </div>
 
-            {canSkipLive && (
+            {isSkipping ? (
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => onRequestSkipLive(task)}
-                title="跳過本場直播並刪除已錄半成品，下次開播自動恢復"
-                className="flex h-8 items-center gap-1 rounded border px-2 text-xs font-medium transition-colors hover:bg-[var(--danger-soft)] disabled:opacity-50 sm:h-6"
-                style={{ borderColor: 'var(--border-strong)', color: 'var(--danger)' }}
+                onClick={() => onResumeSkippedLive(task)}
+                title="取消本場跳過並立即恢復錄製"
+                className="flex h-8 items-center gap-1 rounded border px-2 text-xs font-semibold transition-colors hover:bg-[var(--ok-soft)] disabled:opacity-50 sm:h-6"
+                style={{ borderColor: 'var(--ok)', color: 'var(--ok)' }}
               >
-                <Ban aria-hidden="true" className="h-3 w-3" />
-                本場不錄
+                <RotateCcw aria-hidden="true" className="h-3 w-3" />
+                恢復錄製
               </button>
+            ) : (
+              canSkipLive && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onRequestSkipLive(task)}
+                  title="跳過本場直播並刪除已錄半成品，下次開播自動恢復"
+                  className="flex h-8 items-center gap-1 rounded border px-2 text-xs font-medium transition-colors hover:bg-[var(--danger-soft)] disabled:opacity-50 sm:h-6"
+                  style={{ borderColor: 'var(--border-strong)', color: 'var(--danger)' }}
+                >
+                  <Ban aria-hidden="true" className="h-3 w-3" />
+                  本場不錄
+                </button>
+              )
             )}
           </div>
 
@@ -290,17 +307,20 @@ export function TaskCard({
               >
                 {user.name}
               </Link>
-              <a
-                href={`https://live.bilibili.com/${room.room_id}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="前往 Bilibili 直播間"
-                aria-label={`開啟 ${user.name} 的 Bilibili 直播間`}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)] sm:h-6 sm:w-6"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                <ExternalLink aria-hidden="true" className="h-4 w-4" />
-              </a>
+              {isLive && (
+                <a
+                  href={`https://live.bilibili.com/${room.room_id}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  title="前往 Bilibili 直播間"
+                  aria-label={`開啟 ${user.name} 的 Bilibili 直播間`}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)] sm:h-6 sm:w-6"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  <ExternalLink aria-hidden="true" className="h-4 w-4" />
+                </a>
+              )}
             </div>
             <p
               className="mt-1.5 line-clamp-2 text-base font-bold leading-snug"

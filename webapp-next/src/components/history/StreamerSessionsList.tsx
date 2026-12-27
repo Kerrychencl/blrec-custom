@@ -67,13 +67,16 @@ function formatWallTime(epochSeconds: number): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+const SESSION_ROW_GRID_CLASS =
+  'xl:grid-cols-[128px_minmax(0,1fr)_88px_112px_144px_208px_24px] xl:gap-4';
+
 function formatCompactAmount(yuan: number): string {
   if (!Number.isFinite(yuan) || yuan <= 0) return '0';
-  if (yuan >= 10) {
-    return Math.round(yuan).toLocaleString();
+  const rounded = Math.round(yuan * 100) / 100;
+  if (rounded >= 100) {
+    return Math.round(rounded).toLocaleString('en-US', { maximumFractionDigits: 0 });
   }
-  const rounded = Math.round(yuan * 10) / 10;
-  return rounded.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+  return rounded.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 }
 
 interface RevenueSegment {
@@ -299,6 +302,21 @@ export function StreamerSessionsList({
         </div>
       ) : (
         <div className="space-y-2">
+          {/* Subtle aligned column header (shares exact xl grid with session rows) */}
+          <div
+            aria-hidden="true"
+            className={`hidden items-center border border-b-[var(--border-subtle)] border-x-transparent border-t-transparent px-3.5 pb-1.5 text-[11px] font-medium xl:grid ${SESSION_ROW_GRID_CLASS}`}
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <div>開播時間</div>
+            <div>直播標題</div>
+            <div className="text-right">時長／大小</div>
+            <div className="text-right">互動／彈幕</div>
+            <div className="text-right">艦／SC／禮</div>
+            <div className="pl-4 text-right">總流水</div>
+            <div />
+          </div>
+
           {filteredSessions.map((session) => {
             const isOpen = expandedIds.has(session.id);
             const detail = detailCache[session.id];
@@ -333,16 +351,16 @@ export function StreamerSessionsList({
                   type="button"
                   onClick={() => toggleExpand(session.id)}
                   aria-expanded={isOpen}
-                  className="grid w-full grid-cols-1 items-center gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)] lg:grid-cols-[136px_minmax(0,1fr)_88px_108px_minmax(136px,auto)_minmax(188px,auto)_24px] lg:gap-4"
+                  className={`grid w-full grid-cols-1 items-center gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)] ${SESSION_ROW_GRID_CLASS}`}
                 >
                   {/* Start time */}
-                  <div className="flex items-center justify-between gap-2 lg:block">
+                  <div className="flex items-center justify-between gap-2 xl:block">
                     <div className="font-mono-num text-xs" style={{ color: 'var(--text-secondary)' }}>
                       {formatShortDateTime(session.started_at)}
                     </div>
                     <ChevronDown
                       aria-hidden="true"
-                      className={`h-4 w-4 shrink-0 transition-transform duration-150 lg:hidden ${isOpen ? 'rotate-180' : ''}`}
+                      className={`h-4 w-4 shrink-0 transition-transform duration-150 xl:hidden ${isOpen ? 'rotate-180' : ''}`}
                       style={{ color: 'var(--text-muted)' }}
                     />
                   </div>
@@ -350,7 +368,7 @@ export function StreamerSessionsList({
                   {/* Title & badges */}
                   <div className="min-w-0">
                     <div
-                      className="line-clamp-2 text-sm font-semibold lg:line-clamp-none lg:truncate"
+                      className="line-clamp-2 text-sm font-semibold xl:line-clamp-none xl:truncate"
                       style={{ color: 'var(--text-primary)' }}
                       title={session.title || '（無標題）'}
                     >
@@ -395,7 +413,7 @@ export function StreamerSessionsList({
 
                       {!st.interrupted && session.health_summary && (
                         <span
-                          className="max-w-full truncate rounded px-1.5 py-0.5 text-[11px] font-medium lg:max-w-[16rem]"
+                          className="max-w-full truncate rounded px-1.5 py-0.5 text-[11px] font-medium xl:max-w-[16rem]"
                           style={{
                             background:
                               session.health_status === 'error'
@@ -412,10 +430,10 @@ export function StreamerSessionsList({
                     </div>
                   </div>
 
-                  {/* Mobile/tablet metrics row; unwrapped into grid cols 3-6 on lg+ */}
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 lg:contents">
+                  {/* Mobile/tablet/narrow-desktop metrics row; unwrapped into fixed grid cols 3-6 on xl+ */}
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 xl:contents">
                     {/* Duration + Size */}
-                    <div className="font-mono-num text-xs lg:text-right">
+                    <div className="font-mono-num text-xs xl:text-right">
                       <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
                         {formatDuration(session.duration_sec)}
                       </div>
@@ -425,9 +443,9 @@ export function StreamerSessionsList({
                     </div>
 
                     {/* Interacting users + danmu */}
-                    <div className="font-mono-num text-xs lg:text-right">
+                    <div className="font-mono-num text-xs xl:text-right">
                       <div
-                        className="inline-flex items-center gap-1 font-medium lg:justify-end"
+                        className="inline-flex items-center gap-1 font-medium xl:justify-end"
                         style={{ color: 'var(--text-primary)' }}
                       >
                         <Users aria-hidden="true" className="h-3 w-3" style={{ color: 'var(--text-muted)' }} />
@@ -443,7 +461,7 @@ export function StreamerSessionsList({
                     </div>
 
                     {/* Guard / SC / Gift summary (preserves 艦 / SC / 禮 order) */}
-                    <div className="font-mono-num text-xs lg:whitespace-nowrap lg:text-right">
+                    <div className="font-mono-num text-xs xl:whitespace-nowrap xl:text-right">
                       <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
                         {session.interacting_users != null || (session.guard_count ?? 0) > 0
                           ? `艦 ${(session.guard_count ?? 0).toLocaleString()}`
@@ -460,12 +478,12 @@ export function StreamerSessionsList({
                       </div>
                     </div>
 
-                    {/* Total revenue summary (Option B: headline + proportional hairline bar + descending breakdown) */}
+                    {/* Total revenue summary (fixed slot: 3 aligned layers + muted empty track when unavailable) */}
                     <div
-                      className="font-mono-num rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs lg:rounded-none lg:border-0 lg:border-l lg:border-[var(--border-subtle)] lg:bg-transparent lg:px-0 lg:py-0 lg:pl-4 lg:text-right"
+                      className="font-mono-num min-w-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs xl:rounded-none xl:border-0 xl:border-l xl:border-[var(--border-subtle)] xl:bg-transparent xl:px-0 xl:py-0 xl:pl-4 xl:text-right"
                       title={revenueBreakdown}
                     >
-                      <div className="flex items-baseline justify-between gap-2 lg:justify-end">
+                      <div className="flex items-baseline justify-between gap-2 xl:justify-end">
                         <span
                           className="text-[11px] whitespace-nowrap"
                           style={{ color: 'var(--text-muted)' }}
@@ -484,7 +502,7 @@ export function StreamerSessionsList({
                           {formatRmb(totalRevenue)}
                         </span>
                       </div>
-                      {revenueSegments.length > 0 && revenueSegTotal > 0 && (
+                      {revenueSegments.length > 0 && revenueSegTotal > 0 ? (
                         <>
                           <div
                             aria-hidden="true"
@@ -502,7 +520,7 @@ export function StreamerSessionsList({
                             ))}
                           </div>
                           <div
-                            className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] whitespace-nowrap lg:justify-end"
+                            className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] whitespace-nowrap xl:justify-end"
                             style={{ color: 'var(--text-muted)' }}
                           >
                             {revenueSegments.map((seg) => (
@@ -519,12 +537,26 @@ export function StreamerSessionsList({
                             ))}
                           </div>
                         </>
+                      ) : (
+                        <>
+                          <div
+                            aria-hidden="true"
+                            className="mt-1 h-[3px] w-full rounded-full"
+                            style={{ background: 'var(--border-subtle)' }}
+                          />
+                          <div
+                            className="mt-1 text-[11px] whitespace-nowrap xl:text-right"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            {totalRevenue === 0 ? '無流水紀錄' : '無統計'}
+                          </div>
+                        </>
                       )}
                     </div>
                   </div>
 
                   {/* Chevron */}
-                  <div className="hidden justify-center lg:flex" style={{ color: 'var(--text-muted)' }}>
+                  <div className="hidden justify-center xl:flex" style={{ color: 'var(--text-muted)' }}>
                     <ChevronDown
                       aria-hidden="true"
                       className={`h-4 w-4 transition-transform duration-150 ${isOpen ? 'rotate-180' : ''}`}
