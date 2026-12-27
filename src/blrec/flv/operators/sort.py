@@ -30,24 +30,25 @@ def sort() -> Callable[[FLVStream], FLVStream]:
         def push_gop_tags(observer: abc.ObserverBase[FLVStreamItem]) -> None:
             if not gop_tags:
                 return
+            tags = list(gop_tags)
+            gop_tags.clear()
             logger.opt(lazy=True).trace(
                 'Tags in GOP:\nNumber of tags: {}\nTotal size of tags: {}\nThe first tag is {}\nThe last tag is {}',
-                lambda: len(gop_tags), lambda: sum(map(len, gop_tags)), lambda: gop_tags[0], lambda: gop_tags[-1],
+                lambda: len(tags), lambda: sum(map(len, tags)), lambda: tags[0], lambda: tags[-1],
             )
-            if len(gop_tags) < 10:
-                avc_hdr, aac_hdr = find_avc_header_tag(gop_tags), find_aac_header_tag(gop_tags)
+            if len(tags) < 10:
+                avc_hdr, aac_hdr = find_avc_header_tag(tags), find_aac_header_tag(tags)
                 if avc_hdr is not None and aac_hdr is not None:
-                    if (md := find_metadata_tag(gop_tags)) is not None:
+                    if (md := find_metadata_tag(tags)) is not None:
                         observer.on_next(md)
                     observer.on_next(avc_hdr)
                     observer.on_next(aac_hdr)
-                    gop_tags.clear()
                     return
 
             script_tags: List[ScriptTag] = []
             video_tags: List[VideoTag] = []
             audio_tags: List[AudioTag] = []
-            for tag in gop_tags:
+            for tag in tags:
                 if is_video_tag(tag):
                     video_tags.append(tag)
                 elif is_audio_tag(tag):
@@ -74,7 +75,6 @@ def sort() -> Callable[[FLVStream], FLVStream]:
 
             for tag in (*script_tags, *sorted_tags):
                 observer.on_next(tag)
-            gop_tags.clear()
 
         def on_next(observer: abc.ObserverBase[FLVStreamItem], item: FLVStreamItem) -> None:
             if isinstance(item, FlvHeader) or is_avc_end_sequence(item):
