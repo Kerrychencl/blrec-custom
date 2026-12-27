@@ -376,25 +376,40 @@ class Application:
 
     async def skip_current_live(self, room_id: int, *, delete_files: bool = True) -> Dict[str, Any]:
         result = await self._task_manager.skip_current_live(room_id, delete_files=delete_files)
+        service = getattr(self, '_history_service', None)
         if delete_files:
             video_files = result.get('video_files') or []
             queue_store = getattr(self, '_postprocess_queue_store', None)
             if queue_store is not None and video_files:
                 with suppress(Exception):
                     queue_store.remove_by_source_paths(video_files)
-            service = getattr(self, '_history_service', None)
             if service is not None:
-                service.discard_skipped_session(room_id, video_files)
+                service.mark_session_danmaku_only(
+                    room_id,
+                    deleted_video_paths=video_files,
+                    internal_danmaku_files=result.get('internal_danmaku_files') or [],
+                )
+        elif service is not None:
+            service.mark_session_skipped_keep_files(
+                room_id,
+                internal_danmaku_files=result.get('internal_danmaku_files') or [],
+            )
         return {
             'room_id': room_id,
             'skipping_current_live': bool(result.get('skipping_current_live', True)),
             'skipped_live_start_time': result.get('skipped_live_start_time'),
             'recorder_enabled': bool(result.get('recorder_enabled', False)),
+            'delete_files': bool(delete_files),
+            'kept_files': (not delete_files),
             'deleted_files': list(result.get('deleted_files') or []),
             'failed_deletes': list(result.get('failed_deletes') or []),
+            'internal_danmaku_active': bool(result.get('internal_danmaku_active', False)),
         }
 
     async def cancel_skip_current_live(self, room_id: int) -> Dict[str, Any]:
+        service = getattr(self, '_history_service', None)
+        if service is not None:
+            service.resume_skipped_session(room_id)
         result = await self._task_manager.cancel_skip_current_live(room_id)
         return {
             'room_id': room_id,
@@ -531,6 +546,7 @@ class Application:
                     'finished_count': 0,
                     'cancelled_count': 0,
                     'recording_count': 0,
+                    'danmaku_only_count': 0,
                     'total_bytes': 0,
                 },
                 'rooms': [],
@@ -634,6 +650,7 @@ class Application:
                     'interrupted_count': 0,
                     'cancelled_count': 0,
                     'recording_count': 0,
+                    'danmaku_only_count': 0,
                     'total_duration_sec': 0.0,
                     'total_bytes': 0,
                     'total_danmu': 0,
@@ -817,6 +834,7 @@ class Application:
             self._resolve_postprocess_queue_path()
         )
         self._history_store = HistoryStore(self._resolve_history_db_path())
+        self._task_manager.danmaku_archive_dir = self._history_store.danmaku_archive_dir
         self._history_service = HistoryService(self._history_store, self._task_manager)
         self._postprocess_queue_store.add_listener(
             self._history_service.on_postprocess_item_updated

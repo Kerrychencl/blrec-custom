@@ -233,8 +233,11 @@ export interface SkipCurrentLiveData {
   skipping_current_live: boolean;
   skipped_live_start_time: number | null;
   recorder_enabled: boolean;
+  delete_files?: boolean;
+  kept_files?: boolean;
   deleted_files?: string[];
   failed_deletes?: string[];
+  internal_danmaku_active?: boolean;
   resumed_recording?: boolean;
 }
 
@@ -249,6 +252,7 @@ export interface TaskParam {
   path_template: string;
   filesize_limit: number;
   duration_limit: number;
+  convert_filename_to_tw?: boolean;
   base_api_urls: string[];
   base_live_api_urls: string[];
   base_play_info_api_urls: string[];
@@ -578,7 +582,12 @@ export interface Settings {
 
 /* ---------- History & Rate Metrics ---------- */
 
-export type HistorySessionStatus = 'recording' | 'finished' | 'cancelled' | 'interrupted';
+export type HistorySessionStatus =
+  | 'recording'
+  | 'finished'
+  | 'cancelled'
+  | 'interrupted'
+  | 'danmaku_only';
 
 export type HistoryPostprocessStatus =
   | 'none'
@@ -637,6 +646,7 @@ export interface HistorySessionSummary {
   finished_count: number;
   cancelled_count: number;
   recording_count: number;
+  danmaku_only_count?: number;
   total_bytes: number;
   total_revenue_yuan?: number;
   gift_revenue_yuan?: number;
@@ -693,6 +703,7 @@ export interface StreamerHistorySummary {
   interrupted_count: number;
   cancelled_count: number;
   recording_count: number;
+  danmaku_only_count?: number;
   total_duration_sec: number;
   total_bytes: number;
   total_danmu: number;

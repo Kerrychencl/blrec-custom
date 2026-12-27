@@ -761,6 +761,7 @@ class TestSkipCurrentLiveAndAutoResume(unittest.IsolatedAsyncioTestCase):
         task._live.update_user_info = _noop_update_user_info  # type: ignore[method-assign]
         task._live.update_room_info = _noop_update_room_info  # type: ignore[method-assign]
         task._live.get_timestamp = _fake_get_timestamp  # type: ignore[method-assign]
+        task._recorder.danmaku_archive_dir = history_store.danmaku_archive_dir
         return app, task, history_store, pp_store
 
     async def test_skip_current_live_deletes_artifacts_skips_postprocess_and_cleans_history(self) -> None:
@@ -847,11 +848,20 @@ class TestSkipCurrentLiveAndAutoResume(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(task_data['task_status']['skipped_live_start_time'], 1700001000)
                 self.assertTrue(task_data['task_status']['recorder_enabled'])
 
-                # History DB has no ghost session or dangling file record
+                # History DB preserves the skipped session as danmaku_only with 0 size and no video files
                 history_store.flush()
                 sessions = history_store.list_sessions(room_id=3001)
-                self.assertEqual(sessions['total'], 0)
+                self.assertEqual(sessions['total'], 1)
+                self.assertEqual(sessions['items'][0]['status'], 'danmaku_only')
+                self.assertEqual(sessions['items'][0]['total_size'], 0)
+                self.assertEqual(sessions['summary']['total_sessions'], 0)
+                self.assertEqual(sessions['summary']['danmaku_only_count'], 1)
+                detail = history_store.get_session_detail(sessions['items'][0]['id'])
+                self.assertIsNotNone(detail)
+                self.assertEqual(detail['files'], [])
             finally:
+                if task._recorder.danmaku_only_active:
+                    await task._recorder._danmaku_dumper.stop_internal_dump()
                 await task._live.deinit()
                 history_store.close()
 

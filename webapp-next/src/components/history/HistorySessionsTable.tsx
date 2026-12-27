@@ -418,9 +418,9 @@ export function HistorySessionsTable({
                           className="text-sm font-medium"
                           style={{ color: 'var(--text-primary)' }}
                         >
-                          {formatBytes(item.total_size)}
+                          {item.status === 'danmaku_only' ? '—' : formatBytes(item.total_size)}
                         </div>
-                        {item.file_count > 0 && (
+                        {item.status !== 'danmaku_only' && item.file_count > 0 && (
                           <div style={{ color: 'var(--text-muted)' }}>
                             {item.file_count} 個檔案
                           </div>
@@ -655,9 +655,9 @@ export function HistorySessionsTable({
                       </div>
                       <div className="font-mono-num shrink-0 text-right text-xs">
                         <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                          {formatBytes(item.total_size)}
+                          {item.status === 'danmaku_only' ? '—' : formatBytes(item.total_size)}
                         </div>
-                        {item.file_count > 0 && (
+                        {item.status !== 'danmaku_only' && item.file_count > 0 && (
                           <div style={{ color: 'var(--text-muted)' }}>
                             {item.file_count} 個檔案
                           </div>

@@ -19,6 +19,7 @@ export const STATUS_OPTIONS: ReadonlyArray<{ label: string; value: '' | HistoryS
   { label: '異常中斷', value: 'interrupted' },
   { label: '正常結束', value: 'finished' },
   { label: '手動停止', value: 'cancelled' },
+  { label: '本場未錄製', value: 'danmaku_only' },
   { label: '錄製中', value: 'recording' },
 ];
 
@@ -96,6 +97,13 @@ export function getSessionStatusBadge(session: HistorySession): {
         label: '手動停止',
         bg: 'var(--bg-subtle)',
         color: 'var(--text-secondary)',
+        interrupted: false,
+      };
+    case 'danmaku_only':
+      return {
+        label: '本場未錄製',
+        bg: 'var(--warn-soft)',
+        color: 'var(--warn)',
         interrupted: false,
       };
     default:

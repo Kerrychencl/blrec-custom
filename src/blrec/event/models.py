@@ -91,6 +91,13 @@ class RecordingCancelledEventData(_RoomInfoEventData):
     pass
 
 
+@attr.s(auto_attribs=True, slots=True, frozen=True)
+class DanmakuOnlySessionFinishedEventData(BaseEventData):
+    room_info: RoomInfo
+    internal_files: List[str]
+    danmu_total: int = 0
+
+
 class VideoFileCreatedEventData(_RoomPathEventData):
     pass
 
@@ -152,6 +159,9 @@ RoomChangeEvent = _make_event('RoomChangeEvent', RoomChangeEventData)
 RecordingStartedEvent = _make_event('RecordingStartedEvent', RecordingStartedEventData)
 RecordingFinishedEvent = _make_event('RecordingFinishedEvent', RecordingFinishedEventData)
 RecordingCancelledEvent = _make_event('RecordingCancelledEvent', RecordingCancelledEventData)
+DanmakuOnlySessionFinishedEvent = _make_event(
+    'DanmakuOnlySessionFinishedEvent', DanmakuOnlySessionFinishedEventData
+)
 VideoFileCreatedEvent = _make_event('VideoFileCreatedEvent', VideoFileCreatedEventData)
 VideoFileCompletedEvent = _make_event('VideoFileCompletedEvent', VideoFileCompletedEventData)
 DanmakuFileCreatedEvent = _make_event('DanmakuFileCreatedEvent', DanmakuFileCreatedEventData)

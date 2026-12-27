@@ -1,5 +1,6 @@
 import asyncio
 import html
+import os
 from contextlib import suppress
 from decimal import Decimal
 from typing import Any, Iterator, List, Optional
@@ -68,6 +69,8 @@ class DanmakuDumper(
         self._lock: asyncio.Lock = asyncio.Lock()
         self._path: Optional[str] = None
         self._files: List[str] = []
+        self._internal_mode: bool = False
+        self._internal_files: List[str] = []
         self._statistics = Statistics(interval=60)
         self._last_reported_lost_duration: float = 0.0
 
@@ -89,7 +92,8 @@ class DanmakuDumper(
 
     def _do_enable(self) -> None:
         self._stream_recorder.add_listener(self)
-        self._statistics.reset()
+        if not self._internal_files:
+            self._statistics.reset()
         self._logger.debug('Enabled danmaku dumper')
 
     def _do_disable(self) -> None:
@@ -112,8 +116,63 @@ class DanmakuDumper(
     def clear_files(self) -> None:
         self._files.clear()
 
+    def has_internal_files(self) -> bool:
+        return bool(self._internal_files)
+
+    def get_internal_files(self) -> List[str]:
+        return list(self._internal_files)
+
+    def clear_internal_files(self) -> None:
+        self._internal_files.clear()
+
+    def register_internal_file(self, path: str) -> None:
+        if not path:
+            return
+        norm_new = os.path.normcase(os.path.abspath(path))
+        for existing in self._internal_files:
+            if os.path.normcase(os.path.abspath(existing)) == norm_new:
+                return
+        self._internal_files.append(path)
+
+    async def detach_stream_and_stop_external(self) -> None:
+        self._stream_recorder.remove_listener(self)
+        with self._enabled_lock:
+            self._enabled = False
+        async with self._lock:
+            await self._stop_dumping()
+            self._path = None
+
+    def freeze_statistics(self) -> None:
+        self._statistics.freeze()
+
+    async def start_internal_dump(self, internal_xml_path: str, record_start_time: int) -> None:
+        async with self._lock:
+            await self._stop_dumping()
+            if self._statistics.frozen:
+                self._statistics.reset()
+            parent = os.path.dirname(internal_xml_path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            self._internal_mode = True
+            self._delta = 0.0
+            self._last_reported_lost_duration = 0.0
+            self._record_start_time = record_start_time
+            self._stream_recording_interrupted = False
+            self._path = internal_xml_path
+            self.register_internal_file(internal_xml_path)
+            self._dump_task = asyncio.create_task(self._do_dump(emit_events=False))
+            self._dump_task.add_done_callback(exception_callback)
+
+    async def stop_internal_dump(self) -> List[str]:
+        async with self._lock:
+            await self._stop_dumping()
+            self._internal_mode = False
+            self._path = None
+            return list(self._internal_files)
+
     async def on_video_file_created(self, video_path: str, record_start_time: int) -> None:
         async with self._lock:
+            self._internal_mode = False
             self._delta = 0.0
             self._last_reported_lost_duration = 0.0
             self._record_start_time = record_start_time
@@ -161,13 +220,15 @@ class DanmakuDumper(
                 del self._dump_task  # type: ignore
 
     @async_task_with_logger_context
-    async def _do_dump(self) -> None:
-        assert self._path is not None
+    async def _do_dump(self, *, emit_events: bool = True) -> None:
+        path = self._path
+        assert path is not None
         self._logger.debug('Started dumping danmaku')
         try:
-            async with DanmakuWriter(self._path) as writer:
-                self._logger.info(f"Danmaku file created: '{self._path}'")
-                await self._emit('danmaku_file_created', self._path)
+            async with DanmakuWriter(path) as writer:
+                self._logger.info(f"Danmaku file created: '{path}'")
+                if emit_events:
+                    await self._emit('danmaku_file_created', path)
                 await writer.write_metadata(self._make_metadata())
                 async for attempt in AsyncRetrying(
                     retry=retry_if_not_exception_type((asyncio.CancelledError)),
@@ -180,8 +241,9 @@ class DanmakuDumper(
                             submit_exception(e)
                             raise
         finally:
-            self._logger.info(f"Danmaku file completed: '{self._path}'")
-            await self._emit('danmaku_file_completed', self._path)
+            self._logger.info(f"Danmaku file completed: '{path}'")
+            if emit_events:
+                await self._emit('danmaku_file_completed', path)
             self._logger.debug('Stopped dumping danmaku')
 
     async def _dumping_loop(self, writer: DanmakuWriter) -> None:

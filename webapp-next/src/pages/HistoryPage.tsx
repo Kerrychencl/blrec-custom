@@ -270,6 +270,7 @@ export function HistoryPage() {
     finished_count: 0,
     cancelled_count: 0,
     recording_count: 0,
+    danmaku_only_count: 0,
     total_bytes: 0,
     total_revenue_yuan: 0,
     gift_revenue_yuan: 0,

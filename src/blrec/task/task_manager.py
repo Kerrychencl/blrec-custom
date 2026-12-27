@@ -48,11 +48,23 @@ class RecordTaskManager:
         *,
         space_reclaimer: Optional[SpaceReclaimer] = None,
         postprocess_queue_store: Optional[PostprocessQueueStore] = None,
+        danmaku_archive_dir: Optional[str] = None,
     ) -> None:
         self._settings_manager = settings_manager
         self.space_reclaimer = space_reclaimer
         self.postprocess_queue_store = postprocess_queue_store
+        self._danmaku_archive_dir: Optional[str] = danmaku_archive_dir
         self._tasks: Dict[int, RecordTask] = {}
+
+    @property
+    def danmaku_archive_dir(self) -> Optional[str]:
+        return self._danmaku_archive_dir
+
+    @danmaku_archive_dir.setter
+    def danmaku_archive_dir(self, value: Optional[str]) -> None:
+        self._danmaku_archive_dir = str(value) if value else None
+        for task in self._tasks.values():
+            task.danmaku_archive_dir = self._danmaku_archive_dir
 
     async def load_all_tasks(self) -> None:
         logger.info('Loading all tasks...')
@@ -94,6 +106,7 @@ class RecordTaskManager:
             settings.room_id,
             space_reclaimer=self.space_reclaimer,
             postprocess_queue_store=self.postprocess_queue_store,
+            danmaku_archive_dir=self._danmaku_archive_dir,
         )
         self._tasks[settings.room_id] = task
         try:
@@ -301,7 +314,11 @@ class RecordTaskManager:
             await task.restart_danmaku_client()
 
     def apply_task_output_settings(self, room_id: int, settings: OutputSettings) -> None:
-        _copy_attrs(self._get_task(room_id), settings, ('out_dir', 'path_template', 'filesize_limit', 'duration_limit'))
+        _copy_attrs(
+            self._get_task(room_id),
+            settings,
+            ('out_dir', 'path_template', 'filesize_limit', 'duration_limit'),
+        )
 
     def apply_task_danmaku_settings(self, room_id: int, settings: DanmakuSettings) -> None:
         _copy_attrs(

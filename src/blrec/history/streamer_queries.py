@@ -399,11 +399,13 @@ def get_streamer_history(
         )
 
     # Build filtered summary
-    total_sessions = len(filtered_rows)
+    total_filtered = len(filtered_rows)
+    total_sessions = 0
     finished_count = 0
     interrupted_count = 0
     cancelled_count = 0
     recording_count = 0
+    danmaku_only_count = 0
     total_duration_sec = 0.0
     total_bytes = 0
     total_danmu = 0
@@ -420,17 +422,20 @@ def get_streamer_history(
     for r in filtered_rows:
         st = str(r['status'] or 'recording')
         is_interrupted = bool(r['is_interrupted'])
-        if st == 'interrupted' or is_interrupted:
-            interrupted_count += 1
-        if st == 'finished':
-            finished_count += 1
-        elif st == 'cancelled':
-            cancelled_count += 1
-        elif st == 'recording':
-            recording_count += 1
-
-        total_duration_sec += max(0.0, float(r['duration_sec'] or 0.0))
-        total_bytes += max(0, int(r['total_size'] or 0))
+        if st == 'danmaku_only':
+            danmaku_only_count += 1
+        else:
+            total_sessions += 1
+            if st == 'interrupted' or is_interrupted:
+                interrupted_count += 1
+            if st == 'finished':
+                finished_count += 1
+            elif st == 'cancelled':
+                cancelled_count += 1
+            elif st == 'recording':
+                recording_count += 1
+            total_duration_sec += max(0.0, float(r['duration_sec'] or 0.0))
+            total_bytes += max(0, int(r['total_size'] or 0))
 
         (
             interacting,
@@ -477,6 +482,8 @@ def get_streamer_history(
     # Build 365-day calendar
     cal_buckets: Dict[str, Dict[str, Any]] = {}
     for r, date_str in calendar_rows:
+        if str(r['status'] or '') == 'danmaku_only':
+            continue
         bucket = cal_buckets.get(date_str)
         if bucket is None:
             bucket = {
@@ -562,6 +569,7 @@ def get_streamer_history(
             'interrupted_count': interrupted_count,
             'cancelled_count': cancelled_count,
             'recording_count': recording_count,
+            'danmaku_only_count': danmaku_only_count,
             'total_duration_sec': round(total_duration_sec, 3),
             'total_bytes': total_bytes,
             'total_danmu': total_danmu,
@@ -577,7 +585,7 @@ def get_streamer_history(
         },
         'calendar': calendar,
         'sessions': sessions,
-        'total': total_sessions,
+        'total': total_filtered,
         'limit': safe_limit,
         'offset': safe_offset,
     }
