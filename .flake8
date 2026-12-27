@@ -1,8 +1,0 @@
-[flake8]
-max-line-length = 88
-ignore = D203, W504, W503, E203
-exclude =
-    __*,
-    .*,
-    build,
-    dist,

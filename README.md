@@ -88,10 +88,6 @@ pip uninstall blrec
 
 Windows 若缺少編譯工具導致相依套件安裝失敗，可安裝 [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) 或改用免安裝綠色版。
 
-### Docker（自行建置）
-
-本專案未在 Docker Hub 發布預建映像（`acgnhiki/blrec` 為上游原版）。請於專案根目錄依 [Dockerfile](Dockerfile) 自行建置；容器內預設路徑為設定 `/cfg/settings.toml`、日誌 `/log`、錄播 `/rec`，預設開放連接埠 `2233`。
-
 ### 命令列常用參數
 
 ```bash
