@@ -259,7 +259,7 @@ export function HistorySessionDetailPanel({
             <span>
               總大小：
               <strong className="font-mono-num" style={{ color: 'var(--text-primary)' }}>
-                {formatBytes(sessionDetail.total_size)}
+                {sessionDetail.status === 'danmaku_only' ? '—' : formatBytes(sessionDetail.total_size)}
               </strong>
             </span>
             {sessionDetail.area_name && (
@@ -395,7 +395,9 @@ export function HistorySessionDetailPanel({
                 <FileVideo aria-hidden="true" className="h-3.5 w-3.5" />
                 <span>錄製檔案明細（{sessionDetail.files.length}）</span>
               </span>
-              {sessionDetail.files.length >= 2 && onMergeSessionFiles && (
+              {sessionDetail.status !== 'danmaku_only' &&
+                sessionDetail.files.length >= 2 &&
+                onMergeSessionFiles && (
                 <button
                   type="button"
                   onClick={() =>
@@ -427,7 +429,9 @@ export function HistorySessionDetailPanel({
                   color: 'var(--text-muted)',
                 }}
               >
-                此場次尚未記錄任何錄製檔案。
+                {sessionDetail.status === 'danmaku_only'
+                  ? '本場未錄製影片，僅保留內部彈幕封存與互動統計。'
+                  : '此場次尚未記錄任何錄製檔案。'}
               </div>
             ) : (
               <div
@@ -501,15 +505,17 @@ export function HistorySessionDetailPanel({
                             {isFileRetrying ? '重試中...' : '重新轉檔'}
                           </button>
                         )}
-                        <RemuxFileButton
-                          displayPath={displayPath}
-                          postprocessStatus={file.postprocess_status}
-                          sessionStatus={sessionDetail.status}
-                          hasFailedRetry={Boolean(matchedFailed)}
-                          activeJobsByPath={remuxActiveJobsByPath}
-                          submittingPaths={remuxSubmittingPaths}
-                          onRemux={onRemuxFile}
-                        />
+                        {sessionDetail.status !== 'danmaku_only' && (
+                          <RemuxFileButton
+                            displayPath={displayPath}
+                            postprocessStatus={file.postprocess_status}
+                            sessionStatus={sessionDetail.status}
+                            hasFailedRetry={Boolean(matchedFailed)}
+                            activeJobsByPath={remuxActiveJobsByPath}
+                            submittingPaths={remuxSubmittingPaths}
+                            onRemux={onRemuxFile}
+                          />
+                        )}
                       </div>
                     </div>
                   );

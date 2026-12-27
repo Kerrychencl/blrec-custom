@@ -21,6 +21,10 @@ class Statistics:
         return self._count
 
     @property
+    def frozen(self) -> bool:
+        return self._frozen
+
+    @property
     def rate(self) -> float:
         if self._frozen:
             return 0.0

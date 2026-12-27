@@ -420,7 +420,7 @@ export function StreamerSessionsList({
                         {formatDuration(session.duration_sec)}
                       </div>
                       <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                        {formatBytes(session.total_size)}
+                        {session.status === 'danmaku_only' ? '—' : formatBytes(session.total_size)}
                       </div>
                     </div>
 
@@ -891,7 +891,11 @@ export function StreamerSessionsList({
                           {detail ? `（${detail.files.length}）` : ''}
                         </span>
                         <div className="flex items-center gap-1.5">
-                          {detail && detail.files.length >= 2 && onMergeSessionFiles && (
+                          {detail &&
+                            session.status !== 'danmaku_only' &&
+                            detail.status !== 'danmaku_only' &&
+                            detail.files.length >= 2 &&
+                            onMergeSessionFiles && (
                             <button
                               type="button"
                               onClick={() =>
@@ -942,7 +946,9 @@ export function StreamerSessionsList({
                         </div>
                       ) : !detail || detail.files.length === 0 ? (
                         <div className="py-2" style={{ color: 'var(--text-muted)' }}>
-                          此場次尚未記錄任何錄製檔案。
+                          {session.status === 'danmaku_only' || detail?.status === 'danmaku_only'
+                            ? '本場未錄製影片，僅保留內部彈幕封存與互動統計。'
+                            : '此場次尚未記錄任何錄製檔案。'}
                         </div>
                       ) : (
                         <div
@@ -1050,19 +1056,22 @@ export function StreamerSessionsList({
                                       {isFileRetrying ? '重試中...' : '重新轉檔'}
                                     </button>
                                   )}
-                                  <RemuxFileButton
-                                    displayPath={displayPath}
-                                    postprocessStatus={file.postprocess_status}
-                                    sessionStatus={
-                                      session.status === 'recording' || detail.status === 'recording'
-                                        ? 'recording'
-                                        : detail.status
-                                    }
-                                    hasFailedRetry={Boolean(matchedFailed)}
-                                    activeJobsByPath={remuxActiveJobsByPath}
-                                    submittingPaths={remuxSubmittingPaths}
-                                    onRemux={(path) => void startRemuxFile(path)}
-                                  />
+                                  {session.status !== 'danmaku_only' &&
+                                    detail.status !== 'danmaku_only' && (
+                                      <RemuxFileButton
+                                        displayPath={displayPath}
+                                        postprocessStatus={file.postprocess_status}
+                                        sessionStatus={
+                                          session.status === 'recording' || detail.status === 'recording'
+                                            ? 'recording'
+                                            : detail.status
+                                        }
+                                        hasFailedRetry={Boolean(matchedFailed)}
+                                        activeJobsByPath={remuxActiveJobsByPath}
+                                        submittingPaths={remuxSubmittingPaths}
+                                        onRemux={(path) => void startRemuxFile(path)}
+                                      />
+                                    )}
                                 </div>
                               </div>
                             );

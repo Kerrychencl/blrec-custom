@@ -3,6 +3,10 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import shutil
+import tempfile
+import time
+import uuid
 from contextlib import suppress
 from datetime import datetime
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
@@ -76,6 +80,9 @@ class RecorderEventListener(EventListener):
     async def on_recording_started(self, recorder: Recorder) -> None: ...
     async def on_recording_finished(self, recorder: Recorder) -> None: ...
     async def on_recording_cancelled(self, recorder: Recorder) -> None: ...
+    async def on_danmaku_only_session_finished(
+        self, recorder: Recorder, internal_files: List[str]
+    ) -> None: ...
     async def on_video_file_created(self, recorder: Recorder, path: str) -> None: ...
     async def on_video_file_completed(self, recorder: Recorder, path: str) -> None: ...
     async def on_danmaku_file_created(self, recorder: Recorder, path: str) -> None: ...
@@ -121,6 +128,7 @@ class Recorder(
         cover_widescreen: bool = True,
         save_raw_danmaku: bool = False,
         title_filter_patterns: str = '',
+        danmaku_archive_dir: Optional[str] = None,
     ) -> None:
         super().__init__()
         self._logger_context = {'room_id': live.room_id}
@@ -135,6 +143,10 @@ class Recorder(
         self._skipping_current_live: bool = False
         self._skipped_live_start_time: Optional[int] = None
         self._suppressing_skip_events: bool = False
+        self._danmaku_archive_dir: Optional[str] = str(danmaku_archive_dir) if danmaku_archive_dir else None
+        self._danmaku_only_active: bool = False
+        self._internal_session_token: str = ''
+        self._internal_seg_index: int = 0
         self._session_cover_files: List[str] = []
         self._session_raw_danmaku_files: List[str] = []
         self._title_filter_patterns: str = ''
@@ -197,6 +209,25 @@ class Recorder(
     @property
     def skipped_live_start_time(self) -> Optional[int]:
         return self._skipped_live_start_time
+
+    @property
+    def danmaku_only_active(self) -> bool:
+        return self._danmaku_only_active
+
+    @property
+    def danmaku_archive_dir(self) -> str:
+        if self._danmaku_archive_dir:
+            return self._danmaku_archive_dir
+        return os.path.join(tempfile.gettempdir(), 'blrec_danmaku_archive')
+
+    @danmaku_archive_dir.setter
+    def danmaku_archive_dir(self, value: Optional[str]) -> None:
+        self._danmaku_archive_dir = str(value) if value else None
+
+    def consume_internal_danmaku_files(self) -> List[str]:
+        files = self._danmaku_dumper.get_internal_files()
+        self._danmaku_dumper.clear_internal_files()
+        return files
 
     @property
     def title_filtered(self) -> bool:
@@ -355,9 +386,12 @@ class Recorder(
             return {
                 'skipping_current_live': True,
                 'skipped_live_start_time': self._skipped_live_start_time,
+                'delete_files': bool(delete_files),
                 'deleted_files': [],
                 'failed_deletes': [],
                 'video_files': [],
+                'internal_danmaku_active': self._danmaku_only_active,
+                'internal_danmaku_files': self._danmaku_dumper.get_internal_files(),
             }
 
         live_start = int(self._live.room_info.live_start_time or 0)
@@ -377,7 +411,7 @@ class Recorder(
 
         if self._recording:
             self._cover_downloader.disable()
-            self._suppressing_skip_events = True
+            self._suppressing_skip_events = bool(delete_files)
             try:
                 self._recording = False
                 await self._stream_recorder.stop()
@@ -386,10 +420,7 @@ class Recorder(
                     with suppress(Exception):
                         await self._raw_danmaku_dumper._stop_dumping()
                     self._raw_danmaku_receiver.stop()
-                self._danmaku_dumper.disable()
-                with suppress(Exception):
-                    await self._danmaku_dumper._stop_dumping()
-                self._danmaku_receiver.stop()
+                await self._danmaku_dumper.detach_stream_and_stop_external()
                 self._stream_recorder.remove_listener(self)
                 self._stream_recorder.reset_health_counters()
             finally:
@@ -408,9 +439,47 @@ class Recorder(
                 if p not in cover_files:
                     cover_files.append(p)
 
-            if not delete_files:
-                self._logger.info('Recording Cancelled (skip_current_live, keep files)')
-                await self._emit('recording_cancelled', self)
+        if self._danmaku_receiver.stopped:
+            self._danmaku_receiver.start()
+        self._danmaku_dumper.set_live_start_time(live_start)
+        room_archive_dir = os.path.join(self.danmaku_archive_dir, str(self._live.room_id))
+        os.makedirs(room_archive_dir, exist_ok=True)
+        if not self._internal_session_token:
+            self._internal_session_token = (
+                f'live_{live_start or int(time.time())}_{uuid.uuid4().hex[:8]}'
+            )
+            self._internal_seg_index = 0
+
+        if delete_files:
+            copied_sources: Set[str] = set()
+            for xml_path in danmaku_files:
+                if not xml_path or not xml_path.lower().endswith('.xml'):
+                    continue
+                norm_key = os.path.normcase(os.path.abspath(xml_path))
+                if norm_key in copied_sources:
+                    continue
+                copied_sources.add(norm_key)
+                try:
+                    if os.path.isfile(xml_path) and os.path.getsize(xml_path) > 0:
+                        seg_path = os.path.join(
+                            room_archive_dir,
+                            f'tmp_{self._internal_session_token}_seg{self._internal_seg_index}.xml',
+                        )
+                        self._internal_seg_index += 1
+                        shutil.copy2(xml_path, seg_path)
+                        self._danmaku_dumper.register_internal_file(seg_path)
+                except OSError as exc:
+                    self._logger.warning(
+                        f"Failed to preserve external danmaku '{xml_path}' to internal archive: {repr(exc)}"
+                    )
+
+        next_path = os.path.join(
+            room_archive_dir,
+            f'tmp_{self._internal_session_token}_seg{self._internal_seg_index}.xml',
+        )
+        self._internal_seg_index += 1
+        await self._danmaku_dumper.start_internal_dump(next_path, int(time.time()))
+        self._danmaku_only_active = True
 
         self._stream_recorder.clear_files()
         self._danmaku_dumper.clear_files()
@@ -440,18 +509,26 @@ class Recorder(
         return {
             'skipping_current_live': self._skipping_current_live,
             'skipped_live_start_time': self._skipped_live_start_time,
+            'delete_files': bool(delete_files),
             'deleted_files': deleted_files,
             'failed_deletes': failed_deletes,
             'video_files': video_files,
+            'internal_danmaku_active': self._danmaku_only_active,
+            'internal_danmaku_files': self._danmaku_dumper.get_internal_files(),
         }
 
     async def cancel_skip_current_live(self) -> Dict[str, Any]:
         was_skipping = self._skipping_current_live
         self._clear_skip_state()
+        preserve_internal = False
+        if self._danmaku_only_active:
+            await self._danmaku_dumper.stop_internal_dump()
+            self._danmaku_only_active = False
+            preserve_internal = True
         resumed = False
         if not self.stopped and not self._recording and self._live.is_living():
             self._stream_available = True
-            await self._start_recording()
+            await self._start_recording(preserve_internal_danmaku=preserve_internal)
             resumed = True
         if was_skipping:
             self._logger.info(f'Cancelled skip_current_live (resumed_recording={resumed})')
@@ -487,6 +564,8 @@ class Recorder(
         if not self._maybe_clear_skip_for_new_live(live, live_began=True):
             self._logger.info('Skipping current live; ignoring live_began for same live_start_time')
             return
+        if self._danmaku_only_active:
+            await self._finish_danmaku_only_session()
         matched = self._match_title(live.room_info.title)
         if matched is not None:
             self._title_filtered = True
@@ -502,12 +581,15 @@ class Recorder(
 
     async def on_live_ended(self, live: Live) -> None:
         self._logger.info('The live has ended')
-        if self._skipping_current_live:
-            self._logger.info('Live ended; auto-clearing skip_current_live')
-            self._clear_skip_state()
+        was_danmaku_only = self._danmaku_only_active
         self._clear_title_filter_state()
         self._live.reset_hevc_fallback()
         await asyncio.sleep(3)
+        if was_danmaku_only or self._danmaku_only_active:
+            await self._finish_danmaku_only_session()
+        if self._skipping_current_live:
+            self._logger.info('Live ended; auto-clearing skip_current_live')
+            self._clear_skip_state()
         self._stream_available = False
         self._stream_recorder.stream_available_time = None
         await self._stop_recording()
@@ -519,20 +601,8 @@ class Recorder(
             if not self._maybe_clear_skip_for_new_live(live):
                 self._logger.debug('Skipping current live; ignoring live_stream_available')
                 return
-            matched = self._match_title(live.room_info.title)
-            if matched is not None:
-                self._title_filtered = True
-                self._matched_title_filter = matched
-                self._logger.info(
-                    f'Skipping recording on live_stream_available because title matched filter pattern ({matched!r}): {live.room_info.title!r}'
-                )
-                return
-            self._clear_title_filter_state()
-            self._stream_available = True
-            self._stream_recorder.stream_available_time = await live.get_timestamp()
-            if not self._recording:
-                await self._start_recording()
-                return
+            if self._danmaku_only_active:
+                await self._finish_danmaku_only_session()
         matched = self._match_title(live.room_info.title)
         if matched is not None:
             self._title_filtered = True
@@ -555,6 +625,8 @@ class Recorder(
             if not self._maybe_clear_skip_for_new_live(live):
                 self._logger.debug('Skipping current live (same live_start_time); ignoring live_stream_reset')
                 return
+            if self._danmaku_only_active:
+                await self._finish_danmaku_only_session()
         matched = self._match_title(live.room_info.title)
         if matched is not None:
             self._title_filtered = True
@@ -649,6 +721,8 @@ class Recorder(
             if self._skipping_current_live and not self._maybe_clear_skip_for_new_live(self._live):
                 self._logger.info('Skipping current live; waiting for next live session')
             else:
+                if self._danmaku_only_active:
+                    await self._finish_danmaku_only_session()
                 matched = self._match_title()
                 if matched is not None:
                     self._title_filtered = True
@@ -664,25 +738,50 @@ class Recorder(
             self._clear_title_filter_state()
             self._print_waiting_message()
 
+    async def _finish_danmaku_only_session(self) -> None:
+        if not self._danmaku_only_active:
+            return
+        internal_files = await self._danmaku_dumper.stop_internal_dump()
+        self._danmaku_receiver.stop()
+        self._danmaku_only_active = False
+        self._internal_session_token = ''
+        self._internal_seg_index = 0
+        self._logger.info(
+            f'Danmaku-only session finished ({len(internal_files)} internal segment(s))'
+        )
+        await self._emit('danmaku_only_session_finished', self, internal_files)
+        self._danmaku_dumper.clear_internal_files()
+        self._danmaku_dumper.freeze_statistics()
+
     async def _do_stop(self) -> None:
         if self._title_filter_eval_task is not None and not self._title_filter_eval_task.done():
             self._title_filter_eval_task.cancel()
         self._clear_title_filter_state()
+        if self._danmaku_only_active:
+            await self._finish_danmaku_only_session()
         await self._stop_recording()
         for emitter in (self._live_monitor, self._danmaku_dumper, self._raw_danmaku_dumper, self._cover_downloader):
             emitter.remove_listener(self)
         self._logger.debug('Stopped recorder')
 
-    async def _start_recording(self) -> None:
+    async def _start_recording(self, *, preserve_internal_danmaku: bool = False) -> None:
         if self._recording:
             return
+        if not preserve_internal_danmaku:
+            if self._danmaku_only_active:
+                await self._finish_danmaku_only_session()
+            else:
+                self._danmaku_dumper.clear_internal_files()
+                self._internal_session_token = ''
+                self._internal_seg_index = 0
         self._clear_title_filter_state()
         self._recording = True
         if self.save_raw_danmaku:
             self._raw_danmaku_dumper.enable()
             self._raw_danmaku_receiver.start()
         self._danmaku_dumper.enable()
-        self._danmaku_receiver.start()
+        if self._danmaku_receiver.stopped:
+            self._danmaku_receiver.start()
         self._stream_recorder.reset_health_counters()
         self._stream_recorder.add_listener(self)
         self._cover_downloader.enable()
@@ -713,6 +812,9 @@ class Recorder(
         else:
             self._logger.info('Recording Finished')
             await self._emit('recording_finished', self)
+        self._danmaku_dumper.clear_internal_files()
+        self._internal_session_token = ''
+        self._internal_seg_index = 0
         self._stream_recorder.reset_health_counters()
 
     async def _prepare(self) -> None:

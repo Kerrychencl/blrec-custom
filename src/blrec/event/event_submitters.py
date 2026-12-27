@@ -55,6 +55,17 @@ class RecorderEventSubmitter(RecorderEventListener):
     async def on_recording_cancelled(self, recorder: Recorder) -> None:
         _submit(m.RecordingCancelledEvent, m.RecordingCancelledEventData, recorder.live.room_info)
 
+    async def on_danmaku_only_session_finished(
+        self, recorder: Recorder, internal_files: List[str]
+    ) -> None:
+        _submit(
+            m.DanmakuOnlySessionFinishedEvent,
+            m.DanmakuOnlySessionFinishedEventData,
+            recorder.live.room_info,
+            list(internal_files),
+            int(getattr(recorder, 'danmu_total', 0) or 0),
+        )
+
     async def on_video_file_created(self, recorder: Recorder, path: str) -> None:
         _submit(m.VideoFileCreatedEvent, m.VideoFileCreatedEventData, recorder.live.room_id, path)
 

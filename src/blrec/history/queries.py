@@ -180,12 +180,13 @@ def list_sessions(
     summary_row = conn.execute(
         f"""
         SELECT
-            COUNT(*) AS total_sessions,
+            SUM(CASE WHEN status != 'danmaku_only' THEN 1 ELSE 0 END) AS total_sessions,
             SUM(CASE WHEN status = 'interrupted' OR is_interrupted = 1 THEN 1 ELSE 0 END) AS interrupted_count,
             SUM(CASE WHEN status = 'finished' THEN 1 ELSE 0 END) AS finished_count,
             SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled_count,
             SUM(CASE WHEN status = 'recording' THEN 1 ELSE 0 END) AS recording_count,
-            COALESCE(SUM(total_size), 0) AS total_bytes
+            SUM(CASE WHEN status = 'danmaku_only' THEN 1 ELSE 0 END) AS danmaku_only_count,
+            COALESCE(SUM(CASE WHEN status != 'danmaku_only' THEN total_size ELSE 0 END), 0) AS total_bytes
         FROM recording_sessions
         {base_where}
         """,
@@ -212,6 +213,7 @@ def list_sessions(
         'finished_count': int(summary_row['finished_count'] or 0) if summary_row else 0,
         'cancelled_count': int(summary_row['cancelled_count'] or 0) if summary_row else 0,
         'recording_count': int(summary_row['recording_count'] or 0) if summary_row else 0,
+        'danmaku_only_count': int(summary_row['danmaku_only_count'] or 0) if summary_row else 0,
         'total_bytes': int(summary_row['total_bytes'] or 0) if summary_row else 0,
         'total_revenue_yuan': (
             round(float(revenue_row['total_revenue_yuan'] or 0.0), 2) if revenue_row else 0.0

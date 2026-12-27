@@ -12,6 +12,7 @@ from typing import Any, Dict, Final, List, Mapping, Optional, Tuple
 from loguru import logger
 
 from ..event import (
+    DanmakuOnlySessionFinishedEvent,
     EventCenter,
     RecordingCancelledEvent,
     RecordingFinishedEvent,
@@ -99,6 +100,13 @@ class _ActiveSessionState:
     quality_number: int = 0
     is_transcoded: bool = False
     stream_format: str = ''
+    live_start_time: float = 0.0
+    danmaku_only: bool = False
+    skip_kept_files: bool = False
+    resumed_from_skip: bool = False
+    video_paused_at: Optional[float] = None
+    video_paused_total_sec: float = 0.0
+    internal_danmaku_files: List[str] = field(default_factory=list)
 
     @property
     def avg_dl_rate(self) -> float:
@@ -140,6 +148,7 @@ class HistoryService:
 
         self._state_lock = threading.RLock()
         self._active_sessions: Dict[int, _ActiveSessionState] = {}
+        self._danmaku_threads: List[threading.Thread] = []
         self._last_total_nonzero = False
         self._subscription: Any = None
         self._sampler_task: Optional[asyncio.Task[None]] = None
@@ -367,6 +376,7 @@ class HistoryService:
             quality_number=qn,
             is_transcoded=transcoded,
             stream_format=fmt,
+            live_start_time=live_start_time,
         )
         self._active_sessions[room_id] = state
         return state
@@ -403,25 +413,143 @@ class HistoryService:
             live_start_time=live_start,
         )
 
+    @staticmethod
+    def _merge_unique_paths(*groups: Optional[List[str]]) -> List[str]:
+        merged: List[str] = []
+        seen: set[str] = set()
+        for group in groups:
+            if not group:
+                continue
+            for raw in group:
+                if not raw:
+                    continue
+                try:
+                    norm = os.path.normcase(os.path.abspath(raw))
+                except (OSError, ValueError):
+                    continue
+                if norm in seen:
+                    continue
+                seen.add(norm)
+                merged.append(raw)
+        return merged
+
+    def _spawn_danmaku_stats_thread(
+        self,
+        session_id: int,
+        file_paths: List[str],
+        fallback_danmu_total: int,
+        room_id: int,
+        *,
+        internal_xml_paths: Optional[List[str]] = None,
+        cleanup_internal_xmls: bool = False,
+    ) -> threading.Thread:
+        thread = threading.Thread(
+            target=self._persist_session_danmaku_stats,
+            args=(session_id, file_paths, fallback_danmu_total, room_id),
+            kwargs={
+                'internal_xml_paths': list(internal_xml_paths or ()),
+                'cleanup_internal_xmls': cleanup_internal_xmls,
+            },
+            daemon=True,
+            name=f'HistoryDanmakuStats-{session_id}',
+        )
+        with self._state_lock:
+            self._danmaku_threads = [t for t in self._danmaku_threads if t.is_alive()]
+            self._danmaku_threads.append(thread)
+        thread.start()
+        return thread
+
+    def wait_danmaku_stats(self, timeout: float = 10.0) -> None:
+        with self._state_lock:
+            threads = list(self._danmaku_threads)
+        deadline = time.monotonic() + max(0.1, float(timeout))
+        for t in threads:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            if t.is_alive():
+                t.join(timeout=remaining)
+        with self._state_lock:
+            self._danmaku_threads = [t for t in self._danmaku_threads if t.is_alive()]
+
+    def _consume_recorder_internal_files(self, room_id: int) -> List[str]:
+        if self._task_manager is None:
+            return []
+        tasks_map = getattr(self._task_manager, '_tasks', None)
+        if not isinstance(tasks_map, dict):
+            return []
+        task = tasks_map.get(room_id)
+        if task is None:
+            return []
+        recorder = getattr(task, '_recorder', None)
+        consumer = getattr(recorder, 'consume_internal_danmaku_files', None)
+        if callable(consumer):
+            with suppress(Exception):
+                files = consumer()
+                if isinstance(files, list):
+                    return list(files)
+        return []
+
     def _persist_session_danmaku_stats(
         self,
         session_id: int,
         file_paths: List[str],
         fallback_danmu_total: int = 0,
         room_id: Optional[int] = None,
+        *,
+        internal_xml_paths: Optional[List[str]] = None,
+        cleanup_internal_xmls: bool = False,
     ) -> None:
         try:
+            dedup_internal = self._merge_unique_paths(internal_xml_paths)
+            internal_existing: List[str] = []
+            internal_non_empty: List[str] = []
+            for p in dedup_internal:
+                if not p.lower().endswith('.xml'):
+                    continue
+                abs_p = os.path.abspath(p)
+                if os.path.isfile(abs_p):
+                    internal_existing.append(abs_p)
+                    with suppress(OSError):
+                        if os.path.getsize(abs_p) > 0:
+                            internal_non_empty.append(abs_p)
+
             file_rows = [{'source_path': p, 'result_path': ''} for p in file_paths if p]
-            xml_paths = discover_session_danmaku_xmls(
-                file_rows,
-                archive_dir=self._store.danmaku_archive_dir,
-                room_id=room_id,
-                session_id=session_id,
-            )
+            if internal_existing:
+                external_xmls = discover_session_danmaku_xmls(file_rows)
+                merged_xmls = self._merge_unique_paths(external_xmls, internal_existing)
+                if external_xmls and internal_existing:
+                    def _mtime_sort_key(pair: Any) -> Any:
+                        idx, xml_p = pair
+                        try:
+                            return (os.path.getmtime(xml_p), idx)
+                        except OSError:
+                            return (float('inf'), idx)
+
+                    xml_paths = [
+                        xml_p
+                        for _, xml_p in sorted(enumerate(merged_xmls), key=_mtime_sort_key)
+                    ]
+                else:
+                    xml_paths = merged_xmls
+            else:
+                xml_paths = discover_session_danmaku_xmls(
+                    file_rows,
+                    archive_dir=self._store.danmaku_archive_dir,
+                    room_id=room_id,
+                    session_id=session_id,
+                )
+
+            archived_paths: List[str] = []
+            raw_non_empty_count = 0
             if xml_paths and room_id is not None:
                 raw_xmls = [p for p in xml_paths if p.lower().endswith('.xml')]
+                for p in raw_xmls:
+                    with suppress(OSError):
+                        if os.path.isfile(p) and os.path.getsize(p) > 0:
+                            raw_non_empty_count += 1
                 if raw_xmls:
-                    archive_session_danmaku_xmls(
+                    archived_paths = archive_session_danmaku_xmls(
                         raw_xmls,
                         archive_dir=self._store.danmaku_archive_dir,
                         room_id=room_id,
@@ -477,6 +605,13 @@ class HistoryService:
                     sc_revenue_yuan=sc_rev_val,
                     guard_revenue_yuan=guard_rev_val,
                 )
+            if cleanup_internal_xmls and internal_existing:
+                archive_ok = (len(archived_paths) >= raw_non_empty_count) if raw_non_empty_count > 0 else True
+                if archive_ok:
+                    for tmp_xml in internal_existing:
+                        with suppress(OSError):
+                            if os.path.isfile(tmp_xml):
+                                os.remove(tmp_xml)
         except Exception as exc:
             logger.debug(f'Failed to persist danmaku stats for session {session_id}: {repr(exc)}')
 
@@ -490,17 +625,58 @@ class HistoryService:
                 user_name, title, area_name = self._get_room_meta(room_id, room_info)
                 qn, transcoded, fmt = self._get_room_stream_meta(room_id)
                 live_start = self._get_room_live_start_time(room_id, room_info)
+                now = time.time()
                 with self._state_lock:
-                    self._start_active_session_locked(
-                        room_id,
-                        user_name=user_name,
-                        title=title,
-                        area_name=area_name,
-                        quality_number=qn,
-                        is_transcoded=transcoded,
-                        stream_format=fmt,
-                        live_start_time=live_start,
+                    existing = self._active_sessions.get(room_id)
+                    same_resumed_session = existing is not None and (
+                        existing.resumed_from_skip
+                        or existing.danmaku_only
+                        or existing.skip_kept_files
+                        or (
+                            live_start > 0
+                            and existing.live_start_time > 0
+                            and abs(existing.live_start_time - live_start) < 1.0
+                            and not existing.files
+                        )
                     )
+                    if same_resumed_session and existing is not None:
+                        if existing.video_paused_at is not None:
+                            existing.video_paused_total_sec += max(
+                                0.0, now - existing.video_paused_at
+                            )
+                            existing.video_paused_at = None
+                        existing.danmaku_only = False
+                        existing.skip_kept_files = False
+                        existing.resumed_from_skip = False
+                        existing.last_heartbeat_at = now
+                        if user_name:
+                            existing.user_name = user_name
+                        if title:
+                            self._record_title_entry(existing, title, now)
+                            existing.title = title
+                        if area_name:
+                            existing.area_name = area_name
+                        if qn > 0:
+                            existing.quality_number = qn
+                        if transcoded:
+                            existing.is_transcoded = True
+                        if fmt:
+                            existing.stream_format = fmt
+                        if live_start > 0 and existing.live_start_time <= 0:
+                            existing.live_start_time = live_start
+                        self._store.update_session_status(existing.session_id, 'recording')
+                    else:
+                        self._start_active_session_locked(
+                            room_id,
+                            user_name=user_name,
+                            title=title,
+                            area_name=area_name,
+                            now=now,
+                            quality_number=qn,
+                            is_transcoded=transcoded,
+                            stream_format=fmt,
+                            live_start_time=live_start,
+                        )
             elif isinstance(event, VideoFileCreatedEvent):
                 room_id = int(event.data.room_id)
                 path = str(event.data.path or '')
@@ -552,6 +728,84 @@ class HistoryService:
                             title=state.title,
                             title_history=list(state.title_history),
                         )
+            elif isinstance(event, DanmakuOnlySessionFinishedEvent):
+                room_info = event.data.room_info
+                room_id = int(room_info.room_id)
+                event_internal = list(getattr(event.data, 'internal_files', ()) or ())
+                danmu_total = max(0, int(getattr(event.data, 'danmu_total', 0) or 0))
+                now = time.time()
+                user_name, title, area_name = self._get_room_meta(room_id, room_info)
+                health = self._get_room_health(room_id)
+                qn, transcoded, fmt = self._get_room_stream_meta(room_id)
+                with self._state_lock:
+                    state = self._active_sessions.pop(room_id, None)
+                    if state is None:
+                        return
+                    if title:
+                        self._record_title_entry(state, title, now)
+                    merged_internal = self._merge_unique_paths(
+                        state.internal_danmaku_files, event_internal
+                    )
+                    recorded_paths = list(state.files.keys())
+                    if recorded_paths:
+                        paused_extra = (
+                            max(0.0, now - state.video_paused_at)
+                            if state.video_paused_at is not None
+                            else 0.0
+                        )
+                        duration_sec = max(
+                            0.0,
+                            (now - state.started_at)
+                            - (state.video_paused_total_sec + paused_extra),
+                        )
+                        total_size = max(state.total_size, sum(state.files.values()))
+                        self._store.finish_session(
+                            state.session_id,
+                            status='cancelled',
+                            ended_at=now,
+                            duration_sec=duration_sec,
+                            total_size=total_size,
+                            user_name=user_name or state.user_name,
+                            title=title or state.title,
+                            area_name=area_name or state.area_name,
+                            avg_dl_rate=state.avg_dl_rate,
+                            avg_rec_rate=state.avg_rec_rate,
+                            peak_dl_rate=state.peak_dl_rate,
+                            peak_rec_rate=state.peak_rec_rate,
+                            reconnect_count=max(state.reconnect_count, health['reconnect_count']),
+                            stall_restart_count=max(
+                                state.stall_restart_count, health['stall_restart_count']
+                            ),
+                            lost_segments=max(state.lost_segments, health['lost_segments']),
+                            lost_duration_sec=max(
+                                state.lost_duration_sec, health['lost_duration_sec']
+                            ),
+                            title_history=list(state.title_history),
+                            quality_number=qn or state.quality_number,
+                            is_transcoded=state.is_transcoded or transcoded,
+                            stream_format=fmt or state.stream_format,
+                        )
+                    else:
+                        duration_sec = max(0.0, now - state.started_at)
+                        self._store.finish_session(
+                            state.session_id,
+                            status='danmaku_only',
+                            ended_at=now,
+                            duration_sec=duration_sec,
+                            total_size=0,
+                            user_name=user_name or state.user_name,
+                            title=title or state.title,
+                            area_name=area_name or state.area_name,
+                            title_history=list(state.title_history),
+                        )
+                self._spawn_danmaku_stats_thread(
+                    state.session_id,
+                    recorded_paths,
+                    danmu_total,
+                    room_id,
+                    internal_xml_paths=merged_internal,
+                    cleanup_internal_xmls=True,
+                )
             elif isinstance(event, (RecordingFinishedEvent, RecordingCancelledEvent)):
                 room_info = event.data.room_info
                 room_id = int(room_info.room_id)
@@ -571,6 +825,7 @@ class HistoryService:
                         danmu_total = max(0, int(getattr(td.task_status, 'danmu_total', 0) or 0))
                 health = self._get_room_health(room_id)
                 qn, transcoded, fmt = self._get_room_stream_meta(room_id)
+                recorder_internal = self._consume_recorder_internal_files(room_id)
                 with self._state_lock:
                     state = self._active_sessions.pop(room_id, None)
                     if state is None:
@@ -578,8 +833,20 @@ class HistoryService:
                     if title:
                         self._record_title_entry(state, title, now)
                     total_size = max(state.total_size, rec_total, sum(state.files.values()))
-                    duration_sec = max(0.0, now - state.started_at)
+                    paused_extra = (
+                        max(0.0, now - state.video_paused_at)
+                        if state.video_paused_at is not None
+                        else 0.0
+                    )
+                    duration_sec = max(
+                        0.0,
+                        (now - state.started_at)
+                        - (state.video_paused_total_sec + paused_extra),
+                    )
                     recorded_paths = list(state.files.keys())
+                    merged_internal = self._merge_unique_paths(
+                        state.internal_danmaku_files, recorder_internal
+                    )
                     self._store.finish_session(
                         state.session_id,
                         status=final_status,
@@ -602,12 +869,14 @@ class HistoryService:
                         is_transcoded=state.is_transcoded or transcoded,
                         stream_format=fmt or state.stream_format,
                     )
-                threading.Thread(
-                    target=self._persist_session_danmaku_stats,
-                    args=(state.session_id, recorded_paths, danmu_total, room_id),
-                    daemon=True,
-                    name=f'HistoryDanmakuStats-{state.session_id}',
-                ).start()
+                self._spawn_danmaku_stats_thread(
+                    state.session_id,
+                    recorded_paths,
+                    danmu_total,
+                    room_id,
+                    internal_xml_paths=merged_internal,
+                    cleanup_internal_xmls=bool(merged_internal),
+                )
         except Exception as exc:
             logger.debug(f'HistoryService failed to handle event {type(event).__name__}: {repr(exc)}')
 
@@ -628,17 +897,84 @@ class HistoryService:
                     state.total_size = max(0, state.total_size - removed_size)
         self._store.remove_session_file(room_id, source_path)
 
-    def discard_skipped_session(self, room_id: int, deleted_paths: Optional[List[str]] = None) -> None:
+    def mark_session_skipped_keep_files(
+        self,
+        room_id: int,
+        internal_danmaku_files: Optional[List[str]] = None,
+    ) -> None:
         if not self._enabled:
             return
         rid = int(room_id)
+        now = time.time()
         with self._state_lock:
-            state = self._active_sessions.pop(rid, None)
-        if state is not None:
-            self._store.delete_session(state.session_id)
-        for path in deleted_paths or ():
+            state = self._ensure_active_session_locked(rid)
+            state.skip_kept_files = True
+            state.danmaku_only = False
+            state.resumed_from_skip = False
+            if state.video_paused_at is None:
+                state.video_paused_at = now
+            state.internal_danmaku_files = self._merge_unique_paths(
+                state.internal_danmaku_files, internal_danmaku_files
+            )
+
+    def mark_session_danmaku_only(
+        self,
+        room_id: int,
+        deleted_video_paths: Optional[List[str]] = None,
+        internal_danmaku_files: Optional[List[str]] = None,
+    ) -> Optional[int]:
+        if not self._enabled:
+            return None
+        rid = int(room_id)
+        now = time.time()
+        with self._state_lock:
+            state = self._ensure_active_session_locked(rid)
+            for path in deleted_video_paths or ():
+                if path:
+                    state.files.pop(normalize_source_key(path), None)
+            state.internal_danmaku_files = self._merge_unique_paths(
+                state.internal_danmaku_files, internal_danmaku_files
+            )
+            if not state.files:
+                state.danmaku_only = True
+                state.skip_kept_files = False
+                state.resumed_from_skip = False
+                state.total_size = 0
+                became_danmaku_only = True
+            else:
+                state.skip_kept_files = True
+                state.danmaku_only = False
+                state.resumed_from_skip = False
+                state.total_size = sum(state.files.values())
+                if state.video_paused_at is None:
+                    state.video_paused_at = now
+                became_danmaku_only = False
+            session_id = state.session_id
+        for path in deleted_video_paths or ():
             if path:
                 self._store.remove_session_file(rid, path)
+        if became_danmaku_only:
+            self._store.update_session_status(session_id, 'danmaku_only', reset_size=True)
+        return session_id
+
+    def resume_skipped_session(self, room_id: int) -> Optional[int]:
+        if not self._enabled:
+            return None
+        rid = int(room_id)
+        now = time.time()
+        with self._state_lock:
+            state = self._active_sessions.get(rid)
+            if state is None:
+                return None
+            if state.video_paused_at is not None:
+                state.video_paused_total_sec += max(0.0, now - state.video_paused_at)
+                state.video_paused_at = None
+            state.danmaku_only = False
+            state.skip_kept_files = False
+            state.resumed_from_skip = True
+            session_id = state.session_id
+        self._store.update_session_status(session_id, 'recording', reset_size=False)
+        return session_id
 
     def on_postprocess_item_updated(self, item: Any) -> None:
         if not self._enabled or item is None:

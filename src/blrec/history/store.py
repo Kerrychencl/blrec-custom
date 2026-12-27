@@ -490,6 +490,26 @@ class HistoryStore:
             return
         self._queue.put(('delete_session', {'id': int(session_id)}))
 
+    def update_session_status(
+        self,
+        session_id: int,
+        status: str,
+        *,
+        reset_size: bool = False,
+    ) -> None:
+        if self._closed:
+            return
+        self._queue.put(
+            (
+                'update_session_status',
+                {
+                    'id': int(session_id),
+                    'status': str(status),
+                    'reset_size': bool(reset_size),
+                },
+            )
+        )
+
     def record_metrics(
         self,
         rows: Sequence[Tuple[Any, ...]],
@@ -793,7 +813,7 @@ class HistoryStore:
                     ended_at = ?,
                     last_heartbeat_at = ?,
                     duration_sec = MAX(0, ?),
-                    total_size = MAX(total_size, ?),
+                    total_size = CASE WHEN ? = 'danmaku_only' THEN 0 ELSE MAX(total_size, ?) END,
                     user_name = CASE WHEN ? != '' THEN ? ELSE user_name END,
                     title = CASE WHEN ? != '' THEN ? ELSE title END,
                     area_name = CASE WHEN ? != '' THEN ? ELSE area_name END,
@@ -816,6 +836,7 @@ class HistoryStore:
                     payload['ended_at'],
                     payload['last_heartbeat_at'],
                     payload['duration_sec'],
+                    payload['status'],
                     payload['total_size'],
                     payload['user_name'],
                     payload['user_name'],
@@ -1018,6 +1039,23 @@ class HistoryStore:
                 recompute_total_size=True,
                 removed_bytes=removed_size,
             )
+            return
+
+        if op == 'update_session_status':
+            if payload.get('reset_size'):
+                conn.execute(
+                    """
+                    UPDATE recording_sessions
+                    SET status = ?, total_size = 0, file_count = 0
+                    WHERE id = ?
+                    """,
+                    (payload['status'], payload['id']),
+                )
+            else:
+                conn.execute(
+                    'UPDATE recording_sessions SET status = ? WHERE id = ?',
+                    (payload['status'], payload['id']),
+                )
             return
 
         if op == 'delete_session':

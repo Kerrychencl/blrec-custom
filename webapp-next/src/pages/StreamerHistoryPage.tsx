@@ -242,6 +242,7 @@ export function StreamerHistoryPage() {
     interrupted_count: 0,
     cancelled_count: 0,
     recording_count: 0,
+    danmaku_only_count: 0,
     total_duration_sec: 0,
     total_bytes: 0,
     total_danmu: 0,
@@ -534,6 +535,7 @@ export function StreamerHistoryPage() {
               {summary.interrupted_count}
             </span>
             {summary.cancelled_count > 0 ? ` · 手動 ${summary.cancelled_count}` : ''}
+            {(summary.danmaku_only_count ?? 0) > 0 ? ` · 未錄 ${summary.danmaku_only_count}` : ''}
           </div>
         </div>
 

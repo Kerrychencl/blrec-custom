@@ -66,6 +66,7 @@ class RecordTask:
         delete_source: DeleteStrategy = DeleteStrategy.AUTO,
         space_reclaimer: Optional[SpaceReclaimer] = None,
         postprocess_queue_store: Optional[PostprocessQueueStore] = None,
+        danmaku_archive_dir: Optional[str] = None,
     ) -> None:
         super().__init__()
         self._live = Live(room_id, user_agent, cookie)
@@ -79,6 +80,7 @@ class RecordTask:
         self._delete_source = delete_source
         self._space_reclaimer = space_reclaimer
         self._postprocess_queue_store = postprocess_queue_store
+        self._danmaku_archive_dir = danmaku_archive_dir
         self._ready = False
         self._monitor_enabled: bool = False
         self._recorder_enabled: bool = False
@@ -329,6 +331,18 @@ class RecordTask:
     async def restart_danmaku_client(self) -> None:
         await self._danmaku_client.restart()
 
+    @property
+    def danmaku_archive_dir(self) -> Optional[str]:
+        if hasattr(self, '_recorder'):
+            return self._recorder.danmaku_archive_dir
+        return self._danmaku_archive_dir
+
+    @danmaku_archive_dir.setter
+    def danmaku_archive_dir(self, value: Optional[str]) -> None:
+        self._danmaku_archive_dir = str(value) if value else None
+        if hasattr(self, '_recorder'):
+            self._recorder.danmaku_archive_dir = self._danmaku_archive_dir
+
     async def _setup(self) -> None:
         self._danmaku_client = DanmakuClient(
             self._live.session, self._live.appapi, self._live.webapi, self._live.room_id, headers=self._live.headers
@@ -336,7 +350,12 @@ class RecordTask:
         self._live_monitor = LiveMonitor(self._danmaku_client, self._live)
         self._live_event_submitter = LiveEventSubmitter(self._live_monitor)
         self._recorder = Recorder(
-            self._live, self._danmaku_client, self._live_monitor, self._out_dir, self._path_template
+            self._live,
+            self._danmaku_client,
+            self._live_monitor,
+            self._out_dir,
+            self._path_template,
+            danmaku_archive_dir=self._danmaku_archive_dir,
         )
         self._recorder_event_submitter = RecorderEventSubmitter(self._recorder)
         self._postprocessor = Postprocessor(
@@ -382,7 +401,8 @@ bind_properties(
         'danmu_uname', 'record_gift_send', 'record_free_gifts', 'record_guard_buy', 'record_super_chat',
         'save_cover', 'cover_save_strategy', 'cover_widescreen', 'save_raw_danmaku', 'stream_format', 'recording_mode',
         'quality_number', 'fmp4_stream_timeout', 'buffer_size', 'read_timeout', 'disconnection_timeout',
-        'out_dir', 'path_template', 'filesize_limit', 'duration_limit', 'title_filter_patterns',
+        'out_dir', 'path_template', 'filesize_limit', 'duration_limit',
+        'title_filter_patterns',
     ),
 )
 bind_properties(

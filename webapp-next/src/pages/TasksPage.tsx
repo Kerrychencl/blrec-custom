@@ -197,14 +197,19 @@ export function TasksPage() {
     });
   };
 
-  const handleConfirmSkipLive = async (task: TaskData) => {
+  const handleConfirmSkipLive = async (task: TaskData, deleteFiles: boolean) => {
     const rid = task.room_info.room_id;
     setSkipSubmitting(true);
     try {
-      const res = await api.skipCurrentLive(rid, true);
+      const res = await api.skipCurrentLive(rid, deleteFiles);
       const deletedCount = res.data?.deleted_files?.length ?? 0;
       const failedCount = res.data?.failed_deletes?.length ?? 0;
-      if (failedCount > 0) {
+      if (!deleteFiles) {
+        notify(
+          `已停止 ${task.user_info.name} 本場後續錄製並保留已錄檔案（將自動轉檔且背景續收彈幕）`,
+          'success'
+        );
+      } else if (failedCount > 0) {
         notify(
           `已跳過 ${task.user_info.name} 本場錄製（已清理 ${deletedCount} 個檔案，另有 ${failedCount} 個刪除失敗）`,
           'warning'
@@ -753,7 +758,7 @@ export function TasksPage() {
         task={skipConfirmTask}
         submitting={skipSubmitting}
         onClose={() => setSkipConfirmTask(null)}
-        onConfirm={(task) => void handleConfirmSkipLive(task)}
+        onConfirm={(task, deleteFiles) => void handleConfirmSkipLive(task, deleteFiles)}
       />
     </div>
   );
