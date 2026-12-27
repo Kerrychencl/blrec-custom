@@ -59,6 +59,7 @@ class RecordTask:
         *,
         out_dir: str = '',
         path_template: str = '',
+        convert_filename_to_tw: bool = False,
         cookie: str = '',
         user_agent: str = '',
         remux_to_mp4: bool = False,
@@ -73,6 +74,7 @@ class RecordTask:
         self._room_id = room_id
         self._out_dir = out_dir
         self._path_template = path_template
+        self._convert_filename_to_tw = convert_filename_to_tw
         self._cookie = cookie
         self._user_agent = user_agent
         self._remux_to_mp4 = remux_to_mp4
@@ -355,6 +357,7 @@ class RecordTask:
             self._live_monitor,
             self._out_dir,
             self._path_template,
+            convert_filename_to_tw=self._convert_filename_to_tw,
             danmaku_archive_dir=self._danmaku_archive_dir,
         )
         self._recorder_event_submitter = RecorderEventSubmitter(self._recorder)
@@ -401,7 +404,7 @@ bind_properties(
         'danmu_uname', 'record_gift_send', 'record_free_gifts', 'record_guard_buy', 'record_super_chat',
         'save_cover', 'cover_save_strategy', 'cover_widescreen', 'save_raw_danmaku', 'stream_format', 'recording_mode',
         'quality_number', 'fmp4_stream_timeout', 'buffer_size', 'read_timeout', 'disconnection_timeout',
-        'out_dir', 'path_template', 'filesize_limit', 'duration_limit',
+        'out_dir', 'path_template', 'filesize_limit', 'duration_limit', 'convert_filename_to_tw',
         'title_filter_patterns',
     ),
 )

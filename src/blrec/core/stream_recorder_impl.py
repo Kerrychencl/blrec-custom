@@ -73,6 +73,7 @@ class StreamRecorderImpl(
         disconnection_timeout: Optional[int] = None,
         filesize_limit: int = 0,
         duration_limit: int = 0,
+        convert_filename_to_tw: bool = False,
     ) -> None:
         super().__init__()
         self._logger_context = {'room_id': live.room_id}
@@ -95,7 +96,12 @@ class StreamRecorderImpl(
         )
         self._progress_bar = core_ops.ProgressBar(live)
         self._metadata_provider = MetadataProvider(live, self)
-        self._path_provider = PathProvider(live, out_dir, path_template)
+        self._path_provider = PathProvider(
+            live,
+            out_dir,
+            path_template,
+            convert_filename_to_tw=convert_filename_to_tw,
+        )
         self._rec_statistics = core_ops.SizedStatistics()
         self._dl_statistics: Union[core_ops.StreamStatistics, core_ops.SizedStatistics]
         self._request_exception_handler = core_ops.RequestExceptionHandler(self._stream_url_resolver)
@@ -515,6 +521,10 @@ class StreamRecorderImpl(
 
 
 bind_properties(StreamRecorderImpl, '_stream_url_resolver', readonly=('stream_url', 'stream_host'))
-bind_properties(StreamRecorderImpl, '_path_provider', writable=('out_dir', 'path_template'))
+bind_properties(
+    StreamRecorderImpl,
+    '_path_provider',
+    writable=('out_dir', 'path_template', 'convert_filename_to_tw'),
+)
 bind_properties(StreamRecorderImpl, '_stream_param_holder', readonly=('stream_format',), writable=('quality_number',))
 bind_properties(StreamRecorderImpl, '_connection_error_handler', writable=('disconnection_timeout',))

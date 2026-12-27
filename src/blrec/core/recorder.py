@@ -118,6 +118,7 @@ class Recorder(
         disconnection_timeout: Optional[int] = None,
         filesize_limit: int = 0,
         duration_limit: int = 0,
+        convert_filename_to_tw: bool = False,
         danmu_uname: bool = False,
         record_gift_send: bool = False,
         record_free_gifts: bool = False,
@@ -170,6 +171,7 @@ class Recorder(
             disconnection_timeout=disconnection_timeout,
             filesize_limit=filesize_limit,
             duration_limit=duration_limit,
+            convert_filename_to_tw=convert_filename_to_tw,
         )
         self._danmaku_receiver = DanmakuReceiver(live, danmaku_client)
         self._danmaku_dumper = DanmakuDumper(
@@ -865,7 +867,7 @@ bind_properties(
     writable=(
         'stream_format', 'recording_mode', 'quality_number', 'fmp4_stream_timeout',
         'buffer_size', 'read_timeout', 'disconnection_timeout',
-        'out_dir', 'path_template', 'filesize_limit', 'duration_limit',
+        'out_dir', 'path_template', 'filesize_limit', 'duration_limit', 'convert_filename_to_tw',
     ),
 )
 bind_properties(

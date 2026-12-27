@@ -31,6 +31,7 @@ class FLVStreamRecorderImpl(StreamRecorderImpl, SupportDebugMixin):
         disconnection_timeout: Optional[int] = None,
         filesize_limit: int = 0,
         duration_limit: int = 0,
+        convert_filename_to_tw: bool = False,
     ) -> None:
         super().__init__(
             live=live,
@@ -45,6 +46,7 @@ class FLVStreamRecorderImpl(StreamRecorderImpl, SupportDebugMixin):
             disconnection_timeout=disconnection_timeout,
             filesize_limit=filesize_limit,
             duration_limit=duration_limit,
+            convert_filename_to_tw=convert_filename_to_tw,
         )
         self._init_for_debug(live.room_id)
         self._stream_fetcher = core_ops.StreamFetcher(live, self._session, read_timeout=read_timeout)

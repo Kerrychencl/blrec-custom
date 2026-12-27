@@ -190,6 +190,35 @@ export function OutputSettingsPanel({
         </div>
       </div>
 
+      <div
+        className="flex items-center justify-between gap-3 rounded-lg border p-3 sm:p-3.5"
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
+        <div className="min-w-0">
+          <div className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+            檔名轉台灣繁體（僅轉字體）
+          </div>
+          <div className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+            僅轉換輸出資料夾與檔名中的主播名、標題與分區（s2tw，不替換慣用詞），不影響資料庫與歷史查詢原名。
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={Boolean(output.convertFilenameToTw)}
+          aria-label="檔名轉台灣繁體（僅轉字體）"
+          onClick={() =>
+            onChange({
+              ...output,
+              convertFilenameToTw: !Boolean(output.convertFilenameToTw),
+            })
+          }
+          className="app-switch shrink-0"
+        >
+          <span className="app-switch-thumb" />
+        </button>
+      </div>
+
       <div className="border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
         <label htmlFor="set-mpv-path" className="mb-1 block text-xs font-medium">
           MPV 播放器路徑（選填，影片體檢點擊跳轉用）

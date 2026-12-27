@@ -40,6 +40,7 @@ class StreamRecorder(
         disconnection_timeout: Optional[int] = None,
         filesize_limit: int = 0,
         duration_limit: int = 0,
+        convert_filename_to_tw: bool = False,
     ) -> None:
         super().__init__()
         self._logger_context = {'room_id': live.room_id}
@@ -63,6 +64,7 @@ class StreamRecorder(
             disconnection_timeout=disconnection_timeout,
             filesize_limit=filesize_limit,
             duration_limit=duration_limit,
+            convert_filename_to_tw=convert_filename_to_tw,
         )
         self._impl.add_listener(self)
 
@@ -205,6 +207,7 @@ class StreamRecorder(
             disconnection_timeout=self._impl.disconnection_timeout,
             filesize_limit=self._impl.filesize_limit,
             duration_limit=self._impl.duration_limit,
+            convert_filename_to_tw=self.convert_filename_to_tw,
         )
         self._impl.add_listener(self)
         self._impl.stream_available_time = sat
@@ -223,6 +226,6 @@ bind_properties(
     writable=(
         'stream_available_time', 'hls_stream_available_time', 'out_dir', 'path_template',
         'quality_number', 'buffer_size', 'read_timeout', 'disconnection_timeout',
-        'filesize_limit', 'duration_limit',
+        'filesize_limit', 'duration_limit', 'convert_filename_to_tw',
     ),
 )

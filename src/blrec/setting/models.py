@@ -247,6 +247,7 @@ class OutputOptions(BaseModel):
     path_template: Optional[str]
     filesize_limit: Optional[int]
     duration_limit: Optional[int]
+    convert_filename_to_tw: Optional[bool] = None
 
     @validator('out_dir', pre=True)
     def _normalize_optional_out_dir(cls, value: Any) -> Any:
@@ -292,6 +293,7 @@ class OutputSettings(OutputOptions):
     path_template: str = '{roomid} - {uname}/blive_{roomid}_{year}-{month}-{day}-{hour}{minute}{second}'
     filesize_limit: int = 0
     duration_limit: int = 0
+    convert_filename_to_tw: bool = False
     mpv_path: str = ''
 
     @validator('out_dir')

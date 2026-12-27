@@ -85,6 +85,7 @@ class TaskParam:
     inject_extra_metadata: bool
     delete_source: DeleteStrategy
     title_filter_patterns: str = ''
+    convert_filename_to_tw: bool = False
 
 
 @attr.s(auto_attribs=True, slots=True, frozen=True)

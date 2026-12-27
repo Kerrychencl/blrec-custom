@@ -33,6 +33,7 @@ class HLSStreamRecorderImpl(StreamRecorderImpl):
         disconnection_timeout: Optional[int] = None,
         filesize_limit: int = 0,
         duration_limit: int = 0,
+        convert_filename_to_tw: bool = False,
     ) -> None:
         super().__init__(
             live=live,
@@ -47,6 +48,7 @@ class HLSStreamRecorderImpl(StreamRecorderImpl):
             disconnection_timeout=disconnection_timeout,
             filesize_limit=filesize_limit,
             duration_limit=duration_limit,
+            convert_filename_to_tw=convert_filename_to_tw,
         )
         self._playlist_cdn_pool = SharedCDNPool()
         self._segment_cdn_pool = SharedCDNPool()
