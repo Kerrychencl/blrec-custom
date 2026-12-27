@@ -269,6 +269,23 @@ export function TaskOutputTab({
             style={getOverrideInputStyle(isInherited('output', 'durationLimit'))}
           />
         </div>
+
+        <SwitchRow
+          label="檔名轉台灣繁體（僅轉字體）"
+          checked={Boolean(
+            draft.output.convertFilenameToTw ?? globalSettings.output.convertFilenameToTw
+          )}
+          inherited={isInherited('output', 'convertFilenameToTw')}
+          onEnableCustom={() =>
+            setField(
+              'output',
+              'convertFilenameToTw',
+              Boolean(globalSettings.output.convertFilenameToTw)
+            )
+          }
+          onResetGlobal={() => setField('output', 'convertFilenameToTw', null)}
+          onToggle={(next) => setField('output', 'convertFilenameToTw', next)}
+        />
       </div>
     </fieldset>
   );

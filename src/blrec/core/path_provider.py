@@ -1,7 +1,10 @@
 import os
 import re
+import threading
 from datetime import datetime
-from typing import Tuple
+from typing import Any, Optional, Tuple
+
+from loguru import logger
 
 from blrec.bili.live import Live
 from blrec.path import escape_path
@@ -9,13 +12,61 @@ from blrec.utils.mixins import AsyncCooperationMixin
 
 __all__ = ('PathProvider',)
 
+_OPENCC_LOCK = threading.Lock()
+_OPENCC_CONVERTER: Optional[Any] = None
+_OPENCC_UNAVAILABLE: bool = False
+
+
+def _get_s2tw_converter() -> Optional[Any]:
+    global _OPENCC_CONVERTER, _OPENCC_UNAVAILABLE
+    if _OPENCC_CONVERTER is not None:
+        return _OPENCC_CONVERTER
+    if _OPENCC_UNAVAILABLE:
+        return None
+    with _OPENCC_LOCK:
+        if _OPENCC_CONVERTER is not None:
+            return _OPENCC_CONVERTER
+        if _OPENCC_UNAVAILABLE:
+            return None
+        try:
+            from opencc import OpenCC  # type: ignore[import]
+
+            _OPENCC_CONVERTER = OpenCC('s2tw')
+        except Exception as exc:
+            _OPENCC_UNAVAILABLE = True
+            logger.warning(
+                f'opencc is unavailable; filename s2tw conversion will be skipped: {exc}'
+            )
+            return None
+        return _OPENCC_CONVERTER
+
+
+def _convert_to_tw(text: str) -> str:
+    if not text:
+        return text
+    converter = _get_s2tw_converter()
+    if converter is None:
+        return text
+    try:
+        return str(converter.convert(text))
+    except Exception:
+        return text
+
 
 class PathProvider(AsyncCooperationMixin):
-    def __init__(self, live: Live, out_dir: str, path_template: str) -> None:
+    def __init__(
+        self,
+        live: Live,
+        out_dir: str,
+        path_template: str,
+        *,
+        convert_filename_to_tw: bool = False,
+    ) -> None:
         super().__init__()
         self._live = live
         self.out_dir = out_dir
         self.path_template = path_template
+        self.convert_filename_to_tw = convert_filename_to_tw
 
     def __call__(self, timestamp: int = None) -> Tuple[str, int]:
         if timestamp is None:
@@ -25,12 +76,21 @@ class PathProvider(AsyncCooperationMixin):
 
     def _make_path(self, timestamp: int) -> str:
         date_time = datetime.fromtimestamp(timestamp)
+        uname = self._live.user_info.name
+        title = self._live.room_info.title
+        area = self._live.room_info.area_name
+        parent_area = self._live.room_info.parent_area_name
+        if self.convert_filename_to_tw:
+            uname = _convert_to_tw(uname)
+            title = _convert_to_tw(title)
+            area = _convert_to_tw(area)
+            parent_area = _convert_to_tw(parent_area)
         relpath = self.path_template.format(
             roomid=self._live.room_id,
-            uname=escape_path(self._live.user_info.name),
-            title=escape_path(self._live.room_info.title),
-            area=escape_path(self._live.room_info.area_name),
-            parent_area=escape_path(self._live.room_info.parent_area_name),
+            uname=escape_path(uname),
+            title=escape_path(title),
+            area=escape_path(area),
+            parent_area=escape_path(parent_area),
             year=date_time.year,
             month=str(date_time.month).rjust(2, '0'),
             day=str(date_time.day).rjust(2, '0'),

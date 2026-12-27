@@ -404,6 +404,7 @@ export interface OutputSettings {
   pathTemplate: string;
   filesizeLimit: number;
   durationLimit: number;
+  convertFilenameToTw?: boolean;
   mpvPath?: string;
 }
 

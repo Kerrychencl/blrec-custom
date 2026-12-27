@@ -317,7 +317,7 @@ class RecordTaskManager:
         _copy_attrs(
             self._get_task(room_id),
             settings,
-            ('out_dir', 'path_template', 'filesize_limit', 'duration_limit'),
+            ('out_dir', 'path_template', 'filesize_limit', 'duration_limit', 'convert_filename_to_tw'),
         )
 
     def apply_task_danmaku_settings(self, room_id: int, settings: DanmakuSettings) -> None:
