@@ -534,7 +534,7 @@ export function StreamerHistoryPage() {
             <span style={{ color: summary.interrupted_count > 0 ? 'var(--danger)' : undefined }}>
               {summary.interrupted_count}
             </span>
-            {summary.cancelled_count > 0 ? ` · 手動 ${summary.cancelled_count}` : ''}
+            {summary.cancelled_count > 0 ? ` · 手動停止 ${summary.cancelled_count}` : ''}
             {(summary.danmaku_only_count ?? 0) > 0 ? ` · 未錄 ${summary.danmaku_only_count}` : ''}
           </div>
         </div>
