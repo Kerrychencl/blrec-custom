@@ -200,8 +200,10 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
         host_info = self._danmu_info['host_list'][self._host_index]
         url = f"wss://{host_info['host']}:{host_info['wss_port']}/sub"
         self._logger.debug(f'Connecting WebSocket... {url}')
+        ws_timeout_cls = getattr(aiohttp, 'ClientWSTimeout', None)
+        ws_timeout: Any = ws_timeout_cls(ws_close=1) if ws_timeout_cls is not None else 5
         try:
-            self._ws = await self.session.ws_connect(url, timeout=5, headers=self.headers)
+            self._ws = await self.session.ws_connect(url, timeout=ws_timeout, headers=self.headers)
         except Exception as exc:
             self._logger.debug(f'Failed to connect WebSocket: {repr(exc)}')
             raise
