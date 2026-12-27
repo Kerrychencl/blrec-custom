@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ChevronRight,
+  ExternalLink,
   MoreHorizontal,
   Play,
   RefreshCw,
@@ -80,6 +81,7 @@ export function TaskCardMenu({
 
   const { user_info: user, task_status: st } = task;
   const isMonitored = st.monitor_enabled;
+  const isLive = task.room_info.live_status === 1;
 
   const panelStyle = {
     background: 'var(--bg-elevated)',
@@ -224,6 +226,21 @@ export function TaskCardMenu({
                     <span>刷新直播資訊</span>
                   </button>
 
+                  {!isLive && (
+                    <a
+                      href={`https://live.bilibili.com/${task.room_info.room_id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      role="menuitem"
+                      onClick={() => setOpen(false)}
+                      className="flex min-h-[48px] w-full items-center gap-3 rounded-lg px-4 text-left text-sm font-medium no-underline transition-colors hover:bg-[var(--bg-hover)]"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <ExternalLink aria-hidden="true" className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                      <span>前往直播間</span>
+                    </a>
+                  )}
+
                   <div className="my-1.5 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
 
                   <button
@@ -307,6 +324,21 @@ export function TaskCardMenu({
             <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
             <span>刷新直播資訊</span>
           </button>
+
+          {!isLive && (
+            <a
+              href={`https://live.bilibili.com/${task.room_info.room_id}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              role="menuitem"
+              onClick={() => setOpen(false)}
+              className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs font-medium no-underline transition-colors hover:bg-[var(--bg-hover)]"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <ExternalLink aria-hidden="true" className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+              <span>前往直播間</span>
+            </a>
+          )}
 
           <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
 

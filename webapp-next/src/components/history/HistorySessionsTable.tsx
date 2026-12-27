@@ -20,7 +20,6 @@ import type {
   PostprocessFailedItem,
 } from '../../types/api';
 import {
-  DAYS_OPTIONS,
   formatRmb,
   getPostprocessBadge,
   getSessionStatusBadge,
@@ -29,11 +28,11 @@ import {
 
 function formatCompactAmount(yuan: number): string {
   if (!Number.isFinite(yuan) || yuan <= 0) return '0';
-  if (yuan >= 10) {
-    return Math.round(yuan).toLocaleString();
+  const rounded = Math.round(yuan * 100) / 100;
+  if (rounded >= 100) {
+    return Math.round(rounded).toLocaleString('en-US', { maximumFractionDigits: 0 });
   }
-  const rounded = Math.round(yuan * 10) / 10;
-  return rounded.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+  return rounded.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 }
 
 interface RevenueSegment {
@@ -71,8 +70,6 @@ interface HistorySessionsTableProps {
   onStatusChange: (status: '' | HistorySessionStatus) => void;
   rooms: HistoryRoomOption[];
   onNavigateStreamer: (roomId: number) => void;
-  daysFilter: number;
-  onDaysChange: (days: number) => void;
   isAnyLoading: boolean;
   onRefreshAll: () => void;
   sessionsLoading: boolean;
@@ -95,8 +92,6 @@ export function HistorySessionsTable({
   onStatusChange,
   rooms,
   onNavigateStreamer,
-  daysFilter,
-  onDaysChange,
   isAnyLoading,
   onRefreshAll,
   sessionsLoading,
@@ -162,7 +157,7 @@ export function HistorySessionsTable({
           })}
         </div>
 
-        {/* Streamer Jump + Days Range + Refresh */}
+        {/* Streamer Jump + Refresh */}
         <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">
           {rooms.length > 0 && (
             <select
@@ -187,34 +182,6 @@ export function HistorySessionsTable({
               ))}
             </select>
           )}
-
-          <div
-            role="group"
-            aria-label="清單時間範圍"
-            className="flex flex-wrap items-center gap-0.5 rounded-md border p-0.5"
-            style={{
-              borderColor: 'var(--border-subtle)',
-              background: 'var(--bg-canvas)',
-            }}
-          >
-            {DAYS_OPTIONS.map((opt) => {
-              const active = daysFilter === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => onDaysChange(opt.value)}
-                  className="h-7 min-h-[36px] cursor-pointer rounded px-2.5 text-xs font-medium transition-colors sm:min-h-0"
-                  style={{
-                    background: active ? 'var(--bg-hover)' : 'transparent',
-                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  }}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
 
           <button
             type="button"

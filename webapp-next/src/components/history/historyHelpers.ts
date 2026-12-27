@@ -23,12 +23,6 @@ export const STATUS_OPTIONS: ReadonlyArray<{ label: string; value: '' | HistoryS
   { label: '錄製中', value: 'recording' },
 ];
 
-export const DAYS_OPTIONS: ReadonlyArray<{ label: string; value: number }> = [
-  { label: '近 7 天', value: 7 },
-  { label: '近 30 天', value: 30 },
-  { label: '全部', value: 0 },
-];
-
 export function parseRoomParam(raw: string | null): number {
   if (!raw) return 0;
   const parsed = Number(raw);
@@ -57,6 +51,11 @@ export function formatRmb(yuan: number | null | undefined): string {
   if (yuan == null || !Number.isFinite(yuan)) return '—';
   const rounded = Math.round(yuan * 100) / 100;
   const normalized = Object.is(rounded, -0) ? 0 : rounded;
+  if (Math.abs(normalized) >= 100) {
+    return `¥${Math.round(normalized).toLocaleString('en-US', {
+      maximumFractionDigits: 0,
+    })}`;
+  }
   return `¥${normalized.toLocaleString('en-US', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
