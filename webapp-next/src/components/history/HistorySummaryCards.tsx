@@ -43,7 +43,7 @@ export function HistorySummaryCards({
         </div>
         <div className="font-mono-num mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
           正常結束 {summary.finished_count} · 手動停止 {summary.cancelled_count}
-          {(summary.danmaku_only_count ?? 0) > 0 ? ` · 未錄 ${summary.danmaku_only_count}` : ''}
+          {(summary.danmaku_only_count ?? 0) > 0 ? ` · 跳過錄製 ${summary.danmaku_only_count}` : ''}
         </div>
       </div>
 

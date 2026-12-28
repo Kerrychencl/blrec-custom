@@ -724,6 +724,8 @@ export interface StreamerCalendarDay {
   session_count: number;
   duration_sec: number;
   danmu_count: number;
+  danmaku_only_count?: number;
+  danmaku_only_duration_sec?: number;
   level: number;
 }
 

@@ -1028,21 +1028,27 @@ class TestSkipLiveDanmakuOnly(unittest.IsolatedAsyncioTestCase):
             finally:
                 await service.stop()
 
-    def test_regression4_streamer_calendar_and_active_days_exclude_danmaku_only(self) -> None:
-        """回歸 4：get_streamer_history 的 calendar 與 active_days_365 不計入 danmaku_only 場次"""
+    def test_regression4_streamer_calendar_scheme_a_danmaku_only(self) -> None:
+        """回歸 4：方案 A — get_streamer_history 的 calendar 獨立標記 danmaku_only（含混合日與純跳過日），且 active_days_365 不計入純跳過錄製日"""
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = os.path.join(tmpdir, 'history.db')
             store = HistoryStore(db_path, flush_window_sec=0.05)
             try:
                 now = time.time()
-                # Day A (yesterday): finished
+                # Day A (yesterday): 1 finished + 1 danmaku_only (mixed day)
                 s1 = store.start_session(
                     room_id=20002, user_name='主播B', title='正常錄製', started_at=now - 86400
                 )
                 store.finish_session(
                     s1, status='finished', ended_at=now - 84600, duration_sec=1800.0, total_size=500_000
                 )
-                # Day B (today): danmaku_only
+                s1_skip = store.start_session(
+                    room_id=20002, user_name='主播B', title='同日跳過', started_at=now - 86400
+                )
+                store.finish_session(
+                    s1_skip, status='danmaku_only', ended_at=now - 86100, duration_sec=300.0, total_size=0
+                )
+                # Day B (today): danmaku_only only
                 s2 = store.start_session(
                     room_id=20002, user_name='主播B', title='本場不錄', started_at=now - 600
                 )
@@ -1053,7 +1059,26 @@ class TestSkipLiveDanmakuOnly(unittest.IsolatedAsyncioTestCase):
 
                 res = store.get_streamer_history(20002, include_danmaku_stats=False)
                 self.assertEqual(res['summary']['active_days_365'], 1)
-                self.assertEqual(len(res['calendar']), 1)
+                self.assertEqual(len(res['calendar']), 2)
+
+                rec_days = [c for c in res['calendar'] if c['session_count'] > 0]
+                skip_days = [c for c in res['calendar'] if c['session_count'] == 0]
+                self.assertEqual(len(rec_days), 1)
+                self.assertEqual(len(skip_days), 1)
+
+                rec_day = rec_days[0]
+                self.assertEqual(rec_day['session_count'], 1)
+                self.assertEqual(rec_day['duration_sec'], 1800.0)
+                self.assertEqual(rec_day['danmaku_only_count'], 1)
+                self.assertEqual(rec_day['danmaku_only_duration_sec'], 300.0)
+                self.assertGreaterEqual(rec_day['level'], 1)
+
+                skip_day = skip_days[0]
+                self.assertEqual(skip_day['session_count'], 0)
+                self.assertEqual(skip_day['duration_sec'], 0.0)
+                self.assertEqual(skip_day['danmaku_only_count'], 1)
+                self.assertEqual(skip_day['danmaku_only_duration_sec'], 540.0)
+                self.assertEqual(skip_day['level'], 0)
             finally:
                 store.close()
 
