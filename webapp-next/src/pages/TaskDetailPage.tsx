@@ -223,9 +223,10 @@ export function TaskDetailPage() {
   const isRecording = st.running_status === 'recording';
   const isPost = isTaskPostprocessing(st);
   const isLive = room.live_status === 1;
-  const isSkipping = Boolean(st.skipping_current_live);
-  const isTitleFiltered = Boolean(st.title_filtered) && !isSkipping;
-  const canSkipLive = !isSkipping && (isLive || isRecording);
+  const isStopped = st.running_status === 'stopped' || !st.monitor_enabled;
+  const isSkipping = Boolean(st.skipping_current_live) && !isStopped && st.recorder_enabled;
+  const isTitleFiltered = Boolean(st.title_filtered) && !isSkipping && !isStopped && st.recorder_enabled;
+  const canSkipLive = !isSkipping && !isStopped && st.recorder_enabled && (isLive || isRecording);
   const customOutDir = roomOptions?.overrides.out_dir ?? null;
   const customRemux = roomOptions?.overrides.remux_to_mp4 ?? null;
 
@@ -318,8 +319,13 @@ export function TaskDetailPage() {
               type="button"
               disabled={busy}
               onClick={() => void handleResumeSkippedLive()}
-              className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors hover:bg-[var(--ok-soft)] disabled:opacity-50 sm:h-8 sm:min-h-0"
-              style={{ borderColor: 'var(--ok)', color: 'var(--ok)' }}
+              title="本場已跳過，下次開播／重推流自動恢復（點擊立即恢復錄製）"
+              className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors hover:brightness-110 disabled:opacity-50 sm:h-8 sm:min-h-0"
+              style={{
+                background: 'var(--warn-soft)',
+                borderColor: 'var(--warn)',
+                color: 'var(--warn)',
+              }}
             >
               <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
               恢復錄製

@@ -136,6 +136,14 @@ label:has(input[type="radio"]:not(:disabled)) {
   cursor: pointer;
 }
 
+button,
+a,
+summary,
+[role="button"],
+[role="switch"] {
+  -webkit-tap-highlight-color: transparent;
+}
+
 button:disabled,
 select:disabled,
 input:disabled {

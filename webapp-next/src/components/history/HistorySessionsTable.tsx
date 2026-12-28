@@ -699,7 +699,7 @@ export function HistorySessionsTable({
                     </div>
 
                     <div className="font-mono-num space-y-1 text-xs">
-                      <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                      <div className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
                         <span style={{ color: 'var(--text-primary)' }}>
                           {formatTimestamp(item.started_at)}
                         </span>
@@ -712,7 +712,7 @@ export function HistorySessionsTable({
                           最後存活 {formatTimestamp(item.last_heartbeat_at)}
                         </div>
                       )}
-                      <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                      <div className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
                         <span style={{ color: 'var(--text-primary)' }}>
                           下 {formatRate(item.avg_dl_rate)}
                           <span style={{ color: 'var(--text-muted)' }}>

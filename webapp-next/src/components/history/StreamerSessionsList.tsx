@@ -431,9 +431,9 @@ export function StreamerSessionsList({
                   </div>
 
                   {/* Mobile/tablet/narrow-desktop metrics row; unwrapped into fixed grid cols 3-6 on xl+ */}
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 xl:contents">
+                  <div className="grid w-full grid-cols-[auto_1fr_auto] gap-x-2 gap-y-2 xl:contents">
                     {/* Duration + Size */}
-                    <div className="font-mono-num text-xs xl:text-right">
+                    <div className="font-mono-num whitespace-nowrap text-left text-xs xl:text-right">
                       <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
                         {formatDuration(session.duration_sec)}
                       </div>
@@ -443,7 +443,7 @@ export function StreamerSessionsList({
                     </div>
 
                     {/* Interacting users + danmu */}
-                    <div className="font-mono-num text-xs xl:text-right">
+                    <div className="font-mono-num whitespace-nowrap text-center text-xs xl:text-right">
                       <div
                         className="inline-flex items-center gap-1 font-medium xl:justify-end"
                         style={{ color: 'var(--text-primary)' }}
@@ -461,7 +461,7 @@ export function StreamerSessionsList({
                     </div>
 
                     {/* Guard / SC / Gift summary (preserves 艦 / SC / 禮 order) */}
-                    <div className="font-mono-num text-xs xl:whitespace-nowrap xl:text-right">
+                    <div className="font-mono-num whitespace-nowrap text-right text-xs xl:text-right">
                       <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
                         {session.interacting_users != null || (session.guard_count ?? 0) > 0
                           ? `艦 ${(session.guard_count ?? 0).toLocaleString()}`
@@ -480,7 +480,7 @@ export function StreamerSessionsList({
 
                     {/* Total revenue summary (fixed slot: 3 aligned layers + muted empty track when unavailable) */}
                     <div
-                      className="font-mono-num min-w-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs xl:rounded-none xl:border-0 xl:border-l xl:border-[var(--border-subtle)] xl:bg-transparent xl:px-0 xl:py-0 xl:pl-4 xl:text-right"
+                      className="font-mono-num col-span-3 min-w-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs xl:col-span-1 xl:rounded-none xl:border-0 xl:border-l xl:border-[var(--border-subtle)] xl:bg-transparent xl:px-0 xl:py-0 xl:pl-4 xl:text-right"
                       title={revenueBreakdown}
                     >
                       <div className="flex items-baseline justify-between gap-2 xl:justify-end">
