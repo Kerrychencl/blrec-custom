@@ -158,7 +158,7 @@ export function SettingsPage() {
       <div className="grid min-w-0 gap-3 sm:gap-4 lg:grid-cols-[15rem_1fr]">
         <nav aria-label="設定分類" className="min-w-0">
           <ul
-            className="no-scrollbar m-0 flex snap-x snap-mandatory list-none gap-1 overflow-x-auto rounded-xl border p-1.5 lg:flex-col lg:p-2"
+            className="no-scrollbar m-0 flex snap-x snap-mandatory scroll-px-1.5 list-none gap-1 overflow-x-auto rounded-xl border p-1.5 lg:flex-col lg:p-2"
             style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
           >
             {CATEGORIES.map((cat) => {
@@ -170,11 +170,11 @@ export function SettingsPage() {
                     type="button"
                     aria-current={active ? 'page' : undefined}
                     onClick={() => setActiveCat(cat.key)}
-                    className="flex w-full shrink-0 snap-start items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2.5 text-left text-xs font-medium transition-colors sm:text-sm lg:py-2"
-                    style={{
-                      background: active ? 'var(--accent-soft)' : 'transparent',
-                      color: active ? 'var(--accent)' : 'var(--text-secondary)',
-                    }}
+                    className={`flex w-full shrink-0 snap-start items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2.5 text-left text-xs font-medium transition-colors sm:text-sm lg:py-2 ${
+                      active
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                    }`}
                   >
                     <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
                     <span className="whitespace-nowrap">{cat.label}</span>
