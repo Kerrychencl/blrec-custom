@@ -52,14 +52,23 @@ function formatDayDuration(seconds: number): string {
 }
 
 function formatCellTooltip(cell: GridCell): string {
-  if (!cell.data || cell.data.session_count <= 0) {
+  const recCount = cell.data?.session_count ?? 0;
+  const skipCount = cell.data?.danmaku_only_count ?? 0;
+  const skipDur = cell.data?.danmaku_only_duration_sec ?? 0;
+  if (!cell.data || (recCount <= 0 && skipCount <= 0)) {
     return `${cell.dateKey} · 無錄播紀錄`;
   }
-  const parts = [
-    cell.dateKey,
-    `${cell.data.session_count} 場錄播`,
-    `時長 ${formatDayDuration(cell.data.duration_sec)}`,
-  ];
+  const parts = [cell.dateKey];
+  if (recCount > 0) {
+    parts.push(`${recCount} 場錄播`);
+    parts.push(`時長 ${formatDayDuration(cell.data.duration_sec)}`);
+  }
+  if (skipCount > 0) {
+    parts.push(`跳過錄製 ${skipCount} 場（僅留彈幕）`);
+    if (recCount === 0 && skipDur > 0) {
+      parts.push(`時長 ${formatDayDuration(skipDur)}`);
+    }
+  }
   if (cell.data.danmu_count > 0) {
     parts.push(`${cell.data.danmu_count.toLocaleString()} 條彈幕`);
   }
@@ -235,7 +244,15 @@ export function StreamerCalendarHeatmap({
                         />
                       );
                     }
+                    const recCount = cell.data?.session_count ?? 0;
+                    const skipCount = cell.data?.danmaku_only_count ?? 0;
                     const lv = Math.max(0, Math.min(4, cell.data?.level ?? 0));
+                    const cellBg =
+                      recCount === 0 && skipCount > 0
+                        ? 'var(--warn)'
+                        : recCount > 0
+                          ? LEVEL_COLORS[lv]
+                          : LEVEL_COLORS[0];
                     const isActive = activeCell?.dateKey === cell.dateKey;
                     const tooltip = formatCellTooltip(cell);
                     return (
@@ -250,7 +267,7 @@ export function StreamerCalendarHeatmap({
                         }
                         className="h-3 w-3 cursor-pointer rounded-[2px] transition-opacity"
                         style={{
-                          background: LEVEL_COLORS[lv],
+                          background: cellBg,
                           outline: isActive ? '1.5px solid var(--text-primary)' : undefined,
                           outlineOffset: isActive ? '1px' : undefined,
                         }}
@@ -278,16 +295,24 @@ export function StreamerCalendarHeatmap({
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 select-none">
           <span className="text-[11px] opacity-70 md:hidden">可左右滑動檢視近 52 週</span>
-          <div className="flex items-center gap-1.5">
-          <span>無錄播</span>
-          {LEVEL_COLORS.map((color, idx) => (
+          <div className="flex items-center gap-1.5" title="僅留內部彈幕，未錄製影片">
             <span
-              key={idx}
-              title={LEVEL_TITLES[idx]}
+              title="僅留內部彈幕，未錄製影片"
               className="inline-block h-3 w-3 rounded-[2px]"
-              style={{ background: color }}
+              style={{ background: 'var(--warn)' }}
             />
-          ))}
+            <span>跳過錄製</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span>無錄播</span>
+            {LEVEL_COLORS.map((color, idx) => (
+              <span
+                key={idx}
+                title={LEVEL_TITLES[idx]}
+                className="inline-block h-3 w-3 rounded-[2px]"
+                style={{ background: color }}
+              />
+            ))}
             <span>4h+</span>
           </div>
         </div>

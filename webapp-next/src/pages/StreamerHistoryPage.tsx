@@ -535,7 +535,7 @@ export function StreamerHistoryPage() {
               {summary.interrupted_count}
             </span>
             {summary.cancelled_count > 0 ? ` · 手動停止 ${summary.cancelled_count}` : ''}
-            {(summary.danmaku_only_count ?? 0) > 0 ? ` · 未錄 ${summary.danmaku_only_count}` : ''}
+            {(summary.danmaku_only_count ?? 0) > 0 ? ` · 跳過錄製 ${summary.danmaku_only_count}` : ''}
           </div>
         </div>
 

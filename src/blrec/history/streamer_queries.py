@@ -482,8 +482,7 @@ def get_streamer_history(
     # Build 365-day calendar
     cal_buckets: Dict[str, Dict[str, Any]] = {}
     for r, date_str in calendar_rows:
-        if str(r['status'] or '') == 'danmaku_only':
-            continue
+        is_danmaku_only = str(r['status'] or '') == 'danmaku_only'
         bucket = cal_buckets.get(date_str)
         if bucket is None:
             bucket = {
@@ -491,10 +490,17 @@ def get_streamer_history(
                 'session_count': 0,
                 'duration_sec': 0.0,
                 'danmu_count': 0,
+                'danmaku_only_count': 0,
+                'danmaku_only_duration_sec': 0.0,
             }
             cal_buckets[date_str] = bucket
-        bucket['session_count'] += 1
-        bucket['duration_sec'] += max(0.0, float(r['duration_sec'] or 0.0))
+        row_dur = max(0.0, float(r['duration_sec'] or 0.0))
+        if is_danmaku_only:
+            bucket['danmaku_only_count'] += 1
+            bucket['danmaku_only_duration_sec'] += row_dur
+        else:
+            bucket['session_count'] += 1
+            bucket['duration_sec'] += row_dur
         (
             _int_u,
             _xml_cnt,
@@ -515,12 +521,15 @@ def get_streamer_history(
         b = cal_buckets[date_str]
         dur = round(float(b['duration_sec']), 3)
         cnt = int(b['session_count'])
+        skip_dur = round(float(b['danmaku_only_duration_sec']), 3)
         calendar.append(
             {
                 'date': date_str,
                 'session_count': cnt,
                 'duration_sec': dur,
                 'danmu_count': int(b['danmu_count']),
+                'danmaku_only_count': int(b['danmaku_only_count']),
+                'danmaku_only_duration_sec': skip_dur,
                 'level': _calendar_level(dur, cnt),
             }
         )
@@ -581,7 +590,7 @@ def get_streamer_history(
             'avg_interacting_users': avg_interacting_users,
             'total_unique_interacting_users': total_unique_interacting_users,
             'sessions_with_danmaku_xml': sessions_with_danmaku_xml,
-            'active_days_365': len(calendar),
+            'active_days_365': sum(1 for c in calendar if c['session_count'] > 0),
         },
         'calendar': calendar,
         'sessions': sessions,
