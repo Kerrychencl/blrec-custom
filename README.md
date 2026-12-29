@@ -46,7 +46,7 @@
 
 ## 快速開始（Windows 免安裝綠色版，推薦）
 
-支援 Windows 10+ 或 Windows Server 2016+，壓縮包已內建獨立 Python 執行環境與 `ffmpeg`。
+支援 Windows 10+ 或 Windows Server 2016+，壓縮包已內建獨立 Python 執行環境、`ffmpeg` 與 `ffprobe`（影片體檢點擊跳轉預覽所需之 `mpv` 為選用）。
 
 - **首次安裝**：
   1. 前往 [Releases](https://github.com/Kerrychencl/blrec-custom/releases) 下載 `blrec-custom-v3.9.1-win64.zip`。
@@ -77,6 +77,18 @@
 事前準備：`Python 3.8+`（建議 `3.10` 或 `3.11`）、`ffmpeg`、`ffprobe`。
 
 > 請勿直接執行 `pip install blrec`，該指令會安裝 PyPI 上的上游原版而非本客製版。
+
+### 外部工具依賴對照
+
+| 工具 | 是否必要 | 免安裝綠色版 | 對應功能說明 |
+| --- | --- | --- | --- |
+| `Python 3.8+` | 必要 | 已內建 | 核心程式與網頁後端（建議 `3.10` 或 `3.11`） |
+| `ffmpeg` | 必要 | 已內建 | 自動／手動無損轉 MP4、分段無損合併、封面轉 16:9 |
+| `ffprobe` | 必要 | 已內建 | 串流偵測、影片體檢、時長探測與分段相容性檢查（通常隨 `ffmpeg` 附帶） |
+| `mpv` | 選用 | 需另行安裝 | 僅用於「影片體檢」點擊異常時間點直接跳轉預覽；可透過 `BLREC_MPV_PATH` 指定路徑，未安裝不影響錄製與轉檔 |
+
+> 若從原始碼或 `.whl` 安裝且未將 `ffmpeg`／`ffprobe` 加入系統 `PATH`，自動轉檔、手動無損轉 MP4、分段無損合併與影片體檢都會無法運作。
+> 離線彈幕 XML 處理工具（轉網頁檢視樣式、裁切、平移）位於 [tools/danmaku](tools/danmaku/README.md)；本機右鍵彈幕檢視器（Edge 開啟＋MPV 跳轉）位於 [tools/danmaku-viewer](tools/danmaku-viewer/README.md)，均僅需 Python 標準函式庫。
 
 ```bash
 # 從 Releases 下載對應版本的 .whl 後安裝或升級
