@@ -7,7 +7,7 @@ import time
 import zlib
 from contextlib import suppress
 from enum import Enum, IntEnum
-from typing import Any, Dict, Final, List, Optional, Tuple, Union, cast
+from typing import Any, Callable, Dict, Final, List, Optional, Tuple, Union, cast
 
 import aiohttp
 import brotli
@@ -33,6 +33,12 @@ _LAST_CONNECT_TIME: float = 0.0
 _DEFAULT_DANMAKU_CONNECT_INTERVAL: Final[float] = 1.0
 _CONNECT_JITTER_MAX: Final[float] = 0.3
 
+_PRIORITY_CONNECT_RATE_LOCK: Optional[asyncio.Lock] = None
+_PRIORITY_CONNECT_RATE_LOOP: Optional[asyncio.AbstractEventLoop] = None
+_LAST_PRIORITY_CONNECT_TIME: float = 0.0
+_PRIORITY_CONNECT_INTERVAL: Final[float] = 0.4
+_PRIORITY_CONNECT_JITTER_MAX: Final[float] = 0.15
+
 
 def _get_danmaku_connect_interval() -> float:
     raw = os.environ.get('BLREC_DANMAKU_CONNECT_INTERVAL')
@@ -47,28 +53,46 @@ def _get_danmaku_connect_interval() -> float:
         return _DEFAULT_DANMAKU_CONNECT_INTERVAL
 
 
-async def _throttle_connect() -> None:
-    global _CONNECT_RATE_LOCK, _CONNECT_RATE_LOOP, _LAST_CONNECT_TIME
+async def _throttle_channel(
+    attr_prefix: str, interval: float, jitter_max: float
+) -> None:
+    loop = asyncio.get_running_loop()
+    lock_name = f'_{attr_prefix}_RATE_LOCK'
+    loop_name = f'_{attr_prefix}_RATE_LOOP'
+    time_name = f'_LAST_{attr_prefix}_TIME'
+    g = globals()
+    if g[lock_name] is None or loop is not g[loop_name]:
+        g[lock_name] = asyncio.Lock()
+        g[loop_name] = loop
+    async with g[lock_name]:
+        now = time.monotonic()
+        last_time = g[time_name]
+        if last_time > 0.0:
+            wait_sec = (last_time + interval + random.uniform(0.0, jitter_max)) - now
+            if wait_sec > 0.0:
+                await asyncio.sleep(wait_sec)
+        g[time_name] = time.monotonic()
+
+
+async def _throttle_connect(*, priority: bool = False) -> None:
     interval = _get_danmaku_connect_interval()
     if interval <= 0:
         return
-    loop = asyncio.get_running_loop()
-    if _CONNECT_RATE_LOCK is None or loop is not _CONNECT_RATE_LOOP:
-        _CONNECT_RATE_LOCK = asyncio.Lock()
-        _CONNECT_RATE_LOOP = loop
-    async with _CONNECT_RATE_LOCK:
-        now = time.monotonic()
-        if _LAST_CONNECT_TIME > 0.0:
-            wait_sec = (_LAST_CONNECT_TIME + interval + random.uniform(0.0, _CONNECT_JITTER_MAX)) - now
-            if wait_sec > 0.0:
-                await asyncio.sleep(wait_sec)
-        _LAST_CONNECT_TIME = time.monotonic()
+    if priority:
+        await _throttle_channel(
+            'PRIORITY_CONNECT',
+            min(interval, _PRIORITY_CONNECT_INTERVAL),
+            _PRIORITY_CONNECT_JITTER_MAX,
+        )
+    else:
+        await _throttle_channel('CONNECT', interval, _CONNECT_JITTER_MAX)
 
 
 class DanmakuListener(EventListener):
     async def on_client_connected(self) -> None: ...
     async def on_client_disconnected(self) -> None: ...
     async def on_client_reconnected(self) -> None: ...
+    async def on_client_host_switched(self, host: str) -> None: ...
     async def on_danmaku_received(self, danmu: Danmaku) -> None: ...
     async def on_error_occurred(self, error: Exception) -> None: ...
 
@@ -76,6 +100,11 @@ class DanmakuListener(EventListener):
 class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
     _HEARTBEAT_INTERVAL: Final[int] = 30
     _RISK_CONTROL_COOLDOWN_SEC: Final[float] = 300.0
+    _CONNECT_TIMEOUT_SEC: Final[float] = 5.0
+    _FALLBACK_HOST: Final[str] = 'broadcastlv.chat.bilibili.com'
+    _FALLBACK_RECOVERY_DELAYS_SEC: Final[Tuple[float, ...]] = (900.0, 1800.0, 3600.0)
+    _FALLBACK_RECOVERY_JITTER_SEC: Final[float] = 60.0
+    _FALLBACK_PROBE_TIMEOUT_SEC: Final[float] = 5.0
 
     def __init__(
         self,
@@ -86,6 +115,10 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
         *,
         max_retries: int = 60,
         headers: Optional[Dict[str, str]] = None,
+        pinned_host: Optional[str] = None,
+        token_provider: Optional[Callable[[], str]] = None,
+        silent_errors: bool = False,
+        priority: bool = False,
     ) -> None:
         super().__init__()
         self._logger_context = {'room_id': room_id}
@@ -110,6 +143,14 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
         self._ws: Optional[aiohttp.ClientWebSocketResponse] = None
         self._heartbeat_task: Optional[asyncio.Task[Any]] = None
         self._message_loop_task: Optional[asyncio.Task[Any]] = None
+        self._pinned_host: Optional[str] = pinned_host.strip().lower() if pinned_host else None
+        self._token_provider: Optional[Callable[[], str]] = token_provider
+        self._silent_errors: bool = silent_errors
+        self._priority: bool = priority
+        self._connected_host: Optional[str] = None
+        self._fallback_recovery_task: Optional[asyncio.Task[Any]] = None
+        self._fallback_recovery_attempt: int = 0
+        self._failed_auth_token: Optional[str] = None
 
         self._protover: int = WS.BODY_PROTOCOL_VERSION_BROTLI
         if ver := os.environ.get('BLREC_DANMAKU_PROTOCOL_VERSION'):
@@ -125,6 +166,21 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
         self._logger.debug(f'protover: {self._protover}')
 
     @property
+    def is_connected(self) -> bool:
+        return self._ws is not None and not self._ws.closed
+
+    @property
+    def connected_host(self) -> Optional[str]:
+        return self._connected_host
+
+    @property
+    def danmu_token(self) -> str:
+        return str(self._danmu_info.get('token') or '')
+
+    def set_priority(self, active: bool) -> None:
+        self._priority = bool(active)
+
+    @property
     def headers(self) -> Dict[str, str]:
         return self._headers
 
@@ -138,9 +194,14 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
     async def _do_start(self) -> None:
         self._stop_event.clear()
         self._risk_control_until = 0.0
-        await self._update_danmu_info(allow_cooldown=False)
-        if self._risk_control_until <= time.monotonic():
-            await self._connect(allow_cooldown=False)
+        self._failed_auth_token = None
+        if self._pinned_host:
+            if not await self._connect_pinned():
+                self._retry_count = 1
+        else:
+            await self._update_danmu_info(allow_cooldown=False)
+            if self._risk_control_until <= time.monotonic():
+                await self._connect(allow_cooldown=False)
         self._message_loop_task = asyncio.create_task(self._message_loop())
         self._message_loop_task.add_done_callback(exception_callback)
         self._logger.debug('Created message loop')
@@ -148,6 +209,7 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
 
     async def _do_stop(self) -> None:
         self._stop_event.set()
+        await self._cancel_task('_fallback_recovery_task')
         await self._cancel_task('_message_loop_task')
         self._logger.debug('Terminated message loop')
         await self._disconnect()
@@ -166,35 +228,89 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
                 return
             self._logger.debug('Reconnecting...')
             await self._disconnect()
+            if self._pinned_host:
+                if await self._connect_pinned():
+                    await self._emit('client_reconnected')
+                return
             await self._connect()
             await self._emit('client_reconnected')
 
-    @retry(
-        wait=wait_exponential(multiplier=0.1, max=10),
-        retry=retry_if_exception_type((asyncio.TimeoutError, aiohttp.ClientError, ConnectionError)),
-    )
-    async def _connect(self, *, allow_cooldown: bool = True) -> None:
+    def _refresh_pinned_danmu_info(self) -> None:
+        token = ''
+        if self._token_provider is not None:
+            with suppress(Exception):
+                token = str(self._token_provider() or '')
+        self._danmu_info = {
+            'token': token,
+            'host_list': [
+                {'host': self._pinned_host, 'port': 2243, 'wss_port': 443, 'ws_port': 2244}
+            ],
+        }
+        self._host_index = 0
+
+    async def _connect_once(self, *, allow_cooldown: bool = True) -> None:
         self._logger.debug('Connecting to server...')
-        await _throttle_connect()
+        await _throttle_connect(priority=self._priority)
         if self.stopped:
             return
+        host_info = self._danmu_info['host_list'][self._host_index]
+        host = str(host_info['host']).lower()
         try:
             await self._connect_websocket()
             await self._send_auth()
             await self._handle_auth_reply(await self._recieve_auth_reply())
         except Exception:
             await self._close_websocket()
+            self._connected_host = None
             if self.stopped:
                 return
-            self._host_index += 1
-            if self._host_index >= len(self._danmu_info['host_list']):
-                self._host_index = 0
-                await self._update_danmu_info(allow_cooldown=allow_cooldown)
+            if not self._pinned_host:
+                self._host_index += 1
+                if self._host_index >= len(self._danmu_info['host_list']):
+                    self._host_index = 0
+                    await self._update_danmu_info(allow_cooldown=allow_cooldown)
             raise
         else:
             self._connected_at = time.monotonic()
+            self._connected_host = host
+            if host != self._FALLBACK_HOST:
+                self._fallback_recovery_attempt = 0
             self._logger.debug('Connected to server')
             await self._emit('client_connected')
+            if not self._pinned_host and self._connected_host == self._FALLBACK_HOST:
+                self._schedule_fallback_recovery()
+
+    @retry(
+        wait=wait_exponential(multiplier=0.1, max=10),
+        retry=retry_if_exception_type((asyncio.TimeoutError, aiohttp.ClientError, ConnectionError)),
+    )
+    async def _connect(self, *, allow_cooldown: bool = True) -> None:
+        if self.stopped:
+            return
+        await self._connect_once(allow_cooldown=allow_cooldown)
+
+    async def _connect_pinned(self) -> bool:
+        if self.stopped:
+            return False
+        self._refresh_pinned_danmu_info()
+        current_token = str(self._danmu_info.get('token') or '')
+        if self._failed_auth_token is not None and current_token == self._failed_auth_token:
+            return False
+        try:
+            await self._connect_once(allow_cooldown=False)
+        except DanmakuClientAuthError as exc:
+            self._failed_auth_token = current_token
+            self._logger.debug(
+                f'Pinned danmaku client auth failed (waiting for token refresh): {repr(exc)}'
+            )
+            return False
+        except Exception as exc:
+            self._logger.debug(f'Pinned danmaku client failed to connect: {repr(exc)}')
+            return False
+        else:
+            self._failed_auth_token = None
+            self._reset_retry()
+            return True
 
     async def _connect_websocket(self) -> None:
         host_info = self._danmu_info['host_list'][self._host_index]
@@ -203,22 +319,28 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
         ws_timeout_cls = getattr(aiohttp, 'ClientWSTimeout', None)
         ws_timeout: Any = ws_timeout_cls(ws_close=1) if ws_timeout_cls is not None else 5
         try:
-            self._ws = await self.session.ws_connect(url, timeout=ws_timeout, headers=self.headers)
+            self._ws = await asyncio.wait_for(
+                self.session.ws_connect(url, timeout=ws_timeout, headers=self.headers),
+                timeout=self._CONNECT_TIMEOUT_SEC,
+            )
         except Exception as exc:
             self._logger.debug(f'Failed to connect WebSocket: {repr(exc)}')
             raise
         self._logger.debug('Connected WebSocket')
 
-    async def _send_auth(self) -> None:
-        auth_msg = json.dumps({
+    def _build_auth_msg(self, token: str) -> str:
+        return json.dumps({
             'uid': self._uid,
             'roomid': self._room_id,
             'protover': self._protover,
             'buvid': self._buvid,
             'platform': 'web',
             'type': 2,
-            'key': self._danmu_info['token'],
+            'key': token,
         })
+
+    async def _send_auth(self) -> None:
+        auth_msg = self._build_auth_msg(self._danmu_info['token'])
         self._logger.debug('Sending user authentication...')
         try:
             assert self._ws is not None
@@ -311,9 +433,160 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
             with suppress(asyncio.CancelledError):
                 await task
 
+    def _schedule_fallback_recovery(self) -> None:
+        if self._pinned_host or self.stopped:
+            return
+        if self._fallback_recovery_task is not None and not self._fallback_recovery_task.done():
+            return
+        self._fallback_recovery_task = asyncio.create_task(self._fallback_recovery_loop())
+        self._fallback_recovery_task.add_done_callback(exception_callback)
+
+    @async_task_with_logger_context
+    async def _fallback_recovery_loop(self) -> None:
+        try:
+            while not self.stopped and self._connected_host == self._FALLBACK_HOST:
+                idx = min(self._fallback_recovery_attempt, len(self._FALLBACK_RECOVERY_DELAYS_SEC) - 1)
+                base_delay = self._FALLBACK_RECOVERY_DELAYS_SEC[idx]
+                jitter = random.uniform(0.0, self._FALLBACK_RECOVERY_JITTER_SEC)
+                await self._interruptible_sleep(base_delay + jitter)
+                if self.stopped or self._connected_host != self._FALLBACK_HOST:
+                    return
+                if await self._try_recover_from_fallback():
+                    return
+                if self._fallback_recovery_attempt < len(self._FALLBACK_RECOVERY_DELAYS_SEC) - 1:
+                    self._fallback_recovery_attempt += 1
+        finally:
+            if self._fallback_recovery_task is asyncio.current_task():
+                self._fallback_recovery_task = None
+
+    async def _probe_primary_connection(
+        self, host_info: Dict[str, Any], token: str
+    ) -> Optional[aiohttp.ClientWebSocketResponse]:
+        url = f"wss://{host_info['host']}:{host_info['wss_port']}/sub"
+        ws_timeout_cls = getattr(aiohttp, 'ClientWSTimeout', None)
+        ws_timeout: Any = ws_timeout_cls(ws_close=1) if ws_timeout_cls is not None else 5
+        probe_ws: Optional[aiohttp.ClientWebSocketResponse] = None
+        try:
+            probe_ws = await asyncio.wait_for(
+                self.session.ws_connect(url, timeout=ws_timeout, headers=self.headers),
+                timeout=self._FALLBACK_PROBE_TIMEOUT_SEC,
+            )
+            auth_msg = self._build_auth_msg(token)
+            await probe_ws.send_bytes(Frame.encode(WS.OP_USER_AUTHENTICATION, auth_msg))
+            reply = await probe_ws.receive(timeout=self._FALLBACK_PROBE_TIMEOUT_SEC)
+            if reply.type != aiohttp.WSMsgType.BINARY:
+                raise aiohttp.ClientError(reply)
+            op, msg = Frame.decode(reply.data)
+            if op != WS.OP_CONNECT_SUCCESS:
+                raise DanmakuClientAuthError(f'Unexpected op: {op}')
+            code = cast(int, json.loads(cast(str, msg))['code'])
+            if code != WS.AUTH_OK:
+                raise DanmakuClientAuthError(f'Probe auth failed: {code}')
+            return probe_ws
+        except BaseException as exc:
+            if probe_ws is not None:
+                with suppress(BaseException):
+                    await probe_ws.close()
+            if not isinstance(exc, Exception):
+                raise
+            self._logger.debug(f'Fallback recovery probe failed for {url}: {repr(exc)}')
+            return None
+
+    async def _try_recover_from_fallback(self) -> bool:
+        if self.stopped or self._pinned_host or self._connected_host != self._FALLBACK_HOST:
+            return False
+        if self._risk_control_until > time.monotonic():
+            return False
+
+        api: Union[WebApi, AppApi] = self.webapi if self._api_platform == 'web' else self.appapi
+        try:
+            new_info = await api.get_danmu_info(self._room_id)
+        except ApiRequestError as exc:
+            if exc.code == -352:
+                self._fallback_recovery_attempt = len(self._FALLBACK_RECOVERY_DELAYS_SEC) - 1
+                self._logger.warning(
+                    'Hit Bilibili -352 risk control during fallback recovery probe; '
+                    'backing off to 60 minutes without altering active fallback connection'
+                )
+                return False
+            self._logger.debug(f'Fallback recovery get_danmu_info failed: {repr(exc)}')
+            return False
+        except Exception as exc:
+            self._logger.debug(f'Fallback recovery get_danmu_info failed: {repr(exc)}')
+            return False
+
+        host_list = new_info.get('host_list') or []
+        candidates: List[Tuple[int, Dict[str, Any], str]] = []
+        for idx, info in enumerate(host_list):
+            host_name = str(info.get('host') or '').lower()
+            if host_name and host_name != self._FALLBACK_HOST:
+                candidates.append((idx, info, host_name))
+        if not candidates:
+            return False
+
+        token = str(new_info.get('token') or '')
+        probe_ws: Optional[aiohttp.ClientWebSocketResponse] = None
+        probe_host = ''
+        probe_idx = 0
+        for idx, host_info, host_name in candidates:
+            if self.stopped or self._connected_host != self._FALLBACK_HOST:
+                return False
+            await _throttle_connect(priority=False)
+            if self.stopped or self._connected_host != self._FALLBACK_HOST:
+                return False
+            ws_candidate = await self._probe_primary_connection(host_info, token)
+            if ws_candidate is not None:
+                probe_ws = ws_candidate
+                probe_host = host_name
+                probe_idx = idx
+                break
+
+        if probe_ws is None:
+            return False
+
+        old_ws: Optional[aiohttp.ClientWebSocketResponse] = None
+        old_hb: Optional[asyncio.Task[Any]] = None
+        swapped = False
+        try:
+            async with self._reconnect_lock:
+                if self.stopped or self._connected_host != self._FALLBACK_HOST:
+                    return False
+                old_host = self._connected_host
+                old_ws = self._ws
+                old_hb = self._heartbeat_task
+                self._danmu_info = new_info
+                self._host_index = probe_idx
+                self._connected_host = probe_host
+                self._connected_at = time.monotonic()
+                self._ws = probe_ws
+                self._fallback_recovery_attempt = 0
+                self._reset_retry()
+                swapped = True
+                if old_hb is not None:
+                    old_hb.cancel()
+                self._heartbeat_task = asyncio.create_task(self._send_heartbeat())
+                self._heartbeat_task.add_done_callback(exception_callback)
+                self._logger.info(f'Switched danmaku client back from {old_host} to {probe_host}')
+        finally:
+            if not swapped:
+                with suppress(BaseException):
+                    await probe_ws.close()
+
+        if old_ws is not None:
+            with suppress(BaseException):
+                await old_ws.close()
+        if old_hb is not None:
+            with suppress(asyncio.CancelledError):
+                await old_hb
+        if not self.stopped:
+            await self._emit('client_host_switched', probe_host)
+        return True
+
     async def _disconnect(self) -> None:
+        await self._cancel_task('_fallback_recovery_task')
         await self._cancel_task('_heartbeat_task')
         await self._close_websocket()
+        self._connected_host = None
         self._logger.debug('Disconnected from server')
         await self._emit('client_disconnected')
 
@@ -334,7 +607,12 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
             try:
                 await ws.send_bytes(data)
             except Exception as exc:
-                self._logger.warning(f'Failed to send heartbeat: {repr(exc)}')
+                if ws is not self._ws or self.stopped:
+                    break
+                if self._silent_errors:
+                    self._logger.debug(f'Failed to send heartbeat: {repr(exc)}')
+                else:
+                    self._logger.warning(f'Failed to send heartbeat: {repr(exc)}')
                 await self._emit('error_occurred', exc)
                 await self._close_websocket()
                 if (self._message_loop_task is None or self._message_loop_task.done()) and not self.stopped:
@@ -345,6 +623,23 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
     @async_task_with_logger_context
     async def _message_loop(self) -> None:
         while not self.stopped:
+            if self._pinned_host and self._ws is None:
+                current_token = ''
+                if self._token_provider is not None:
+                    with suppress(Exception):
+                        current_token = str(self._token_provider() or '')
+                if self._failed_auth_token is not None and current_token == self._failed_auth_token:
+                    await self._interruptible_sleep(60.0)
+                    continue
+                delay = min(60.0, float(2 ** min(self._retry_count, 6))) if self._retry_count > 0 else 0.0
+                if delay > 0.0:
+                    await self._interruptible_sleep(delay)
+                    if self.stopped:
+                        return
+                if await self._connect_pinned():
+                    continue
+                self._retry_count += 1
+                continue
             if self._risk_control_until > 0.0:
                 remaining = self._risk_control_until - time.monotonic()
                 if remaining > 0.0:
@@ -379,15 +674,21 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
                 return []
             ws = self._ws
             if ws is None:
+                if self._pinned_host:
+                    return []
                 await self._handle_receive_error(ConnectionError('WebSocket is closed'))
                 continue
             try:
                 wsmsg = await ws.receive(timeout=self._HEARTBEAT_INTERVAL * 2)
             except Exception as e:
+                if ws is not self._ws:
+                    continue
                 await self._handle_receive_error(e)
             else:
                 if self.stopped:
                     return []
+                if ws is not self._ws:
+                    continue
                 if wsmsg.type == aiohttp.WSMsgType.BINARY:
                     if result := await self._handle_data(wsmsg.data):
                         return result
@@ -417,8 +718,15 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
     async def _handle_receive_error(self, exc: Exception) -> None:
         if self.stopped:
             return
-        self._logger.warning(f'Failed to receive message: {repr(exc)}')
+        if self._silent_errors:
+            self._logger.debug(f'Failed to receive message: {repr(exc)}')
+        else:
+            self._logger.warning(f'Failed to receive message: {repr(exc)}')
         await self._emit('error_occurred', exc)
+        if self._pinned_host:
+            await self._disconnect()
+            self._retry_count += 1
+            return
         await self._retry()
 
     def _reset_retry(self) -> None:
