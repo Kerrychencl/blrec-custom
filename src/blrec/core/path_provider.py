@@ -15,6 +15,7 @@ __all__ = ('PathProvider',)
 _OPENCC_LOCK = threading.Lock()
 _OPENCC_CONVERTER: Optional[Any] = None
 _OPENCC_UNAVAILABLE: bool = False
+_S2TW_OVERRIDES: Tuple[Tuple[str, str], ...] = (('法裡達', '法里達'),)
 
 
 def _get_s2tw_converter() -> Optional[Any]:
@@ -48,9 +49,12 @@ def _convert_to_tw(text: str) -> str:
     if converter is None:
         return text
     try:
-        return str(converter.convert(text))
+        converted = str(converter.convert(text))
     except Exception:
         return text
+    for wrong, right in _S2TW_OVERRIDES:
+        converted = converted.replace(wrong, right)
+    return converted
 
 
 class PathProvider(AsyncCooperationMixin):
