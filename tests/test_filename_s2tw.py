@@ -151,6 +151,32 @@ class TestFilenameS2TW(unittest.IsolatedAsyncioTestCase):
         self.assertIn('头发护理与软件视频教程', out_path)
         self.assertTrue(path_provider_mod._OPENCC_UNAVAILABLE)
 
+    async def test_s2tw_overrides_farida_without_breaking_common_li(self) -> None:
+        if importlib.util.find_spec('opencc') is None:
+            self.skipTest('opencc-python-reimplemented is not installed in this environment')
+
+        path_provider_mod._OPENCC_CONVERTER = None
+        path_provider_mod._OPENCC_UNAVAILABLE = False
+
+        self.assertEqual(_convert_to_tw('法里达'), '法里達')
+        self.assertEqual(_convert_to_tw('法里达的歌回'), '法里達的歌回')
+        self.assertEqual(_convert_to_tw('家里'), '家裡')
+
+        live = _make_live(
+            uname='法里达',
+            title='法里达的歌回在家里',
+            area_name='虚拟日常',
+            parent_area_name='虚拟主播',
+        )
+        template = '{roomid} - {uname}/{title}'
+        with tempfile.TemporaryDirectory() as tmpdir:
+            provider = PathProvider(live, tmpdir, template, convert_filename_to_tw=True)
+            out_path = provider._make_path(1700000000)
+
+        self.assertIn('法里達', out_path)
+        self.assertIn('法里達的歌回在家裡', out_path)
+        self.assertNotIn('法裡達', out_path)
+
 
 if __name__ == '__main__':
     unittest.main()
