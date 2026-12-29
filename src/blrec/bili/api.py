@@ -237,6 +237,18 @@ class WebApi(BaseApi):
             self.base_live_api_urls, '/xlive/web-room/v1/index/getDanmuInfo', with_wbi=True, params={'id': room_id}
         ))['data']
 
+    async def get_danmaku_history(self, room_id: int) -> ResponseData:
+        res = await self._get_json(
+            self.base_live_api_urls, '/xlive/web-room/v1/dM/gethistory', params={'roomid': room_id}
+        )
+        return res.get('data') or {}
+
+    async def get_super_chat_list(self, room_id: int) -> ResponseData:
+        res = await self._get_json(
+            self.base_live_api_urls, '/av/v1/SuperChat/getMessageList', params={'room_id': room_id}
+        )
+        return res.get('data') or {}
+
     async def get_nav(self) -> ResponseData:
         return await self._get_json(self.base_api_urls, '/x/web-interface/nav', check_response=False)
 
