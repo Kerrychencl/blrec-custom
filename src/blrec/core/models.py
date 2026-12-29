@@ -1,10 +1,31 @@
 import base64
 import time
-from typing import Dict, List, Literal, Tuple
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import attr
 
 from blrec.bili.typing import Danmaku
+
+_CST_TZ = timezone(timedelta(hours=8))
+
+
+def _parse_history_ts_ms(item: Dict[str, Any]) -> Optional[int]:
+    check_info = item.get('check_info')
+    if isinstance(check_info, dict):
+        ts_val = check_info.get('ts')
+        if isinstance(ts_val, (int, float)) and not isinstance(ts_val, bool) and ts_val >= 1_000_000_000:
+            if ts_val < 10_000_000_000:
+                return int(ts_val * 1000)
+            return int(ts_val)
+    timeline = item.get('timeline')
+    if isinstance(timeline, str) and timeline.strip():
+        try:
+            dt = datetime.strptime(timeline.strip(), '%Y-%m-%d %H:%M:%S').replace(tzinfo=_CST_TZ)
+            return int(dt.timestamp() * 1000)
+        except ValueError:
+            pass
+    return None
 
 
 def _read_pb_varint(buf: bytes, pos: int) -> Tuple[int, int]:
@@ -83,6 +104,38 @@ class DanmuMsg:
             uid=int(info[2][0]),
             uname=info[2][1],
             text=info[1],
+        )
+
+    @staticmethod
+    def from_history(item: Dict[str, Any]) -> Optional['DanmuMsg']:
+        if not isinstance(item, dict):
+            return None
+        text = item.get('text')
+        if not isinstance(text, str) or not text:
+            return None
+        date_ms = _parse_history_ts_ms(item)
+        if date_ms is None:
+            return None
+        try:
+            uid = int(item.get('uid') or 0)
+        except (TypeError, ValueError):
+            uid = 0
+        uname = str(item.get('nickname') or '')
+        try:
+            mode = int(item.get('mode') or 1)
+        except (TypeError, ValueError):
+            mode = 1
+        return DanmuMsg(
+            mode=mode,
+            size=25,
+            color=16777215,
+            date=date_ms,
+            dmid=0,
+            pool=0,
+            uid_hash='',
+            uid=uid,
+            uname=uname,
+            text=text,
         )
 
 
@@ -326,4 +379,73 @@ class SuperChatMsg:
             uid=int(data['uid']),
             uname=data['user_info']['uname'],
             timestamp=int(data['ts']),
+        )
+
+    @staticmethod
+    def from_message_list(item: Dict[str, Any]) -> Optional['SuperChatMsg']:
+        if not isinstance(item, dict):
+            return None
+        ts_raw = item.get('start_time')
+        if ts_raw is None or isinstance(ts_raw, bool):
+            return None
+        try:
+            start_time = int(ts_raw)
+        except (TypeError, ValueError):
+            return None
+        if start_time <= 0:
+            return None
+
+        duration: Optional[int] = None
+        end_raw = item.get('end_time')
+        if end_raw is not None and not isinstance(end_raw, bool):
+            try:
+                end_time = int(end_raw)
+                if end_time > start_time:
+                    duration = end_time - start_time
+            except (TypeError, ValueError):
+                pass
+        if duration is None:
+            try:
+                duration = int(item.get('time') or 0)
+            except (TypeError, ValueError):
+                duration = 0
+
+        gift = item.get('gift')
+        if not isinstance(gift, dict):
+            gift = {}
+        gift_name = str(gift.get('gift_name') or '醒目留言')
+        try:
+            count = int(gift.get('num') or 1)
+        except (TypeError, ValueError):
+            count = 1
+
+        user_info = item.get('user_info')
+        if not isinstance(user_info, dict):
+            user_info = {}
+        uname = str(user_info.get('uname') or '')
+
+        try:
+            price = int(item.get('price') or 0)
+        except (TypeError, ValueError):
+            price = 0
+        try:
+            rate = int(item.get('rate') or 1000)
+        except (TypeError, ValueError):
+            rate = 1000
+        try:
+            uid = int(item.get('uid') or 0)
+        except (TypeError, ValueError):
+            uid = 0
+        message = str(item.get('message') or '')
+
+        return SuperChatMsg(
+            gift_name=gift_name,
+            count=count,
+            price=price,
+            rate=rate,
+            time=duration,
+            message=message,
+            uid=uid,
+            uname=uname,
+            timestamp=start_time,
         )
