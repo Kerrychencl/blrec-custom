@@ -31,12 +31,20 @@ import type {
   StreamerHistorySession,
 } from '../../types/api';
 import {
+  formatGuardCountDetail,
+  formatGuardCountSummary,
+  formatRevenueBreakdown,
   formatRmb,
+  getActiveGuardTiers,
+  getGuardMultiMonthBadge,
   getPostprocessBadge,
   getSessionStatusBadge,
+  getSortedRevenueSegments,
   normalizePathKey,
   STATUS_OPTIONS,
+  type GuardTierFields,
 } from './historyHelpers';
+import { GuardRevenueItems } from './GuardRevenueItems';
 import { RemuxFileButton } from './RemuxFileButton';
 import { useInlineRemux } from './useInlineRemux';
 
@@ -68,7 +76,7 @@ function formatWallTime(epochSeconds: number): string {
 }
 
 const SESSION_ROW_GRID_CLASS =
-  'xl:grid-cols-[128px_minmax(0,1fr)_88px_112px_144px_208px_24px] xl:gap-4';
+  'xl:grid-cols-[128px_minmax(0,1fr)_88px_112px_188px_208px_24px] xl:gap-4';
 
 function formatCompactAmount(yuan: number): string {
   if (!Number.isFinite(yuan) || yuan <= 0) return '0';
@@ -77,34 +85,6 @@ function formatCompactAmount(yuan: number): string {
     return Math.round(rounded).toLocaleString('en-US', { maximumFractionDigits: 0 });
   }
   return rounded.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-}
-
-interface RevenueSegment {
-  key: 'sc' | 'guard' | 'gift';
-  label: string;
-  amount: number;
-  color: string;
-}
-
-function getSortedRevenueSegments(
-  guard: number | null | undefined,
-  sc: number | null | undefined,
-  gift: number | null | undefined
-): RevenueSegment[] {
-  const raw: RevenueSegment[] = [
-    { key: 'sc', label: 'SC', amount: Number(sc ?? 0), color: 'var(--accent)' },
-    { key: 'guard', label: '艦', amount: Number(guard ?? 0), color: 'var(--live)' },
-    { key: 'gift', label: '禮', amount: Number(gift ?? 0), color: 'var(--ok)' },
-  ];
-  return raw.filter((item) => Number.isFinite(item.amount) && item.amount > 0).sort((a, b) => b.amount - a.amount);
-}
-
-function formatRevenueBreakdown(
-  guard: number | null | undefined,
-  sc: number | null | undefined,
-  gift: number | null | undefined
-): string {
-  return `艦 ${formatRmb(guard ?? 0)} · SC ${formatRmb(sc ?? 0)} · 禮 ${formatRmb(gift ?? 0)}`;
 }
 
 function inferFileKind(path: string): { kind: 'video' | 'danmaku' | 'cover'; label: string } {
@@ -330,9 +310,44 @@ export function StreamerSessionsList({
             const guardRevenue = detail?.guard_revenue_yuan ?? session.guard_revenue_yuan;
             const scRevenue = detail?.sc_revenue_yuan ?? session.sc_revenue_yuan;
             const giftRevenue = detail?.gift_revenue_yuan ?? session.gift_revenue_yuan;
+            const guardTierSource: GuardTierFields = {
+              guard_count: session.guard_count,
+              guard_revenue_yuan: guardRevenue,
+              guard_governor_count: detail?.guard_governor_count ?? session.guard_governor_count,
+              guard_admiral_count: detail?.guard_admiral_count ?? session.guard_admiral_count,
+              guard_captain_count: detail?.guard_captain_count ?? session.guard_captain_count,
+              guard_governor_revenue_yuan:
+                detail?.guard_governor_revenue_yuan ?? session.guard_governor_revenue_yuan,
+              guard_admiral_revenue_yuan:
+                detail?.guard_admiral_revenue_yuan ?? session.guard_admiral_revenue_yuan,
+              guard_captain_revenue_yuan:
+                detail?.guard_captain_revenue_yuan ?? session.guard_captain_revenue_yuan,
+              guard_months: detail?.guard_months ?? session.guard_months,
+              guard_has_annual: detail?.guard_has_annual ?? session.guard_has_annual,
+              guard_governor_months:
+                detail?.guard_governor_months ?? session.guard_governor_months,
+              guard_admiral_months:
+                detail?.guard_admiral_months ?? session.guard_admiral_months,
+              guard_captain_months:
+                detail?.guard_captain_months ?? session.guard_captain_months,
+              guard_governor_has_annual:
+                detail?.guard_governor_has_annual ?? session.guard_governor_has_annual,
+              guard_admiral_has_annual:
+                detail?.guard_admiral_has_annual ?? session.guard_admiral_has_annual,
+              guard_captain_has_annual:
+                detail?.guard_captain_has_annual ?? session.guard_captain_has_annual,
+              guard_governor_annual_count:
+                detail?.guard_governor_annual_count ?? session.guard_governor_annual_count,
+              guard_admiral_annual_count:
+                detail?.guard_admiral_annual_count ?? session.guard_admiral_annual_count,
+              guard_captain_annual_count:
+                detail?.guard_captain_annual_count ?? session.guard_captain_annual_count,
+            };
+            const activeGuardTiers = getActiveGuardTiers(guardTierSource);
+            const guardMultiMonth = getGuardMultiMonthBadge(guardTierSource);
             const revenueBreakdown =
               totalRevenue != null
-                ? formatRevenueBreakdown(guardRevenue, scRevenue, giftRevenue)
+                ? formatRevenueBreakdown(guardTierSource, guardRevenue, scRevenue, giftRevenue)
                 : undefined;
             const revenueSegments = getSortedRevenueSegments(guardRevenue, scRevenue, giftRevenue);
             const revenueSegTotal = revenueSegments.reduce((sum, seg) => sum + seg.amount, 0);
@@ -461,13 +476,37 @@ export function StreamerSessionsList({
                     </div>
 
                     {/* Guard / SC / Gift summary (preserves 艦 / SC / 禮 order) */}
-                    <div className="font-mono-num whitespace-nowrap text-right text-xs xl:text-right">
-                      <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
-                        {session.interacting_users != null || (session.guard_count ?? 0) > 0
-                          ? `艦 ${(session.guard_count ?? 0).toLocaleString()}`
-                          : '—'}
+                    <div className="font-mono-num text-right text-xs xl:text-right">
+                      <div
+                        className="flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 font-medium"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {session.interacting_users != null || (session.guard_count ?? 0) > 0 ? (
+                          activeGuardTiers.length > 0 ? (
+                            activeGuardTiers.map((t, idx) => (
+                              <span key={t.key} className="inline-flex items-center whitespace-nowrap">
+                                {idx > 0 && <span className="mr-1">·</span>}
+                                <span title={t.tooltip}>
+                                  {t.label} {t.count.toLocaleString()}
+                                </span>
+                              </span>
+                            ))
+                          ) : (
+                            <span
+                              title={
+                                guardMultiMonth
+                                  ? `${guardMultiMonth.label} · ${guardMultiMonth.tooltip}`
+                                  : undefined
+                              }
+                            >
+                              {formatGuardCountSummary(guardTierSource)}
+                            </span>
+                          )
+                        ) : (
+                          '—'
+                        )}
                       </div>
-                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      <div className="whitespace-nowrap text-[11px]" style={{ color: 'var(--text-muted)' }}>
                         {session.interacting_users != null ||
                         (session.sc_count ?? 0) > 0 ||
                         (session.gift_count ?? 0) > 0
@@ -690,12 +729,12 @@ export function StreamerSessionsList({
                             </span>
                           </div>
                           <div className="flex items-center justify-between gap-2">
-                            <span style={{ color: 'var(--text-muted)' }}>上艦／禮物</span>
-                            <span className="font-mono-num font-semibold" style={{ color: 'var(--text-primary)' }}>
+                            <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>上艦／禮物</span>
+                            <span className="font-mono-num min-w-0 text-right font-semibold" style={{ color: 'var(--text-primary)' }}>
                               {session.interacting_users != null ||
                               (session.guard_count ?? 0) > 0 ||
                               (session.gift_count ?? 0) > 0
-                                ? `${(session.guard_count ?? 0).toLocaleString()} 艦 / ${(session.gift_count ?? 0).toLocaleString()} 禮`
+                                ? `${formatGuardCountDetail(guardTierSource)} / ${(session.gift_count ?? 0).toLocaleString()} 禮`
                                 : '—'}
                             </span>
                           </div>
@@ -724,7 +763,11 @@ export function StreamerSessionsList({
                                 className="font-mono-num mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px]"
                                 style={{ color: 'var(--text-secondary)' }}
                               >
-                                <span>上艦實付 {formatRmb(guardRevenue ?? 0)}</span>
+                                <GuardRevenueItems
+                                  tiers={activeGuardTiers}
+                                  multiMonth={guardMultiMonth}
+                                  guardRevenue={guardRevenue}
+                                />
                                 <span>SC {formatRmb(scRevenue ?? 0)}</span>
                                 <span>禮物 {formatRmb(giftRevenue ?? 0)}</span>
                               </div>
@@ -733,7 +776,7 @@ export function StreamerSessionsList({
                               className="mt-1 text-[11px]"
                               style={{ color: 'var(--text-muted)' }}
                             >
-                              依本場已錄彈幕統計（含人氣紅包與盲盒爆出價值，上艦優先採實付價）
+                              依實際送出禮物與盲盒爆出價值計算，不含未送出紅包；上艦優先採實付價
                             </div>
                           </div>
                         )}
@@ -979,7 +1022,7 @@ export function StreamerSessionsList({
                       ) : !detail || detail.files.length === 0 ? (
                         <div className="py-2" style={{ color: 'var(--text-muted)' }}>
                           {session.status === 'danmaku_only' || detail?.status === 'danmaku_only'
-                            ? '本場未錄製影片，僅保留內部彈幕封存與互動統計。'
+                            ? '本場已跳過錄影，僅保留內部彈幕封存與互動統計。'
                             : '此場次尚未記錄任何錄製檔案。'}
                         </div>
                       ) : (

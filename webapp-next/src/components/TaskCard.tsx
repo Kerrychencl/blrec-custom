@@ -149,6 +149,15 @@ export function TaskCard({
             >
               <span className="font-mono-num">#{room.room_id}</span>
               <span>{room.area_name || room.parent_area_name}</span>
+              {(isSkipping || isTitleFiltered) && isLive && (
+                <span
+                  className="font-mono-num"
+                  style={{ color: 'var(--text-secondary)' }}
+                  title="背景持續寫入內部彈幕檔"
+                >
+                  · 彈幕 {st.danmu_total.toLocaleString()} 條
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -157,11 +166,11 @@ export function TaskCard({
 
         {/* Footer: Recorder switch on left; Logs + Three-dots menu on right */}
         <div
-          className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5"
+          className="flex items-center justify-between gap-2 border-t pt-2.5"
           style={{ borderColor: isStopped ? 'var(--border-card-stopped)' : 'var(--border-subtle)' }}
         >
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1.5">
+          <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-hidden">
+            <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
               <button
                 type="button"
                 role="switch"
@@ -183,39 +192,71 @@ export function TaskCard({
             </div>
 
             {isSkipping ? (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onResumeSkippedLive(task)}
-                title="本場已跳過，下次開播／重推流自動恢復（點擊立即恢復錄製）"
-                className="flex h-8 items-center gap-1 rounded border px-2 text-xs font-semibold transition-colors hover:brightness-110 disabled:opacity-50 sm:h-6"
-                style={{
-                  background: 'var(--warn-soft)',
-                  borderColor: 'var(--warn)',
-                  color: 'var(--warn)',
-                }}
-              >
-                <RotateCcw aria-hidden="true" className="h-3 w-3" />
-                恢復錄製
-              </button>
-            ) : (
-              canSkipLive && (
+              <>
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => onRequestSkipLive(task)}
-                  title="跳過本場直播並刪除已錄半成品，下次開播自動恢復"
-                  className="flex h-8 items-center gap-1 rounded border px-2 text-xs font-medium transition-colors hover:bg-[var(--danger-soft)] disabled:opacity-50 sm:h-6"
-                  style={{ borderColor: 'var(--border-strong)', color: 'var(--danger)' }}
+                  onClick={() => onResumeSkippedLive(task)}
+                  title="本場已跳過，下次開播／重推流自動恢復（點擊立即恢復錄製）"
+                  className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded border px-2 text-xs font-semibold transition-colors hover:brightness-110 disabled:opacity-50 sm:h-6"
+                  style={{
+                    background: 'var(--warn-soft)',
+                    borderColor: 'var(--warn)',
+                    color: 'var(--warn)',
+                  }}
                 >
-                  <Ban aria-hidden="true" className="h-3 w-3" />
-                  本場不錄
+                  <RotateCcw aria-hidden="true" className="h-3 w-3" />
+                  恢復錄製
                 </button>
-              )
+                <span
+                  className="min-w-0 truncate rounded border px-1.5 py-0.5 text-[11px] font-semibold"
+                  style={{
+                    background: 'var(--warn-soft)',
+                    borderColor: 'rgba(245, 158, 11, 0.45)',
+                    color: 'var(--warn)',
+                  }}
+                  title="下次開播／重推流自動恢復"
+                >
+                  下次開播恢復
+                </span>
+              </>
+            ) : (
+              <>
+                {canSkipLive && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onRequestSkipLive(task)}
+                    title="跳過本場直播並刪除已錄半成品，下次開播自動恢復"
+                    className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded border px-2 text-xs font-medium transition-colors hover:bg-[var(--danger-soft)] disabled:opacity-50 sm:h-6"
+                    style={{ borderColor: 'var(--border-strong)', color: 'var(--danger)' }}
+                  >
+                    <Ban aria-hidden="true" className="h-3 w-3" />
+                    本場不錄
+                  </button>
+                )}
+                {isTitleFiltered && (
+                  <span
+                    className="min-w-0 truncate rounded border px-1.5 py-0.5 text-[11px] font-semibold"
+                    style={{
+                      background: 'var(--warn-soft)',
+                      borderColor: 'rgba(245, 158, 11, 0.45)',
+                      color: 'var(--warn)',
+                    }}
+                    title={
+                      st.matched_title_filter
+                        ? `因標題規則跳過・改標題後自動開始（命中：${st.matched_title_filter}）`
+                        : '因標題規則跳過・改標題後自動開始'
+                    }
+                  >
+                    標題規則跳過
+                  </span>
+                )}
+              </>
             )}
           </div>
 
-          <div className="flex items-center gap-0.5">
+          <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
               onClick={() => onViewLogs(room.room_id)}
@@ -397,7 +438,7 @@ export function TaskCard({
         className="flex flex-col gap-2 border-t px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:px-3.5"
         style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
       >
-        <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-start sm:gap-3">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-start sm:gap-3">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -416,7 +457,7 @@ export function TaskCard({
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {isRecording && (
               <button
                 type="button"
@@ -432,40 +473,67 @@ export function TaskCard({
             )}
 
             {isSkipping ? (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onResumeSkippedLive(task)}
-                title="本場已跳過，下次開播／重推流自動恢復（點擊立即恢復錄製）"
-                className="flex h-9 items-center gap-1 rounded border px-2.5 text-xs font-semibold transition-colors hover:brightness-110 disabled:opacity-50 sm:h-7 sm:px-2"
-                style={{
-                  background: 'var(--warn-soft)',
-                  borderColor: 'var(--warn)',
-                  color: 'var(--warn)',
-                }}
-              >
-                <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
-                恢復錄製
-              </button>
-            ) : (
-              canSkipLive && (
+              <>
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => onRequestSkipLive(task)}
-                  title="停止本場錄製並刪除半成品，下次開播自動恢復"
-                  className="flex h-9 items-center gap-1 rounded border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--danger-soft)] disabled:opacity-50 sm:h-7 sm:px-2"
-                  style={{ borderColor: 'var(--border-strong)', color: 'var(--danger)' }}
+                  onClick={() => onResumeSkippedLive(task)}
+                  title="本場已跳過，下次開播／重推流自動恢復（點擊立即恢復錄製）"
+                  className="flex h-9 items-center gap-1 rounded border px-2.5 text-xs font-semibold transition-colors hover:brightness-110 disabled:opacity-50 sm:h-7 sm:px-2"
+                  style={{
+                    background: 'var(--warn-soft)',
+                    borderColor: 'var(--warn)',
+                    color: 'var(--warn)',
+                  }}
                 >
-                  <Ban aria-hidden="true" className="h-3.5 w-3.5" />
-                  本場不錄
+                  <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
+                  恢復錄製
                 </button>
-              )
+                <span
+                  className="inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-semibold"
+                  style={{
+                    background: 'var(--warn-soft)',
+                    borderColor: 'rgba(245, 158, 11, 0.45)',
+                    color: 'var(--warn)',
+                  }}
+                >
+                  下次開播／重推流自動恢復
+                </span>
+              </>
+            ) : (
+              <>
+                {canSkipLive && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onRequestSkipLive(task)}
+                    title="停止本場錄製並刪除半成品，下次開播自動恢復"
+                    className="flex h-9 items-center gap-1 rounded border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--danger-soft)] disabled:opacity-50 sm:h-7 sm:px-2"
+                    style={{ borderColor: 'var(--border-strong)', color: 'var(--danger)' }}
+                  >
+                    <Ban aria-hidden="true" className="h-3.5 w-3.5" />
+                    本場不錄
+                  </button>
+                )}
+                {isTitleFiltered && (
+                  <span
+                    className="inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-semibold"
+                    style={{
+                      background: 'var(--warn-soft)',
+                      borderColor: 'rgba(245, 158, 11, 0.45)',
+                      color: 'var(--warn)',
+                    }}
+                    title={st.matched_title_filter ?? undefined}
+                  >
+                    因標題規則跳過・改標題後自動開始
+                  </span>
+                )}
+              </>
             )}
           </div>
         </div>
 
-        <div className="flex w-full items-center justify-between gap-1 border-t border-[var(--border-subtle)] pt-2 sm:w-auto sm:justify-end sm:border-t-0 sm:pt-0">
+        <div className="flex w-full shrink-0 items-center justify-between gap-1 border-t border-[var(--border-subtle)] pt-2 sm:w-auto sm:justify-end sm:border-t-0 sm:pt-0">
           <button
             type="button"
             onClick={() => onViewLogs(room.room_id)}

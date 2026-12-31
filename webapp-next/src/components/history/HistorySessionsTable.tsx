@@ -20,9 +20,11 @@ import type {
   PostprocessFailedItem,
 } from '../../types/api';
 import {
+  formatRevenueBreakdown,
   formatRmb,
   getPostprocessBadge,
   getSessionStatusBadge,
+  getSortedRevenueSegments,
   STATUS_OPTIONS,
 } from './historyHelpers';
 
@@ -33,36 +35,6 @@ function formatCompactAmount(yuan: number): string {
     return Math.round(rounded).toLocaleString('en-US', { maximumFractionDigits: 0 });
   }
   return rounded.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-}
-
-interface RevenueSegment {
-  key: 'sc' | 'guard' | 'gift';
-  label: string;
-  amount: number;
-  color: string;
-}
-
-function getSortedRevenueSegments(
-  guard: number | null | undefined,
-  sc: number | null | undefined,
-  gift: number | null | undefined
-): RevenueSegment[] {
-  const raw: RevenueSegment[] = [
-    { key: 'sc', label: 'SC', amount: Number(sc ?? 0), color: 'var(--accent)' },
-    { key: 'guard', label: '艦', amount: Number(guard ?? 0), color: 'var(--live)' },
-    { key: 'gift', label: '禮', amount: Number(gift ?? 0), color: 'var(--ok)' },
-  ];
-  return raw
-    .filter((item) => Number.isFinite(item.amount) && item.amount > 0)
-    .sort((a, b) => b.amount - a.amount);
-}
-
-function formatRevenueBreakdown(
-  guard: number | null | undefined,
-  sc: number | null | undefined,
-  gift: number | null | undefined
-): string {
-  return `艦 ${formatRmb(guard ?? 0)} · SC ${formatRmb(sc ?? 0)} · 禮 ${formatRmb(gift ?? 0)}`;
 }
 
 interface HistorySessionsTableProps {
@@ -411,6 +383,7 @@ export function HistorySessionsTable({
                             <div
                               className="font-mono-num min-w-[144px] max-w-[196px] text-xs"
                               title={formatRevenueBreakdown(
+                                item,
                                 item.guard_revenue_yuan,
                                 item.sc_revenue_yuan,
                                 item.gift_revenue_yuan
@@ -744,6 +717,7 @@ export function HistorySessionsTable({
                             title={
                               item.total_revenue_yuan != null
                                 ? formatRevenueBreakdown(
+                                    item,
                                     item.guard_revenue_yuan,
                                     item.sc_revenue_yuan,
                                     item.gift_revenue_yuan

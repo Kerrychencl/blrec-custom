@@ -315,34 +315,53 @@ export function TaskDetailPage() {
           </button>
 
           {isSkipping ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleResumeSkippedLive()}
-              title="本場已跳過，下次開播／重推流自動恢復（點擊立即恢復錄製）"
-              className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors hover:brightness-110 disabled:opacity-50 sm:h-8 sm:min-h-0"
-              style={{
-                background: 'var(--warn-soft)',
-                borderColor: 'var(--warn)',
-                color: 'var(--warn)',
-              }}
-            >
-              <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
-              恢復錄製
-            </button>
-          ) : (
-            canSkipLive && (
+            <>
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => setSkipConfirmOpen(true)}
-                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors hover:bg-[var(--danger-soft)] disabled:opacity-50 sm:h-8 sm:min-h-0"
-                style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                onClick={() => void handleResumeSkippedLive()}
+                title="本場已跳過，下次開播／重推流自動恢復（點擊立即恢復錄製）"
+                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors hover:brightness-110 disabled:opacity-50 sm:h-8 sm:min-h-0"
+                style={{
+                  background: 'var(--warn-soft)',
+                  borderColor: 'var(--warn)',
+                  color: 'var(--warn)',
+                }}
               >
-                <Ban aria-hidden="true" className="h-3.5 w-3.5" />
-                本場不錄
+                <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
+                恢復錄製
               </button>
-            )
+              <span
+                className="col-span-2 inline-flex items-center justify-center rounded px-2 py-1 text-[11px] font-medium sm:col-span-1 sm:py-0.5"
+                style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}
+              >
+                下次開播／重推流自動恢復
+              </span>
+            </>
+          ) : (
+            <>
+              {canSkipLive && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setSkipConfirmOpen(true)}
+                  className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors hover:bg-[var(--danger-soft)] disabled:opacity-50 sm:h-8 sm:min-h-0"
+                  style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                >
+                  <Ban aria-hidden="true" className="h-3.5 w-3.5" />
+                  本場不錄
+                </button>
+              )}
+              {isTitleFiltered && (
+                <span
+                  className="col-span-2 inline-flex items-center justify-center rounded px-2 py-1 text-[11px] font-medium sm:col-span-1 sm:py-0.5"
+                  style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}
+                  title={st.matched_title_filter ?? undefined}
+                >
+                  因標題規則跳過・改標題後自動開始
+                </span>
+              )}
+            </>
           )}
 
           <button

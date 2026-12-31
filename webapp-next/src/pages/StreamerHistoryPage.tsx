@@ -7,11 +7,18 @@ import {
   Layers,
   ListVideo,
   RefreshCw,
+  ScrollText,
   UserSearch,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { BiliImage } from '../components/BiliImage';
-import { formatRmb, normalizePathKey } from '../components/history/historyHelpers';
+import {
+  formatRmb,
+  getActiveGuardTiers,
+  getGuardMultiMonthBadge,
+  getSortedRevenueSegments,
+  normalizePathKey,
+} from '../components/history/historyHelpers';
 import { ManualMergeModal } from '../components/history/ManualMergeModal';
 import { ManualRemuxModal } from '../components/history/ManualRemuxModal';
 import { StreamerAudiencePanel } from '../components/history/StreamerAudiencePanel';
@@ -476,6 +483,17 @@ export function StreamerHistoryPage() {
             >
               房間詳情
             </Link>
+            <Link
+              to={`/logs?q=${roomId}`}
+              className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1 rounded-md border px-3 font-medium no-underline transition-colors hover:bg-[var(--bg-hover)] sm:h-8 sm:min-h-0 sm:flex-none"
+              style={{
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <ScrollText aria-hidden="true" className="h-3.5 w-3.5" />
+              查看日誌
+            </Link>
             <a
               href={`https://live.bilibili.com/${roomId}`}
               target="_blank"
@@ -638,16 +656,90 @@ export function StreamerHistoryPage() {
             style={{ color: 'var(--text-secondary)' }}
           >
             {hasRevenueData ? (
-              <>
-                <div>
-                  禮 {formatRmb(summary.gift_revenue_yuan ?? 0)} · SC{' '}
-                  {formatRmb(summary.sc_revenue_yuan ?? 0)} · 艦{' '}
-                  {formatRmb(summary.guard_revenue_yuan ?? 0)}
-                </div>
-                <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  計入 {revenueSessionCount.toLocaleString()} 場
-                </div>
-              </>
+              (() => {
+                const activeGuardTiers = getActiveGuardTiers(summary);
+                const guardMultiMonth = getGuardMultiMonthBadge(summary);
+                const revenueSegments = getSortedRevenueSegments(
+                  summary.guard_revenue_yuan,
+                  summary.sc_revenue_yuan,
+                  summary.gift_revenue_yuan,
+                  '上艦'
+                );
+                const revenueSegmentTotal = revenueSegments.reduce(
+                  (acc, seg) => acc + seg.amount,
+                  0
+                );
+                return (
+                  <>
+                    <div
+                      className="mt-1.5 flex h-[4px] w-full overflow-hidden rounded-full"
+                      style={{ background: 'var(--bg-hover)' }}
+                    >
+                      {revenueSegmentTotal > 0 &&
+                        revenueSegments.map((seg) => (
+                          <div
+                            key={seg.key}
+                            style={{
+                              width: `${(seg.amount / revenueSegmentTotal) * 100}%`,
+                              background: seg.color,
+                            }}
+                            title={`${seg.label} ${formatRmb(seg.amount)}`}
+                          />
+                        ))}
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                        <span
+                          className="inline-block h-1.5 w-1.5 rounded-full"
+                          style={{ background: 'var(--ok)' }}
+                        />
+                        禮 {formatRmb(summary.gift_revenue_yuan ?? 0)}
+                      </span>
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                        <span
+                          className="inline-block h-1.5 w-1.5 rounded-full"
+                          style={{ background: 'var(--accent)' }}
+                        />
+                        SC {formatRmb(summary.sc_revenue_yuan ?? 0)}
+                      </span>
+                    </div>
+                    {activeGuardTiers.length > 0 ? (
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                        <span
+                          className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ background: 'var(--live)' }}
+                        />
+                        {activeGuardTiers.map((t, idx) => (
+                          <span key={t.key} className="inline-flex items-center whitespace-nowrap">
+                            {idx > 0 && <span className="mr-1">·</span>}
+                            <span title={t.tooltip}>
+                              {t.label} {formatRmb(t.revenue)}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    ) : (summary.guard_revenue_yuan ?? 0) > 0 ? (
+                      <div
+                        className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
+                        title={
+                          guardMultiMonth
+                            ? `${guardMultiMonth.label} · ${guardMultiMonth.tooltip}`
+                            : undefined
+                        }
+                      >
+                        <span
+                          className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ background: 'var(--live)' }}
+                        />
+                        <span>上艦 {formatRmb(summary.guard_revenue_yuan ?? 0)}</span>
+                      </div>
+                    ) : null}
+                    <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      計入 {revenueSessionCount.toLocaleString()} 場
+                    </div>
+                  </>
+                );
+              })()
             ) : (
               <span style={{ color: 'var(--text-muted)' }}>區間內尚無流水統計</span>
             )}
