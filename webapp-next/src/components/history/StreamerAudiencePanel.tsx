@@ -12,7 +12,11 @@ interface StreamerAudiencePanelProps {
   streamerName: string;
 }
 
-function getKindBadge(kind: StreamerAudienceMessageKind): {
+function getKindBadge(
+  kind: StreamerAudienceMessageKind,
+  extra?: string,
+  text?: string
+): {
   label: string;
   bg: string;
   color: string;
@@ -20,8 +24,19 @@ function getKindBadge(kind: StreamerAudienceMessageKind): {
   switch (kind) {
     case 'sc':
       return { label: 'SC', bg: 'var(--warn-soft)', color: 'var(--warn)' };
-    case 'guard':
-      return { label: '艦長', bg: 'var(--live-soft)', color: 'var(--live)' };
+    case 'guard': {
+      const combined = `${extra ?? ''} ${text ?? ''}`;
+      if (/Lv\.?\s*1\b/i.test(combined) || combined.includes('總督') || combined.includes('总督')) {
+        return { label: '總督', bg: 'var(--warn-soft)', color: 'var(--warn)' };
+      }
+      if (/Lv\.?\s*2\b/i.test(combined) || combined.includes('提督')) {
+        return { label: '提督', bg: 'var(--accent-soft)', color: 'var(--accent)' };
+      }
+      if (/Lv\.?\s*3\b/i.test(combined) || combined.includes('艦長') || combined.includes('舰长')) {
+        return { label: '艦長', bg: 'var(--live-soft)', color: 'var(--live)' };
+      }
+      return { label: '上艦', bg: 'var(--live-soft)', color: 'var(--live)' };
+    }
     case 'gift':
       return { label: '禮物', bg: 'var(--ok-soft)', color: 'var(--ok)' };
     default:
@@ -337,7 +352,7 @@ export function StreamerAudiencePanel({ roomId, streamerName }: StreamerAudience
 
                     <ul className="m-0 divide-y p-0 list-none" style={{ borderColor: 'var(--border-subtle)' }}>
                       {session.messages.map((msg, idx) => {
-                        const badge = getKindBadge(msg.kind);
+                        const badge = getKindBadge(msg.kind, msg.extra, msg.text);
                         return (
                           <li
                             key={`${session.session_id}-${idx}-${msg.time_sec}`}

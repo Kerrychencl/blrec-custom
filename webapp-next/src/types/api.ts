@@ -639,6 +639,23 @@ export interface HistorySession {
   gift_revenue_yuan?: number | null;
   sc_revenue_yuan?: number | null;
   guard_revenue_yuan?: number | null;
+  guard_governor_count?: number;
+  guard_admiral_count?: number;
+  guard_captain_count?: number;
+  guard_governor_revenue_yuan?: number | null;
+  guard_admiral_revenue_yuan?: number | null;
+  guard_captain_revenue_yuan?: number | null;
+  guard_months?: number;
+  guard_has_annual?: boolean;
+  guard_governor_months?: number;
+  guard_admiral_months?: number;
+  guard_captain_months?: number;
+  guard_governor_has_annual?: boolean;
+  guard_admiral_has_annual?: boolean;
+  guard_captain_has_annual?: boolean;
+  guard_governor_annual_count?: number;
+  guard_admiral_annual_count?: number;
+  guard_captain_annual_count?: number;
 }
 
 export interface HistorySessionSummary {
@@ -653,6 +670,23 @@ export interface HistorySessionSummary {
   gift_revenue_yuan?: number;
   sc_revenue_yuan?: number;
   guard_revenue_yuan?: number;
+  guard_governor_count?: number;
+  guard_admiral_count?: number;
+  guard_captain_count?: number;
+  guard_governor_revenue_yuan?: number;
+  guard_admiral_revenue_yuan?: number;
+  guard_captain_revenue_yuan?: number;
+  guard_months?: number;
+  guard_has_annual?: boolean;
+  guard_governor_months?: number;
+  guard_admiral_months?: number;
+  guard_captain_months?: number;
+  guard_governor_has_annual?: boolean;
+  guard_admiral_has_annual?: boolean;
+  guard_captain_has_annual?: boolean;
+  guard_governor_annual_count?: number;
+  guard_admiral_annual_count?: number;
+  guard_captain_annual_count?: number;
   revenue_session_count?: number;
 }
 
@@ -716,6 +750,24 @@ export interface StreamerHistorySummary {
   gift_revenue_yuan?: number;
   sc_revenue_yuan?: number;
   guard_revenue_yuan?: number;
+  guard_count?: number;
+  guard_governor_count?: number;
+  guard_admiral_count?: number;
+  guard_captain_count?: number;
+  guard_governor_revenue_yuan?: number;
+  guard_admiral_revenue_yuan?: number;
+  guard_captain_revenue_yuan?: number;
+  guard_months?: number;
+  guard_has_annual?: boolean;
+  guard_governor_months?: number;
+  guard_admiral_months?: number;
+  guard_captain_months?: number;
+  guard_governor_has_annual?: boolean;
+  guard_admiral_has_annual?: boolean;
+  guard_captain_has_annual?: boolean;
+  guard_governor_annual_count?: number;
+  guard_admiral_annual_count?: number;
+  guard_captain_annual_count?: number;
   revenue_session_count?: number;
 }
 

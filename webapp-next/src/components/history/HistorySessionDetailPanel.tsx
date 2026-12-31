@@ -16,10 +16,13 @@ import type {
 } from '../../types/api';
 import {
   formatRmb,
+  getActiveGuardTiers,
+  getGuardMultiMonthBadge,
   getPostprocessBadge,
   normalizePathKey,
   RANGE_OPTIONS,
 } from './historyHelpers';
+import { GuardRevenueItems } from './GuardRevenueItems';
 import { RemuxFileButton } from './RemuxFileButton';
 
 interface HistorySessionDetailPanelProps {
@@ -324,34 +327,39 @@ export function HistorySessionDetailPanel({
                 </span>
               </div>
 
-              {sessionDetail.total_revenue_yuan != null && (
-                <div
-                  className="font-mono-num flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  <span>
-                    禮物{' '}
-                    <strong style={{ color: 'var(--text-primary)' }}>
-                      {formatRmb(sessionDetail.gift_revenue_yuan ?? 0)}
-                    </strong>
-                  </span>
-                  <span>
-                    SC{' '}
-                    <strong style={{ color: 'var(--text-primary)' }}>
-                      {formatRmb(sessionDetail.sc_revenue_yuan ?? 0)}
-                    </strong>
-                  </span>
-                  <span>
-                    上艦實付{' '}
-                    <strong style={{ color: 'var(--text-primary)' }}>
-                      {formatRmb(sessionDetail.guard_revenue_yuan ?? 0)}
-                    </strong>
-                  </span>
-                </div>
-              )}
+              {sessionDetail.total_revenue_yuan != null &&
+                (() => {
+                  const activeGuardTiers = getActiveGuardTiers(sessionDetail);
+                  const guardMultiMonth = getGuardMultiMonthBadge(sessionDetail);
+                  return (
+                    <div
+                      className="font-mono-num flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      <span>
+                        禮物{' '}
+                        <strong style={{ color: 'var(--text-primary)' }}>
+                          {formatRmb(sessionDetail.gift_revenue_yuan ?? 0)}
+                        </strong>
+                      </span>
+                      <span>
+                        SC{' '}
+                        <strong style={{ color: 'var(--text-primary)' }}>
+                          {formatRmb(sessionDetail.sc_revenue_yuan ?? 0)}
+                        </strong>
+                      </span>
+                      <GuardRevenueItems
+                        tiers={activeGuardTiers}
+                        multiMonth={guardMultiMonth}
+                        guardRevenue={sessionDetail.guard_revenue_yuan}
+                        boldAmount
+                      />
+                    </div>
+                  );
+                })()}
             </div>
             <div className="mt-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              依本場已錄彈幕統計（含人氣紅包與盲盒爆出價值，上艦優先採實付價）
+              依實際送出禮物與盲盒爆出價值計算，不含未送出紅包；上艦優先採實付價
             </div>
           </div>
 
@@ -430,7 +438,7 @@ export function HistorySessionDetailPanel({
                 }}
               >
                 {sessionDetail.status === 'danmaku_only'
-                  ? '本場未錄製影片，僅保留內部彈幕封存與互動統計。'
+                  ? '本場已跳過錄影，僅保留內部彈幕封存與互動統計。'
                   : '此場次尚未記錄任何錄製檔案。'}
               </div>
             ) : (

@@ -249,7 +249,7 @@ export function StreamerCalendarHeatmap({
                     const lv = Math.max(0, Math.min(4, cell.data?.level ?? 0));
                     const cellBg =
                       recCount === 0 && skipCount > 0
-                        ? 'var(--warn)'
+                        ? 'var(--info)'
                         : recCount > 0
                           ? LEVEL_COLORS[lv]
                           : LEVEL_COLORS[0];
@@ -299,7 +299,7 @@ export function StreamerCalendarHeatmap({
             <span
               title="僅留內部彈幕，未錄製影片"
               className="inline-block h-3 w-3 rounded-[2px]"
-              style={{ background: 'var(--warn)' }}
+              style={{ background: 'var(--info)' }}
             />
             <span>跳過錄製</span>
           </div>
