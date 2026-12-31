@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
@@ -9,7 +10,7 @@ from .danmaku_index import (
     archive_session_danmaku_xmls,
     discover_session_danmaku_xmls,
     search_danmaku_xml_audience,
-    summarize_danmaku_xml,
+    summarize_danmaku_xmls,
 )
 from .schema import _session_row_to_dict
 
@@ -57,6 +58,38 @@ def _fetch_files_by_session(
     return result
 
 
+@dataclass
+class _SessionDanmakuStats:
+    interacting_users: Optional[int] = None
+    xml_count: int = 0
+    danmu_count: int = 0
+    sc_count: int = 0
+    guard_count: int = 0
+    guard_governor_count: int = 0
+    guard_admiral_count: int = 0
+    guard_captain_count: int = 0
+    guard_months: int = 0
+    guard_has_annual: bool = False
+    guard_governor_months: int = 0
+    guard_admiral_months: int = 0
+    guard_captain_months: int = 0
+    guard_governor_has_annual: bool = False
+    guard_admiral_has_annual: bool = False
+    guard_captain_has_annual: bool = False
+    guard_governor_annual_count: int = 0
+    guard_admiral_annual_count: int = 0
+    guard_captain_annual_count: int = 0
+    gift_count: int = 0
+    unique_user_keys: Set[str] = field(default_factory=set)
+    total_revenue_yuan: Optional[float] = None
+    gift_revenue_yuan: Optional[float] = None
+    sc_revenue_yuan: Optional[float] = None
+    guard_revenue_yuan: Optional[float] = None
+    guard_governor_revenue_yuan: Optional[float] = None
+    guard_admiral_revenue_yuan: Optional[float] = None
+    guard_captain_revenue_yuan: Optional[float] = None
+
+
 def _summarize_session_xmls(
     file_rows: Sequence[sqlite3.Row],
     *,
@@ -64,20 +97,7 @@ def _summarize_session_xmls(
     room_id: Optional[int] = None,
     session_id: Optional[int] = None,
     allow_archive: bool = True,
-) -> Tuple[
-    Optional[int],
-    int,
-    int,
-    int,
-    int,
-    int,
-    Set[str],
-    Optional[float],
-    Optional[float],
-    Optional[float],
-    Optional[float],
-]:
-    """Return (interacting_users, xml_count, danmu_count, sc_count, guard_count, gift_count, unique_user_keys, total_rev, gift_rev, sc_rev, guard_rev)."""
+) -> _SessionDanmakuStats:
     xml_paths = discover_session_danmaku_xmls(
         file_rows,
         archive_dir=archive_dir,
@@ -86,7 +106,7 @@ def _summarize_session_xmls(
     )
     xml_count = len(xml_paths)
     if xml_count == 0:
-        return None, 0, 0, 0, 0, 0, set(), None, None, None, None
+        return _SessionDanmakuStats()
 
     if allow_archive and archive_dir and room_id is not None and session_id is not None:
         raw_xmls = [p for p in xml_paths if p.lower().endswith('.xml')]
@@ -98,47 +118,38 @@ def _summarize_session_xmls(
                 session_id=session_id,
             )
 
-    readable_count = 0
-    danmu_count = 0
-    sc_count = 0
-    guard_count = 0
-    gift_count = 0
-    gift_rev = 0.0
-    sc_rev = 0.0
-    guard_rev = 0.0
-    user_keys: Set[str] = set()
-    for xml_path in xml_paths:
-        summary = summarize_danmaku_xml(xml_path)
-        if summary is None:
-            continue
-        readable_count += 1
-        danmu_count += summary.danmu_count
-        sc_count += summary.sc_count
-        guard_count += summary.guard_count
-        gift_count += summary.gift_count
-        gift_rev += summary.gift_revenue_yuan
-        sc_rev += summary.sc_revenue_yuan
-        guard_rev += summary.guard_revenue_yuan
-        user_keys.update(summary.unique_user_keys)
-
-    if readable_count == 0:
-        return None, xml_count, 0, 0, 0, 0, set(), None, None, None, None
-    gift_rev_r = round(gift_rev, 2)
-    sc_rev_r = round(sc_rev, 2)
-    guard_rev_r = round(guard_rev, 2)
-    total_rev_r = round(gift_rev_r + sc_rev_r + guard_rev_r, 2)
-    return (
-        len(user_keys),
-        xml_count,
-        danmu_count,
-        sc_count,
-        guard_count,
-        gift_count,
-        user_keys,
-        total_rev_r,
-        gift_rev_r,
-        sc_rev_r,
-        guard_rev_r,
+    agg, readable_count = summarize_danmaku_xmls(xml_paths)
+    if agg is None or readable_count == 0:
+        return _SessionDanmakuStats(xml_count=xml_count)
+    return _SessionDanmakuStats(
+        interacting_users=len(agg.unique_user_keys),
+        xml_count=xml_count,
+        danmu_count=agg.danmu_count,
+        sc_count=agg.sc_count,
+        guard_count=agg.guard_count,
+        guard_governor_count=agg.guard_governor_count,
+        guard_admiral_count=agg.guard_admiral_count,
+        guard_captain_count=agg.guard_captain_count,
+        guard_months=agg.guard_months,
+        guard_has_annual=agg.guard_has_annual,
+        guard_governor_months=agg.guard_governor_months,
+        guard_admiral_months=agg.guard_admiral_months,
+        guard_captain_months=agg.guard_captain_months,
+        guard_governor_has_annual=agg.guard_governor_has_annual,
+        guard_admiral_has_annual=agg.guard_admiral_has_annual,
+        guard_captain_has_annual=agg.guard_captain_has_annual,
+        guard_governor_annual_count=agg.guard_governor_annual_count,
+        guard_admiral_annual_count=agg.guard_admiral_annual_count,
+        guard_captain_annual_count=agg.guard_captain_annual_count,
+        gift_count=agg.gift_count,
+        unique_user_keys=set(agg.unique_user_keys),
+        total_revenue_yuan=agg.total_revenue_yuan,
+        gift_revenue_yuan=agg.gift_revenue_yuan,
+        sc_revenue_yuan=agg.sc_revenue_yuan,
+        guard_revenue_yuan=agg.guard_revenue_yuan,
+        guard_governor_revenue_yuan=agg.guard_governor_revenue_yuan,
+        guard_admiral_revenue_yuan=agg.guard_admiral_revenue_yuan,
+        guard_captain_revenue_yuan=agg.guard_captain_revenue_yuan,
     )
 
 
@@ -228,22 +239,7 @@ def get_streamer_history(
             calendar_rows.append((r, session_day.isoformat()))
 
     # Collect session IDs whose XML files we need to inspect
-    session_xml_stats: Dict[
-        int,
-        Tuple[
-            Optional[int],
-            int,
-            int,
-            int,
-            int,
-            int,
-            Set[str],
-            Optional[float],
-            Optional[float],
-            Optional[float],
-            Optional[float],
-        ],
-    ] = {}
+    session_xml_stats: Dict[int, _SessionDanmakuStats] = {}
     if include_danmaku_stats:
         needed_ids = [int(r['id']) for r in filtered_rows]
         needed_ids.extend(int(r['id']) for r, _ in calendar_rows)
@@ -260,87 +256,127 @@ def get_streamer_history(
 
     backfilled_sids: Set[int] = set()
 
-    def _resolve_session_danmaku(
-        row: sqlite3.Row,
-    ) -> Tuple[
-        Optional[int],
-        int,
-        int,
-        int,
-        int,
-        int,
-        Set[str],
-        Optional[float],
-        Optional[float],
-        Optional[float],
-        Optional[float],
-    ]:
+    def _resolve_session_danmaku(row: sqlite3.Row) -> _SessionDanmakuStats:
         stored_interacting = _stored_int_or_none(row, 'interacting_users')
         stored_dm = _stored_int(row, 'danmu_count')
         stored_sc = _stored_int(row, 'sc_count')
         stored_guard = _stored_int(row, 'guard_count')
+        stored_guard_gov = _stored_int(row, 'guard_governor_count')
+        stored_guard_adm = _stored_int(row, 'guard_admiral_count')
+        stored_guard_cap = _stored_int(row, 'guard_captain_count')
+        stored_guard_months = _stored_int(row, 'guard_months')
+        stored_guard_has_annual = bool(_stored_int(row, 'guard_has_annual'))
+        stored_guard_gov_months = _stored_int(row, 'guard_governor_months')
+        stored_guard_adm_months = _stored_int(row, 'guard_admiral_months')
+        stored_guard_cap_months = _stored_int(row, 'guard_captain_months')
+        stored_guard_gov_annual = bool(_stored_int(row, 'guard_governor_has_annual'))
+        stored_guard_adm_annual = bool(_stored_int(row, 'guard_admiral_has_annual'))
+        stored_guard_cap_annual = bool(_stored_int(row, 'guard_captain_has_annual'))
+        stored_guard_gov_annual_cnt = _stored_int(row, 'guard_governor_annual_count')
+        stored_guard_adm_annual_cnt = _stored_int(row, 'guard_admiral_annual_count')
+        stored_guard_cap_annual_cnt = _stored_int(row, 'guard_captain_annual_count')
         stored_gift = _stored_int(row, 'gift_count')
         stored_total_rev = _stored_float_or_none(row, 'total_revenue_yuan')
         stored_gift_rev = _stored_float_or_none(row, 'gift_revenue_yuan')
         stored_sc_rev = _stored_float_or_none(row, 'sc_revenue_yuan')
         stored_guard_rev = _stored_float_or_none(row, 'guard_revenue_yuan')
+        stored_guard_gov_rev = _stored_float_or_none(row, 'guard_governor_revenue_yuan')
+        stored_guard_adm_rev = _stored_float_or_none(row, 'guard_admiral_revenue_yuan')
+        stored_guard_cap_rev = _stored_float_or_none(row, 'guard_captain_revenue_yuan')
         if not include_danmaku_stats:
-            return (
-                stored_interacting,
-                0,
-                stored_dm,
-                stored_sc,
-                stored_guard,
-                stored_gift,
-                set(),
-                stored_total_rev,
-                stored_gift_rev,
-                stored_sc_rev,
-                stored_guard_rev,
+            return _SessionDanmakuStats(
+                interacting_users=stored_interacting,
+                xml_count=0,
+                danmu_count=stored_dm,
+                sc_count=stored_sc,
+                guard_count=stored_guard,
+                guard_governor_count=stored_guard_gov,
+                guard_admiral_count=stored_guard_adm,
+                guard_captain_count=stored_guard_cap,
+                guard_months=stored_guard_months,
+                guard_has_annual=stored_guard_has_annual,
+                guard_governor_months=stored_guard_gov_months,
+                guard_admiral_months=stored_guard_adm_months,
+                guard_captain_months=stored_guard_cap_months,
+                guard_governor_has_annual=stored_guard_gov_annual,
+                guard_admiral_has_annual=stored_guard_adm_annual,
+                guard_captain_has_annual=stored_guard_cap_annual,
+                guard_governor_annual_count=stored_guard_gov_annual_cnt,
+                guard_admiral_annual_count=stored_guard_adm_annual_cnt,
+                guard_captain_annual_count=stored_guard_cap_annual_cnt,
+                gift_count=stored_gift,
+                unique_user_keys=set(),
+                total_revenue_yuan=stored_total_rev,
+                gift_revenue_yuan=stored_gift_rev,
+                sc_revenue_yuan=stored_sc_rev,
+                guard_revenue_yuan=stored_guard_rev,
+                guard_governor_revenue_yuan=stored_guard_gov_rev,
+                guard_admiral_revenue_yuan=stored_guard_adm_rev,
+                guard_captain_revenue_yuan=stored_guard_cap_rev,
             )
         sid = int(row['id'])
-        (
-            xml_int,
-            xml_cnt,
-            xml_dm,
-            xml_sc,
-            xml_guard,
-            xml_gift,
-            ukeys,
-            xml_total_rev,
-            xml_gift_rev,
-            xml_sc_rev,
-            xml_guard_rev,
-        ) = session_xml_stats.get(
-            sid, (None, 0, 0, 0, 0, 0, set(), None, None, None, None)
-        )
-        if xml_int is not None:
+        xml_stats = session_xml_stats.get(sid) or _SessionDanmakuStats()
+        if xml_stats.interacting_users is not None:
             is_recording = str(row['status'] or '') == 'recording'
-            eff_dm = max(xml_dm, stored_dm)
-            eff_sc = max(xml_sc, stored_sc)
-            eff_guard = max(xml_guard, stored_guard)
-            eff_gift = max(xml_gift, stored_gift)
+            eff_dm = max(xml_stats.danmu_count, stored_dm)
+            eff_sc = max(xml_stats.sc_count, stored_sc)
+            eff_guard = max(xml_stats.guard_count, stored_guard)
+            eff_guard_gov = max(xml_stats.guard_governor_count, stored_guard_gov)
+            eff_guard_adm = max(xml_stats.guard_admiral_count, stored_guard_adm)
+            eff_guard_cap = max(xml_stats.guard_captain_count, stored_guard_cap)
+            eff_guard_months = max(xml_stats.guard_months, stored_guard_months)
+            eff_guard_has_annual = bool(
+                xml_stats.guard_has_annual or stored_guard_has_annual
+            )
+            eff_guard_gov_months = max(xml_stats.guard_governor_months, stored_guard_gov_months)
+            eff_guard_adm_months = max(xml_stats.guard_admiral_months, stored_guard_adm_months)
+            eff_guard_cap_months = max(xml_stats.guard_captain_months, stored_guard_cap_months)
+            eff_guard_gov_annual = bool(
+                xml_stats.guard_governor_has_annual or stored_guard_gov_annual
+            )
+            eff_guard_adm_annual = bool(
+                xml_stats.guard_admiral_has_annual or stored_guard_adm_annual
+            )
+            eff_guard_cap_annual = bool(
+                xml_stats.guard_captain_has_annual or stored_guard_cap_annual
+            )
+            eff_guard_gov_annual_cnt = max(
+                xml_stats.guard_governor_annual_count, stored_guard_gov_annual_cnt
+            )
+            eff_guard_adm_annual_cnt = max(
+                xml_stats.guard_admiral_annual_count, stored_guard_adm_annual_cnt
+            )
+            eff_guard_cap_annual_cnt = max(
+                xml_stats.guard_captain_annual_count, stored_guard_cap_annual_cnt
+            )
+            eff_gift = max(xml_stats.gift_count, stored_gift)
             xml_looks_truncated = (
-                xml_dm < stored_dm
-                or xml_sc < stored_sc
-                or xml_guard < stored_guard
-                or xml_gift < stored_gift
+                xml_stats.danmu_count < stored_dm
+                or xml_stats.sc_count < stored_sc
+                or xml_stats.guard_count < stored_guard
+                or xml_stats.gift_count < stored_gift
             )
             if (
                 xml_looks_truncated
                 and stored_total_rev is not None
-                and xml_total_rev is not None
-                and xml_total_rev < stored_total_rev
+                and xml_stats.total_revenue_yuan is not None
+                and xml_stats.total_revenue_yuan < stored_total_rev
             ):
                 eff_total_rev = stored_total_rev
                 eff_gift_rev = stored_gift_rev
                 eff_sc_rev = stored_sc_rev
                 eff_guard_rev = stored_guard_rev
+                eff_guard_gov_rev = stored_guard_gov_rev
+                eff_guard_adm_rev = stored_guard_adm_rev
+                eff_guard_cap_rev = stored_guard_cap_rev
             else:
-                eff_total_rev = xml_total_rev
-                eff_gift_rev = xml_gift_rev
-                eff_sc_rev = xml_sc_rev
-                eff_guard_rev = xml_guard_rev
+                eff_total_rev = xml_stats.total_revenue_yuan
+                eff_gift_rev = xml_stats.gift_revenue_yuan
+                eff_sc_rev = xml_stats.sc_revenue_yuan
+                eff_guard_rev = xml_stats.guard_revenue_yuan
+                eff_guard_gov_rev = xml_stats.guard_governor_revenue_yuan
+                eff_guard_adm_rev = xml_stats.guard_admiral_revenue_yuan
+                eff_guard_cap_rev = xml_stats.guard_captain_revenue_yuan
             if (
                 not is_recording
                 and backfill_out is not None
@@ -348,54 +384,131 @@ def get_streamer_history(
                 and (
                     stored_interacting is None
                     or stored_total_rev is None
-                    or stored_interacting != xml_int
+                    or stored_interacting != xml_stats.interacting_users
                     or eff_dm > stored_dm
                     or eff_sc > stored_sc
                     or eff_guard > stored_guard
+                    or eff_guard_gov > stored_guard_gov
+                    or eff_guard_adm > stored_guard_adm
+                    or eff_guard_cap > stored_guard_cap
+                    or eff_guard_months > stored_guard_months
+                    or eff_guard_has_annual != stored_guard_has_annual
+                    or eff_guard_gov_months > stored_guard_gov_months
+                    or eff_guard_adm_months > stored_guard_adm_months
+                    or eff_guard_cap_months > stored_guard_cap_months
+                    or eff_guard_gov_annual != stored_guard_gov_annual
+                    or eff_guard_adm_annual != stored_guard_adm_annual
+                    or eff_guard_cap_annual != stored_guard_cap_annual
+                    or eff_guard_gov_annual_cnt > stored_guard_gov_annual_cnt
+                    or eff_guard_adm_annual_cnt > stored_guard_adm_annual_cnt
+                    or eff_guard_cap_annual_cnt > stored_guard_cap_annual_cnt
                     or eff_gift > stored_gift
                     or (eff_total_rev is not None and stored_total_rev != eff_total_rev)
+                    or (
+                        eff_guard_gov_rev is not None
+                        and stored_guard_gov_rev != eff_guard_gov_rev
+                    )
+                    or (
+                        eff_guard_adm_rev is not None
+                        and stored_guard_adm_rev != eff_guard_adm_rev
+                    )
+                    or (
+                        eff_guard_cap_rev is not None
+                        and stored_guard_cap_rev != eff_guard_cap_rev
+                    )
                 )
             ):
                 backfilled_sids.add(sid)
                 backfill_out.append(
                     {
                         'session_id': sid,
-                        'interacting_users': xml_int,
+                        'interacting_users': xml_stats.interacting_users,
                         'danmu_count': eff_dm,
                         'sc_count': eff_sc,
                         'guard_count': eff_guard,
+                        'guard_governor_count': eff_guard_gov,
+                        'guard_admiral_count': eff_guard_adm,
+                        'guard_captain_count': eff_guard_cap,
+                        'guard_months': eff_guard_months,
+                        'guard_has_annual': eff_guard_has_annual,
+                        'guard_governor_months': eff_guard_gov_months,
+                        'guard_admiral_months': eff_guard_adm_months,
+                        'guard_captain_months': eff_guard_cap_months,
+                        'guard_governor_has_annual': eff_guard_gov_annual,
+                        'guard_admiral_has_annual': eff_guard_adm_annual,
+                        'guard_captain_has_annual': eff_guard_cap_annual,
+                        'guard_governor_annual_count': eff_guard_gov_annual_cnt,
+                        'guard_admiral_annual_count': eff_guard_adm_annual_cnt,
+                        'guard_captain_annual_count': eff_guard_cap_annual_cnt,
                         'gift_count': eff_gift,
                         'total_revenue_yuan': eff_total_rev,
                         'gift_revenue_yuan': eff_gift_rev,
                         'sc_revenue_yuan': eff_sc_rev,
                         'guard_revenue_yuan': eff_guard_rev,
+                        'guard_governor_revenue_yuan': eff_guard_gov_rev,
+                        'guard_admiral_revenue_yuan': eff_guard_adm_rev,
+                        'guard_captain_revenue_yuan': eff_guard_cap_rev,
                     }
                 )
-            return (
-                xml_int,
-                xml_cnt,
-                eff_dm,
-                eff_sc,
-                eff_guard,
-                eff_gift,
-                ukeys,
-                eff_total_rev,
-                eff_gift_rev,
-                eff_sc_rev,
-                eff_guard_rev,
+            return _SessionDanmakuStats(
+                interacting_users=xml_stats.interacting_users,
+                xml_count=xml_stats.xml_count,
+                danmu_count=eff_dm,
+                sc_count=eff_sc,
+                guard_count=eff_guard,
+                guard_governor_count=eff_guard_gov,
+                guard_admiral_count=eff_guard_adm,
+                guard_captain_count=eff_guard_cap,
+                guard_months=eff_guard_months,
+                guard_has_annual=eff_guard_has_annual,
+                guard_governor_months=eff_guard_gov_months,
+                guard_admiral_months=eff_guard_adm_months,
+                guard_captain_months=eff_guard_cap_months,
+                guard_governor_has_annual=eff_guard_gov_annual,
+                guard_admiral_has_annual=eff_guard_adm_annual,
+                guard_captain_has_annual=eff_guard_cap_annual,
+                guard_governor_annual_count=eff_guard_gov_annual_cnt,
+                guard_admiral_annual_count=eff_guard_adm_annual_cnt,
+                guard_captain_annual_count=eff_guard_cap_annual_cnt,
+                gift_count=eff_gift,
+                unique_user_keys=xml_stats.unique_user_keys,
+                total_revenue_yuan=eff_total_rev,
+                gift_revenue_yuan=eff_gift_rev,
+                sc_revenue_yuan=eff_sc_rev,
+                guard_revenue_yuan=eff_guard_rev,
+                guard_governor_revenue_yuan=eff_guard_gov_rev,
+                guard_admiral_revenue_yuan=eff_guard_adm_rev,
+                guard_captain_revenue_yuan=eff_guard_cap_rev,
             )
-        return (
-            stored_interacting,
-            xml_cnt,
-            stored_dm,
-            stored_sc,
-            stored_guard,
-            stored_gift,
-            set(),
-            stored_total_rev,
-            stored_gift_rev,
-            stored_sc_rev,
-            stored_guard_rev,
+        return _SessionDanmakuStats(
+            interacting_users=stored_interacting,
+            xml_count=xml_stats.xml_count,
+            danmu_count=stored_dm,
+            sc_count=stored_sc,
+            guard_count=stored_guard,
+            guard_governor_count=stored_guard_gov,
+            guard_admiral_count=stored_guard_adm,
+            guard_captain_count=stored_guard_cap,
+            guard_months=stored_guard_months,
+            guard_has_annual=stored_guard_has_annual,
+            guard_governor_months=stored_guard_gov_months,
+            guard_admiral_months=stored_guard_adm_months,
+            guard_captain_months=stored_guard_cap_months,
+            guard_governor_has_annual=stored_guard_gov_annual,
+            guard_admiral_has_annual=stored_guard_adm_annual,
+            guard_captain_has_annual=stored_guard_cap_annual,
+            guard_governor_annual_count=stored_guard_gov_annual_cnt,
+            guard_admiral_annual_count=stored_guard_adm_annual_cnt,
+            guard_captain_annual_count=stored_guard_cap_annual_cnt,
+            gift_count=stored_gift,
+            unique_user_keys=set(),
+            total_revenue_yuan=stored_total_rev,
+            gift_revenue_yuan=stored_gift_rev,
+            sc_revenue_yuan=stored_sc_rev,
+            guard_revenue_yuan=stored_guard_rev,
+            guard_governor_revenue_yuan=stored_guard_gov_rev,
+            guard_admiral_revenue_yuan=stored_guard_adm_rev,
+            guard_captain_revenue_yuan=stored_guard_cap_rev,
         )
 
     # Build filtered summary
@@ -417,6 +530,24 @@ def get_streamer_history(
     gift_revenue_sum = 0.0
     sc_revenue_sum = 0.0
     guard_revenue_sum = 0.0
+    guard_count_sum = 0
+    guard_governor_count_sum = 0
+    guard_admiral_count_sum = 0
+    guard_captain_count_sum = 0
+    guard_months_sum = 0
+    guard_has_annual_any = False
+    guard_governor_months_sum = 0
+    guard_admiral_months_sum = 0
+    guard_captain_months_sum = 0
+    guard_governor_has_annual_any = False
+    guard_admiral_has_annual_any = False
+    guard_captain_has_annual_any = False
+    guard_governor_annual_count_sum = 0
+    guard_admiral_annual_count_sum = 0
+    guard_captain_annual_count_sum = 0
+    guard_governor_revenue_sum = 0.0
+    guard_admiral_revenue_sum = 0.0
+    guard_captain_revenue_sum = 0.0
     all_unique_users: Set[str] = set()
 
     for r in filtered_rows:
@@ -437,32 +568,42 @@ def get_streamer_history(
             total_duration_sec += max(0.0, float(r['duration_sec'] or 0.0))
             total_bytes += max(0, int(r['total_size'] or 0))
 
-        (
-            interacting,
-            xml_cnt,
-            dm_cnt,
-            _sc,
-            _guard,
-            _gift,
-            ukeys,
-            total_rev,
-            gift_rev,
-            sc_rev,
-            guard_rev,
-        ) = _resolve_session_danmaku(r)
-        total_danmu += dm_cnt
-        if xml_cnt > 0 and interacting is not None:
+        dm_stats = _resolve_session_danmaku(r)
+        total_danmu += dm_stats.danmu_count
+        guard_count_sum += dm_stats.guard_count
+        guard_governor_count_sum += dm_stats.guard_governor_count
+        guard_admiral_count_sum += dm_stats.guard_admiral_count
+        guard_captain_count_sum += dm_stats.guard_captain_count
+        guard_months_sum += dm_stats.guard_months
+        if dm_stats.guard_has_annual:
+            guard_has_annual_any = True
+        guard_governor_months_sum += dm_stats.guard_governor_months
+        guard_admiral_months_sum += dm_stats.guard_admiral_months
+        guard_captain_months_sum += dm_stats.guard_captain_months
+        if dm_stats.guard_governor_has_annual:
+            guard_governor_has_annual_any = True
+        if dm_stats.guard_admiral_has_annual:
+            guard_admiral_has_annual_any = True
+        if dm_stats.guard_captain_has_annual:
+            guard_captain_has_annual_any = True
+        guard_governor_annual_count_sum += dm_stats.guard_governor_annual_count
+        guard_admiral_annual_count_sum += dm_stats.guard_admiral_annual_count
+        guard_captain_annual_count_sum += dm_stats.guard_captain_annual_count
+        if dm_stats.xml_count > 0 and dm_stats.interacting_users is not None:
             sessions_with_danmaku_xml += 1
-        if interacting is not None:
+        if dm_stats.interacting_users is not None:
             sessions_with_interacting += 1
-            interacting_users_sum += interacting
-            all_unique_users.update(ukeys)
-        if total_rev is not None:
+            interacting_users_sum += dm_stats.interacting_users
+            all_unique_users.update(dm_stats.unique_user_keys)
+        if dm_stats.total_revenue_yuan is not None:
             sessions_with_revenue += 1
-            total_revenue_sum += total_rev
-            gift_revenue_sum += float(gift_rev or 0.0)
-            sc_revenue_sum += float(sc_rev or 0.0)
-            guard_revenue_sum += float(guard_rev or 0.0)
+            total_revenue_sum += dm_stats.total_revenue_yuan
+            gift_revenue_sum += float(dm_stats.gift_revenue_yuan or 0.0)
+            sc_revenue_sum += float(dm_stats.sc_revenue_yuan or 0.0)
+            guard_revenue_sum += float(dm_stats.guard_revenue_yuan or 0.0)
+            guard_governor_revenue_sum += float(dm_stats.guard_governor_revenue_yuan or 0.0)
+            guard_admiral_revenue_sum += float(dm_stats.guard_admiral_revenue_yuan or 0.0)
+            guard_captain_revenue_sum += float(dm_stats.guard_captain_revenue_yuan or 0.0)
 
     if sessions_with_interacting > 0:
         avg_interacting_users: Optional[int] = int(
@@ -478,6 +619,9 @@ def get_streamer_history(
     gift_revenue_yuan_summary = round(gift_revenue_sum, 2)
     sc_revenue_yuan_summary = round(sc_revenue_sum, 2)
     guard_revenue_yuan_summary = round(guard_revenue_sum, 2)
+    guard_governor_revenue_yuan_summary = round(guard_governor_revenue_sum, 2)
+    guard_admiral_revenue_yuan_summary = round(guard_admiral_revenue_sum, 2)
+    guard_captain_revenue_yuan_summary = round(guard_captain_revenue_sum, 2)
 
     # Build 365-day calendar
     cal_buckets: Dict[str, Dict[str, Any]] = {}
@@ -501,20 +645,8 @@ def get_streamer_history(
         else:
             bucket['session_count'] += 1
             bucket['duration_sec'] += row_dur
-        (
-            _int_u,
-            _xml_cnt,
-            dm_cnt,
-            _sc,
-            _guard,
-            _gift,
-            _ukeys,
-            _t_rev,
-            _g_rev,
-            _s_rev,
-            _gd_rev,
-        ) = _resolve_session_danmaku(r)
-        bucket['danmu_count'] += dm_cnt
+        dm_stats = _resolve_session_danmaku(r)
+        bucket['danmu_count'] += dm_stats.danmu_count
 
     calendar: List[Dict[str, Any]] = []
     for date_str in sorted(cal_buckets.keys()):
@@ -539,29 +671,34 @@ def get_streamer_history(
     sessions: List[Dict[str, Any]] = []
     for r in page_rows:
         item = _session_row_to_dict(r)
-        (
-            interacting,
-            xml_cnt,
-            dm_cnt,
-            sc_cnt,
-            guard_cnt,
-            gift_cnt,
-            _ukeys,
-            total_rev,
-            gift_rev,
-            sc_rev,
-            guard_rev,
-        ) = _resolve_session_danmaku(r)
-        item['interacting_users'] = interacting
-        item['danmaku_xml_count'] = xml_cnt
-        item['danmu_count'] = dm_cnt
-        item['sc_count'] = sc_cnt
-        item['guard_count'] = guard_cnt
-        item['gift_count'] = gift_cnt
-        item['total_revenue_yuan'] = total_rev
-        item['gift_revenue_yuan'] = gift_rev
-        item['sc_revenue_yuan'] = sc_rev
-        item['guard_revenue_yuan'] = guard_rev
+        dm_stats = _resolve_session_danmaku(r)
+        item['interacting_users'] = dm_stats.interacting_users
+        item['danmaku_xml_count'] = dm_stats.xml_count
+        item['danmu_count'] = dm_stats.danmu_count
+        item['sc_count'] = dm_stats.sc_count
+        item['guard_count'] = dm_stats.guard_count
+        item['guard_governor_count'] = dm_stats.guard_governor_count
+        item['guard_admiral_count'] = dm_stats.guard_admiral_count
+        item['guard_captain_count'] = dm_stats.guard_captain_count
+        item['guard_months'] = dm_stats.guard_months
+        item['guard_has_annual'] = dm_stats.guard_has_annual
+        item['guard_governor_months'] = dm_stats.guard_governor_months
+        item['guard_admiral_months'] = dm_stats.guard_admiral_months
+        item['guard_captain_months'] = dm_stats.guard_captain_months
+        item['guard_governor_has_annual'] = dm_stats.guard_governor_has_annual
+        item['guard_admiral_has_annual'] = dm_stats.guard_admiral_has_annual
+        item['guard_captain_has_annual'] = dm_stats.guard_captain_has_annual
+        item['guard_governor_annual_count'] = dm_stats.guard_governor_annual_count
+        item['guard_admiral_annual_count'] = dm_stats.guard_admiral_annual_count
+        item['guard_captain_annual_count'] = dm_stats.guard_captain_annual_count
+        item['gift_count'] = dm_stats.gift_count
+        item['total_revenue_yuan'] = dm_stats.total_revenue_yuan
+        item['gift_revenue_yuan'] = dm_stats.gift_revenue_yuan
+        item['sc_revenue_yuan'] = dm_stats.sc_revenue_yuan
+        item['guard_revenue_yuan'] = dm_stats.guard_revenue_yuan
+        item['guard_governor_revenue_yuan'] = dm_stats.guard_governor_revenue_yuan
+        item['guard_admiral_revenue_yuan'] = dm_stats.guard_admiral_revenue_yuan
+        item['guard_captain_revenue_yuan'] = dm_stats.guard_captain_revenue_yuan
         sessions.append(item)
 
     return {
@@ -586,6 +723,24 @@ def get_streamer_history(
             'gift_revenue_yuan': gift_revenue_yuan_summary,
             'sc_revenue_yuan': sc_revenue_yuan_summary,
             'guard_revenue_yuan': guard_revenue_yuan_summary,
+            'guard_count': guard_count_sum,
+            'guard_governor_count': guard_governor_count_sum,
+            'guard_admiral_count': guard_admiral_count_sum,
+            'guard_captain_count': guard_captain_count_sum,
+            'guard_months': guard_months_sum,
+            'guard_has_annual': guard_has_annual_any,
+            'guard_governor_months': guard_governor_months_sum,
+            'guard_admiral_months': guard_admiral_months_sum,
+            'guard_captain_months': guard_captain_months_sum,
+            'guard_governor_has_annual': guard_governor_has_annual_any,
+            'guard_admiral_has_annual': guard_admiral_has_annual_any,
+            'guard_captain_has_annual': guard_captain_has_annual_any,
+            'guard_governor_annual_count': guard_governor_annual_count_sum,
+            'guard_admiral_annual_count': guard_admiral_annual_count_sum,
+            'guard_captain_annual_count': guard_captain_annual_count_sum,
+            'guard_governor_revenue_yuan': guard_governor_revenue_yuan_summary,
+            'guard_admiral_revenue_yuan': guard_admiral_revenue_yuan_summary,
+            'guard_captain_revenue_yuan': guard_captain_revenue_yuan_summary,
             'revenue_session_count': sessions_with_revenue,
             'avg_interacting_users': avg_interacting_users,
             'total_unique_interacting_users': total_unique_interacting_users,

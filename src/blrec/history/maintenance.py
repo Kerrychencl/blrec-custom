@@ -41,6 +41,15 @@ def recover_on_conn(conn: sqlite3.Connection, reason: str) -> int:
         """,
         (reason,),
     )
+    conn.execute(
+        """
+        UPDATE recording_sessions
+        SET
+            ended_at = COALESCE(last_heartbeat_at, started_at),
+            duration_sec = MAX(0, COALESCE(last_heartbeat_at, started_at) - started_at)
+        WHERE status = 'danmaku_only' AND ended_at IS NULL
+        """
+    )
     return int(cur.rowcount or 0)
 
 

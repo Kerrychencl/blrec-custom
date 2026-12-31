@@ -68,11 +68,28 @@ CREATE TABLE IF NOT EXISTS recording_sessions (
     danmu_count INTEGER NOT NULL DEFAULT 0,
     sc_count INTEGER NOT NULL DEFAULT 0,
     guard_count INTEGER NOT NULL DEFAULT 0,
+    guard_governor_count INTEGER NOT NULL DEFAULT 0,
+    guard_admiral_count INTEGER NOT NULL DEFAULT 0,
+    guard_captain_count INTEGER NOT NULL DEFAULT 0,
+    guard_months INTEGER NOT NULL DEFAULT 0,
+    guard_has_annual INTEGER NOT NULL DEFAULT 0,
+    guard_governor_months INTEGER NOT NULL DEFAULT 0,
+    guard_admiral_months INTEGER NOT NULL DEFAULT 0,
+    guard_captain_months INTEGER NOT NULL DEFAULT 0,
+    guard_governor_has_annual INTEGER NOT NULL DEFAULT 0,
+    guard_admiral_has_annual INTEGER NOT NULL DEFAULT 0,
+    guard_captain_has_annual INTEGER NOT NULL DEFAULT 0,
+    guard_governor_annual_count INTEGER NOT NULL DEFAULT 0,
+    guard_admiral_annual_count INTEGER NOT NULL DEFAULT 0,
+    guard_captain_annual_count INTEGER NOT NULL DEFAULT 0,
     gift_count INTEGER NOT NULL DEFAULT 0,
     total_revenue_yuan REAL,
     gift_revenue_yuan REAL,
     sc_revenue_yuan REAL,
     guard_revenue_yuan REAL,
+    guard_governor_revenue_yuan REAL,
+    guard_admiral_revenue_yuan REAL,
+    guard_captain_revenue_yuan REAL,
     live_start_time REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_recording_sessions_started_at
@@ -346,6 +363,35 @@ def _session_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     danmu_count = max(0, int(_row_col(row, 'danmu_count', 0) or 0))
     sc_count = max(0, int(_row_col(row, 'sc_count', 0) or 0))
     guard_count = max(0, int(_row_col(row, 'guard_count', 0) or 0))
+    guard_governor_count = max(0, int(_row_col(row, 'guard_governor_count', 0) or 0))
+    guard_admiral_count = max(0, int(_row_col(row, 'guard_admiral_count', 0) or 0))
+    guard_captain_count = max(0, int(_row_col(row, 'guard_captain_count', 0) or 0))
+    guard_months = max(0, int(_row_col(row, 'guard_months', 0) or 0))
+    guard_has_annual = bool(int(_row_col(row, 'guard_has_annual', 0) or 0))
+    guard_governor_months = max(0, int(_row_col(row, 'guard_governor_months', 0) or 0))
+    guard_admiral_months = max(0, int(_row_col(row, 'guard_admiral_months', 0) or 0))
+    guard_captain_months = max(0, int(_row_col(row, 'guard_captain_months', 0) or 0))
+    guard_governor_annual_count = max(0, int(_row_col(row, 'guard_governor_annual_count', 0) or 0))
+    guard_admiral_annual_count = max(0, int(_row_col(row, 'guard_admiral_annual_count', 0) or 0))
+    guard_captain_annual_count = max(0, int(_row_col(row, 'guard_captain_annual_count', 0) or 0))
+    guard_governor_has_annual = (
+        bool(int(_row_col(row, 'guard_governor_has_annual', 0) or 0))
+        or guard_governor_annual_count > 0
+    )
+    guard_admiral_has_annual = (
+        bool(int(_row_col(row, 'guard_admiral_has_annual', 0) or 0))
+        or guard_admiral_annual_count > 0
+    )
+    guard_captain_has_annual = (
+        bool(int(_row_col(row, 'guard_captain_has_annual', 0) or 0))
+        or guard_captain_annual_count > 0
+    )
+    guard_has_annual = (
+        guard_has_annual
+        or guard_governor_has_annual
+        or guard_admiral_has_annual
+        or guard_captain_has_annual
+    )
     gift_count = max(0, int(_row_col(row, 'gift_count', 0) or 0))
 
     def _opt_rev(col: str) -> Optional[float]:
@@ -361,6 +407,9 @@ def _session_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     gift_revenue_yuan = _opt_rev('gift_revenue_yuan')
     sc_revenue_yuan = _opt_rev('sc_revenue_yuan')
     guard_revenue_yuan = _opt_rev('guard_revenue_yuan')
+    guard_governor_revenue_yuan = _opt_rev('guard_governor_revenue_yuan')
+    guard_admiral_revenue_yuan = _opt_rev('guard_admiral_revenue_yuan')
+    guard_captain_revenue_yuan = _opt_rev('guard_captain_revenue_yuan')
     live_start_raw = float(_row_col(row, 'live_start_time', 0.0) or 0.0)
     health_status, health_summary = _summarize_session_health(
         status=status,
@@ -407,11 +456,28 @@ def _session_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         'danmu_count': danmu_count,
         'sc_count': sc_count,
         'guard_count': guard_count,
+        'guard_governor_count': guard_governor_count,
+        'guard_admiral_count': guard_admiral_count,
+        'guard_captain_count': guard_captain_count,
+        'guard_months': guard_months,
+        'guard_has_annual': guard_has_annual,
+        'guard_governor_months': guard_governor_months,
+        'guard_admiral_months': guard_admiral_months,
+        'guard_captain_months': guard_captain_months,
+        'guard_governor_has_annual': guard_governor_has_annual,
+        'guard_admiral_has_annual': guard_admiral_has_annual,
+        'guard_captain_has_annual': guard_captain_has_annual,
+        'guard_governor_annual_count': guard_governor_annual_count,
+        'guard_admiral_annual_count': guard_admiral_annual_count,
+        'guard_captain_annual_count': guard_captain_annual_count,
         'gift_count': gift_count,
         'total_revenue_yuan': total_revenue_yuan,
         'gift_revenue_yuan': gift_revenue_yuan,
         'sc_revenue_yuan': sc_revenue_yuan,
         'guard_revenue_yuan': guard_revenue_yuan,
+        'guard_governor_revenue_yuan': guard_governor_revenue_yuan,
+        'guard_admiral_revenue_yuan': guard_admiral_revenue_yuan,
+        'guard_captain_revenue_yuan': guard_captain_revenue_yuan,
         'live_start_time': (live_start_raw if live_start_raw > 0.0 else None),
     }
 

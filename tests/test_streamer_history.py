@@ -1026,6 +1026,112 @@ class TestTranscodedQualityAndGhostCleanup(unittest.TestCase):
                 self.assertEqual(s_after['danmu_count'], 2)
                 self.assertEqual(s_after['sc_count'], 1)
                 self.assertEqual(s_after['gift_count'], 1)
+                self.assertEqual(s_after['guard_governor_count'], 0)
+                self.assertEqual(s_after['guard_admiral_count'], 0)
+                self.assertEqual(s_after['guard_captain_count'], 0)
+                self.assertEqual(after['summary']['guard_governor_count'], 0)
+                self.assertEqual(after['summary']['guard_admiral_count'], 0)
+                self.assertEqual(after['summary']['guard_captain_count'], 0)
+            finally:
+                store.close()
+
+    def test_guard_tier_months_and_annual_isolated_in_streamer_history(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / 'history.db'
+            xml1 = Path(tmpdir) / 's1_mixed.xml'
+            xml1.write_text(
+                '<?xml version="1.0" encoding="utf-8"?><i>'
+                '<guard ts="10.0" uid="11" user="AdmSingle" level="2" count="1" price="1998000" giftname="提督"/>'
+                '<toast ts="10.1" uid="11" user="AdmSingle" level="2" count="1" unit="月" price="1998000" role="提督"/>'
+                '<guard ts="20.0" uid="12" user="CapAnnual" level="3" count="12" price="198000" giftname="舰长"/>'
+                '<toast ts="20.1" uid="12" user="CapAnnual" level="3" count="12" unit="月" price="2046000" role="舰长"/>'
+                '<guard ts="30.0" uid="13" user="CapSingle" level="3" count="1" price="198000" giftname="舰长"/>'
+                '<toast ts="30.1" uid="13" user="CapSingle" level="3" count="1" unit="月" price="198000" role="舰长"/>'
+                '</i>',
+                encoding='utf-8',
+            )
+            xml2 = Path(tmpdir) / 's2_annual_gov_adm.xml'
+            xml2.write_text(
+                '<?xml version="1.0" encoding="utf-8"?><i>'
+                '<guard ts="10.0" uid="21" user="AdmAnnual" level="2" count="12" price="1998000" giftname="提督"/>'
+                '<toast ts="10.1" uid="21" user="AdmAnnual" level="2" count="12" unit="月" price="20000000" role="提督"/>'
+                '<guard ts="20.0" uid="22" user="GovAnnual" level="1" count="12" price="19998000" giftname="总督"/>'
+                '<toast ts="20.1" uid="22" user="GovAnnual" level="1" count="12" unit="月" price="200000000" role="总督"/>'
+                '</i>',
+                encoding='utf-8',
+            )
+
+            store = HistoryStore(str(db_path))
+            try:
+                room_id = 30288342
+                sid1 = store.start_session(
+                    room_id=room_id, user_name='TierTest', title='S1', started_at=1700000000.0
+                )
+                store.record_file(sid1, room_id, str(xml1), file_size=xml1.stat().st_size)
+                store.finish_session(sid1, status='finished', ended_at=1700003600.0, duration_sec=3600.0)
+
+                sid2 = store.start_session(
+                    room_id=room_id, user_name='TierTest', title='S2', started_at=1700010000.0
+                )
+                store.record_file(sid2, room_id, str(xml2), file_size=xml2.stat().st_size)
+                store.finish_session(sid2, status='finished', ended_at=1700013600.0, duration_sec=3600.0)
+                store.flush()
+
+                first = store.get_streamer_history(room_id)
+                store.flush()
+
+                by_id = {s['id']: s for s in first['sessions']}
+                # S1: admiral 1 month (no annual), captain 13 months (annual), governor 0
+                self.assertEqual(by_id[sid1]['guard_admiral_count'], 1)
+                self.assertEqual(by_id[sid1]['guard_admiral_months'], 1)
+                self.assertIs(by_id[sid1]['guard_admiral_has_annual'], False)
+                self.assertEqual(by_id[sid1]['guard_captain_count'], 2)
+                self.assertEqual(by_id[sid1]['guard_captain_months'], 13)
+                self.assertIs(by_id[sid1]['guard_captain_has_annual'], True)
+                self.assertEqual(by_id[sid1]['guard_governor_count'], 0)
+                self.assertEqual(by_id[sid1]['guard_governor_months'], 0)
+                self.assertIs(by_id[sid1]['guard_governor_has_annual'], False)
+                self.assertEqual(by_id[sid1]['guard_months'], 14)
+                self.assertIs(by_id[sid1]['guard_has_annual'], True)
+
+                # S2: admiral 12 months (annual), governor 12 months (annual), captain 0
+                self.assertEqual(by_id[sid2]['guard_admiral_count'], 1)
+                self.assertEqual(by_id[sid2]['guard_admiral_months'], 12)
+                self.assertIs(by_id[sid2]['guard_admiral_has_annual'], True)
+                self.assertEqual(by_id[sid2]['guard_governor_count'], 1)
+                self.assertEqual(by_id[sid2]['guard_governor_months'], 12)
+                self.assertIs(by_id[sid2]['guard_governor_has_annual'], True)
+                self.assertEqual(by_id[sid2]['guard_captain_count'], 0)
+                self.assertEqual(by_id[sid2]['guard_captain_months'], 0)
+                self.assertIs(by_id[sid2]['guard_captain_has_annual'], False)
+
+                # Summary across both sessions
+                hsum = first['summary']
+                self.assertEqual(hsum['guard_governor_months'], 12)
+                self.assertEqual(hsum['guard_admiral_months'], 13)
+                self.assertEqual(hsum['guard_captain_months'], 13)
+                self.assertIs(hsum['guard_governor_has_annual'], True)
+                self.assertIs(hsum['guard_admiral_has_annual'], True)
+                self.assertIs(hsum['guard_captain_has_annual'], True)
+                self.assertEqual(hsum['guard_months'], 38)
+                self.assertIs(hsum['guard_has_annual'], True)
+
+                # Delete XMLs & clear cache -> DB fallback retains all 6 per-tier fields
+                xml1.unlink()
+                xml2.unlink()
+                clear_danmaku_cache()
+                after = store.get_streamer_history(room_id)
+                after_by_id = {s['id']: s for s in after['sessions']}
+                self.assertEqual(after_by_id[sid1]['guard_admiral_months'], 1)
+                self.assertIs(after_by_id[sid1]['guard_admiral_has_annual'], False)
+                self.assertEqual(after_by_id[sid1]['guard_captain_months'], 13)
+                self.assertIs(after_by_id[sid1]['guard_captain_has_annual'], True)
+                self.assertEqual(after['summary']['guard_governor_months'], 12)
+                self.assertEqual(after['summary']['guard_admiral_months'], 13)
+                self.assertEqual(after['summary']['guard_captain_months'], 13)
+                self.assertIs(after['summary']['guard_governor_has_annual'], True)
+                self.assertIs(after['summary']['guard_admiral_has_annual'], True)
+                self.assertIs(after['summary']['guard_captain_has_annual'], True)
             finally:
                 store.close()
 

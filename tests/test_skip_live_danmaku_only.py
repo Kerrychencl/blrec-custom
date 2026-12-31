@@ -1082,6 +1082,292 @@ class TestSkipLiveDanmakuOnly(unittest.IsolatedAsyncioTestCase):
             finally:
                 store.close()
 
+    async def test_danmaku_writer_auto_flush_after_metadata_and_interval(self) -> None:
+        """驗證 DanmakuWriter 寫入 metadata 後立即落盤非空，超過 5 秒自動 flush，不破壞 complete()"""
+        from lxml import etree
+        from blrec.danmaku.io import DanmakuWriter
+        from blrec.danmaku.models import Danmu, Metadata
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            xml_path = os.path.join(tmpdir, 'auto_flush.xml')
+            clock = {'t': 100.0}
+            with patch('blrec.danmaku.io.time.monotonic', side_effect=lambda: clock['t']):
+                writer = DanmakuWriter(xml_path)
+                await writer.init()
+                await writer.write_metadata(
+                    Metadata(
+                        user_name='測試主播',
+                        room_id=10010,
+                        room_title='自動落盤測試',
+                        area='虛擬主播',
+                        parent_area='虛擬主播',
+                        live_start_time=1700000000,
+                        record_start_time=1700000000,
+                        recorder='blrec test',
+                    )
+                )
+                # Metadata flushed immediately without closing file
+                self.assertGreater(os.path.getsize(xml_path), 0)
+                raw_after_meta = Path(xml_path).read_text(encoding='utf-8')
+                self.assertIn('<metadata>', raw_after_meta)
+                self.assertFalse(raw_after_meta.endswith('</i>'))
+
+                # Write first danmu within 5s interval
+                clock['t'] = 102.0
+                await writer.write_danmu(
+                    Danmu(
+                        stime=1.0, mode=1, size=25, color=16777215,
+                        date=1700000001, pool=0, uid_hash='h1', uid='101',
+                        uname='觀眾A', dmid=1, text='第一條彈幕',
+                    )
+                )
+
+                # Advance past 5s interval and write second danmu -> triggers flush
+                clock['t'] = 106.0
+                await writer.write_danmu(
+                    Danmu(
+                        stime=6.0, mode=1, size=25, color=16777215,
+                        date=1700000006, pool=0, uid_hash='h2', uid='102',
+                        uname='觀眾B', dmid=2, text='第二條彈幕',
+                    )
+                )
+                raw_after_interval = Path(xml_path).read_text(encoding='utf-8')
+                self.assertIn('第一條彈幕', raw_after_interval)
+                self.assertIn('第二條彈幕', raw_after_interval)
+                self.assertFalse(raw_after_interval.endswith('</i>'))
+
+                await writer.complete()
+
+            final_text = Path(xml_path).read_text(encoding='utf-8')
+            self.assertTrue(final_text.endswith('</i>'))
+            root = etree.parse(xml_path).getroot()
+            self.assertEqual(len(root.xpath('/i/d')), 2)
+
+    async def test_skip_delete_heartbeat_resume_duration_and_archive_guard(self) -> None:
+        """開錄 → 刪檔跳過（danmaku_only）→ _sample_once 即時更新心跳與 danmu_count → 恢復錄製 → 關播"""
+        from blrec.history.danmaku_index import (
+            archive_session_danmaku_xmls,
+            discover_session_danmaku_xmls,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env = await self._build_pipeline(tmpdir, room_id=10011, live_start_time=1700011000)
+            store: HistoryStore = env['store']
+            service: HistoryService = env['service']
+            recorder: Recorder = env['recorder']
+            danmaku_client: _FakeDanmakuClient = env['danmaku_client']
+            out_dir: str = env['out_dir']
+            try:
+                # 1) Start normal recording with initial segment
+                await recorder._start_recording()
+                room_out = os.path.join(out_dir, '10011')
+                os.makedirs(room_out, exist_ok=True)
+                seg1_video = os.path.join(room_out, 'seg1.m4s')
+                Path(seg1_video).write_bytes(b'initial-video-bytes')
+                recorder._stream_recorder._impl._files.append(seg1_video)
+                await recorder.on_video_file_created(seg1_video, int(time.time()))
+                await recorder._danmaku_dumper.on_video_file_created(seg1_video, int(time.time()))
+                await asyncio.sleep(0.05)
+
+                now = time.time()
+                await danmaku_client.push(_danmu_packet(501, '前段觀眾', '前段彈幕', int(now)))
+                await asyncio.sleep(0.1)
+
+                # Backdate started_at by 600s before skipping with delete_files=True
+                with service._state_lock:
+                    service._active_sessions[10011].started_at = now - 600.0
+
+                # 2) Skip with delete_files=True -> becomes danmaku_only
+                skip_res = await recorder.skip_current_live(delete_files=True)
+                sid = service.mark_session_danmaku_only(
+                    10011,
+                    deleted_video_paths=skip_res['video_files'],
+                    internal_danmaku_files=skip_res['internal_danmaku_files'],
+                )
+                self.assertIsNotNone(sid)
+                assert sid is not None
+                with service._state_lock:
+                    st = service._active_sessions[10011]
+                    self.assertTrue(st.danmaku_only)
+                    self.assertEqual(st.video_paused_at, st.started_at)
+
+                # 3) Push danmu during skip and trigger _sample_once -> updates heartbeat & danmu_count, no fake metrics
+                await danmaku_client.push(_danmu_packet(502, '跳過觀眾', '跳過彈幕', int(now) + 1))
+                await asyncio.sleep(0.1)
+                self.assertGreaterEqual(recorder.danmu_total, 2)
+
+                service._sample_once(now=now + 5.0)
+                store.flush(timeout=5.0)
+                mid_detail = store.get_session_detail(sid)
+                self.assertIsNotNone(mid_detail)
+                assert mid_detail is not None
+                self.assertEqual(mid_detail['status'], 'danmaku_only')
+                self.assertEqual(mid_detail['danmu_count'], recorder.danmu_total)
+                self.assertAlmostEqual(mid_detail['last_heartbeat_at'], now + 5.0, places=2)
+                self.assertEqual(mid_detail['metrics'], [])
+
+                # 4) Resume recording
+                resumed_sid = service.resume_skipped_session(10011)
+                self.assertEqual(resumed_sid, sid)
+                cancel_res = await recorder.cancel_skip_current_live()
+                self.assertTrue(cancel_res['resumed_recording'])
+
+                seg2_video = os.path.join(room_out, 'seg2.m4s')
+                seg2_xml = os.path.join(room_out, 'seg2.xml')
+                Path(seg2_video).write_bytes(b'resumed-video-bytes-abcdef')
+                recorder._stream_recorder._impl._files.append(seg2_video)
+                await recorder.on_video_file_created(seg2_video, int(time.time()))
+                await recorder._danmaku_dumper.on_video_file_created(seg2_video, int(time.time()))
+                await asyncio.sleep(0.05)
+
+                await danmaku_client.push(_danmu_packet(503, '恢復觀眾', '恢復彈幕', int(now) + 10))
+                await asyncio.sleep(0.1)
+
+                # Sample during resumed recording: duration_sec must exclude the ~600s skipped period
+                sample_resumed_ts = time.time() + 10.0
+                service._sample_once(now=sample_resumed_ts)
+                store.flush(timeout=5.0)
+                resumed_detail = store.get_session_detail(sid)
+                self.assertIsNotNone(resumed_detail)
+                assert resumed_detail is not None
+                self.assertLess(resumed_detail['duration_sec'], 60.0)
+
+                # 5) Complete video & finish recording normally
+                await recorder.on_video_file_completed(seg2_video)
+                await recorder._danmaku_dumper.on_video_file_completed(seg2_video)
+                await recorder._stop_recording()
+                service.wait_danmaku_stats(timeout=5.0)
+                store.flush(timeout=5.0)
+
+                final_detail = store.get_session_detail(sid)
+                self.assertIsNotNone(final_detail)
+                assert final_detail is not None
+                self.assertEqual(final_detail['status'], 'finished')
+                # Final duration must exclude the ~600s deleted/skipped window
+                self.assertLess(final_detail['duration_sec'], 60.0)
+                self.assertEqual(final_detail['danmu_count'], 3)
+
+                # 6) Verify archived multi-segment XMLs and overwrite guard
+                room_archive = Path(store.danmaku_archive_dir) / '10011'
+                gz_files = sorted(room_archive.glob(f'session_{sid}_*.xml.gz'))
+                # Pre-skip seg0 + skip internal seg1 + resumed external seg2 => 3 archives (no duplicates)
+                self.assertEqual(len(gz_files), 3)
+                seg0_bytes_before = gz_files[0].read_bytes()
+
+                # discover_session_danmaku_xmls must prefer the 3 archived segments over the 1 external XML
+                discovered = discover_session_danmaku_xmls(
+                    [{'source_path': seg2_video}],
+                    archive_dir=store.danmaku_archive_dir,
+                    room_id=10011,
+                    session_id=sid,
+                )
+                self.assertEqual(len(discovered), 3)
+                self.assertTrue(all(p.endswith('.xml.gz') for p in discovered))
+
+                # archive_session_danmaku_xmls(..., force=False) must NOT overwrite session_{sid}_0.xml.gz
+                guarded = archive_session_danmaku_xmls(
+                    [seg2_xml],
+                    archive_dir=store.danmaku_archive_dir,
+                    room_id=10011,
+                    session_id=sid,
+                    force=False,
+                )
+                self.assertEqual(len(guarded), 3)
+                self.assertEqual(gz_files[0].read_bytes(), seg0_bytes_before)
+            finally:
+                if recorder.recording:
+                    await recorder._stop_recording()
+                await service.stop()
+
+    async def test_double_skip_delete_then_resume_duration_not_double_subtracted(self) -> None:
+        """同一場內兩次「本場不錄（刪檔）→ 恢復錄製」後下播，最終 duration_sec 不得重複扣除先前暫停時長"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env = await self._build_pipeline(tmpdir, room_id=10012, live_start_time=1700012000)
+            store: HistoryStore = env['store']
+            service: HistoryService = env['service']
+            recorder: Recorder = env['recorder']
+            out_dir: str = env['out_dir']
+            try:
+                await recorder._start_recording()
+                room_out = os.path.join(out_dir, '10012')
+                os.makedirs(room_out, exist_ok=True)
+
+                # Segment 1 before first skip
+                seg1_video = os.path.join(room_out, 'seg1.m4s')
+                Path(seg1_video).write_bytes(b'seg1-bytes')
+                recorder._stream_recorder._impl._files.append(seg1_video)
+                await recorder.on_video_file_created(seg1_video, int(time.time()))
+                await recorder._danmaku_dumper.on_video_file_created(seg1_video, int(time.time()))
+                await asyncio.sleep(0.05)
+
+                now = time.time()
+                with service._state_lock:
+                    service._active_sessions[10012].started_at = now - 1000.0
+
+                # 1st skip (delete_files=True) -> resume
+                skip1 = await recorder.skip_current_live(delete_files=True)
+                sid = service.mark_session_danmaku_only(
+                    10012,
+                    deleted_video_paths=skip1['video_files'],
+                    internal_danmaku_files=skip1['internal_danmaku_files'],
+                )
+                self.assertIsNotNone(sid)
+                assert sid is not None
+                service.resume_skipped_session(10012)
+                await recorder.cancel_skip_current_live()
+
+                # Segment 2 recorded briefly, then 2nd skip (delete_files=True) -> resume
+                seg2_video = os.path.join(room_out, 'seg2.m4s')
+                Path(seg2_video).write_bytes(b'seg2-bytes')
+                recorder._stream_recorder._impl._files.append(seg2_video)
+                await recorder.on_video_file_created(seg2_video, int(time.time()))
+                await recorder._danmaku_dumper.on_video_file_created(seg2_video, int(time.time()))
+                await asyncio.sleep(0.05)
+
+                skip2 = await recorder.skip_current_live(delete_files=True)
+                sid2 = service.mark_session_danmaku_only(
+                    10012,
+                    deleted_video_paths=skip2['video_files'],
+                    internal_danmaku_files=skip2['internal_danmaku_files'],
+                )
+                self.assertEqual(sid2, sid)
+                with service._state_lock:
+                    st = service._active_sessions[10012]
+                    self.assertEqual(st.video_paused_total_sec, 0.0)
+                    self.assertEqual(st.video_paused_at, st.started_at)
+
+                service.resume_skipped_session(10012)
+                await recorder.cancel_skip_current_live()
+
+                # Segment 3 recorded for a simulated 120s window before stream ends
+                seg3_video = os.path.join(room_out, 'seg3.m4s')
+                Path(seg3_video).write_bytes(b'seg3-final-video-bytes')
+                recorder._stream_recorder._impl._files.append(seg3_video)
+                await recorder.on_video_file_created(seg3_video, int(time.time()))
+                await recorder._danmaku_dumper.on_video_file_created(seg3_video, int(time.time()))
+                await asyncio.sleep(0.05)
+
+                with service._state_lock:
+                    # Shift started_at back by 120s after final resume so final segment elapsed ~120s
+                    service._active_sessions[10012].started_at -= 120.0
+
+                await recorder.on_video_file_completed(seg3_video)
+                await recorder._danmaku_dumper.on_video_file_completed(seg3_video)
+                await recorder._stop_recording()
+                service.wait_danmaku_stats(timeout=5.0)
+                store.flush(timeout=5.0)
+
+                final_detail = store.get_session_detail(sid)
+                self.assertIsNotNone(final_detail)
+                assert final_detail is not None
+                self.assertEqual(final_detail['status'], 'finished')
+                self.assertGreaterEqual(final_detail['duration_sec'], 100.0)
+                self.assertLessEqual(final_detail['duration_sec'], 150.0)
+            finally:
+                if recorder.recording:
+                    await recorder._stop_recording()
+                await service.stop()
+
 
 if __name__ == '__main__':
     unittest.main()
