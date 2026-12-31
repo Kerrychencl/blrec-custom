@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import html
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator, Final, List, Optional
 
@@ -182,8 +183,11 @@ class DanmakuWriter:
         f'    {_XML_STYLE}\n'
     )
 
+    _FLUSH_INTERVAL_SEC: Final[float] = 5.0
+
     def __init__(self, path: str):
         self._path = path
+        self._last_flush_at: float = 0.0
 
     async def __aenter__(self) -> DanmakuWriter:
         await self.init()
@@ -200,23 +204,35 @@ class DanmakuWriter:
         await self._file.write('</i>')
         await self._file.close()
 
+    async def _maybe_flush(self, *, force: bool = False) -> None:
+        now = time.monotonic()
+        if force or (now - self._last_flush_at >= self._FLUSH_INTERVAL_SEC):
+            await self._file.flush()
+            self._last_flush_at = now
+
     async def write_metadata(self, metadata: Metadata) -> None:
         await self._file.write(self._serialize_metadata(metadata))
+        await self._maybe_flush(force=True)
 
     async def write_danmu(self, danmu: Danmu) -> None:
         await self._file.write(self._serialize_danmu(danmu))
+        await self._maybe_flush()
 
     async def write_user_toast(self, toast: UserToast) -> None:
         await self._file.write(self._serialize_record('toast', toast, text_field='msg'))
+        await self._maybe_flush()
 
     async def write_gift_send_record(self, record: GiftSendRecord) -> None:
         await self._file.write(self._serialize_record('gift', record))
+        await self._maybe_flush()
 
     async def write_guard_buy_record(self, record: GuardBuyRecord) -> None:
         await self._file.write(self._serialize_record('guard', record))
+        await self._maybe_flush()
 
     async def write_super_chat_record(self, record: SuperChatRecord) -> None:
         await self._file.write(self._serialize_record('sc', record, text_field='message'))
+        await self._maybe_flush()
 
     def _serialize_metadata(self, metadata: Metadata) -> str:
         tz = timezone(timedelta(hours=8))

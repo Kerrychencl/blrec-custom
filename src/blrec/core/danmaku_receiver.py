@@ -2,7 +2,7 @@ import asyncio
 import time
 from asyncio import Queue, QueueFull
 from collections import OrderedDict
-from typing import Any, Final, List, Optional, Tuple
+from typing import Any, Dict, Final, List, Optional, Tuple
 
 from loguru import logger
 
@@ -36,7 +36,7 @@ class _BackupDanmakuBridge(DanmakuListener):
         await self._receiver._on_line_offline('backup')
 
     async def on_danmaku_received(self, danmu: Danmaku) -> None:
-        await self._receiver.on_danmaku_received(danmu)
+        await self._receiver._handle_danmaku(danmu, source='backup')
 
 
 class DanmakuReceiver(DanmakuListener, StoppableMixin):
@@ -65,6 +65,7 @@ class DanmakuReceiver(DanmakuListener, StoppableMixin):
         self._recent_red_pockets: 'OrderedDict[Tuple[object, ...], float]' = OrderedDict()
         self._recent_danmu: 'OrderedDict[Tuple[object, ...], List[Tuple[int, float]]]' = OrderedDict()
         self._recent_gifts: 'OrderedDict[Tuple[object, ...], float]' = OrderedDict()
+        self._recent_gift_counts: 'OrderedDict[Tuple[object, ...], Tuple[Dict[str, int], int, float]]' = OrderedDict()
         self._recent_guards: 'OrderedDict[Tuple[object, ...], float]' = OrderedDict()
         self._recent_super_chats: 'OrderedDict[Tuple[object, ...], List[Tuple[int, float]]]' = OrderedDict()
         self._backup_client: Optional[DanmakuClient] = None
@@ -330,12 +331,45 @@ class DanmakuReceiver(DanmakuListener, StoppableMixin):
             cache.popitem(last=False)
         return False
 
+    def _is_recent_gift_count_duplicate(
+        self,
+        key: Tuple[object, ...],
+        source: str,
+        window_sec: float,
+    ) -> bool:
+        now = time.monotonic()
+        cache = self._recent_gift_counts
+        while cache:
+            oldest_key, (_, _, oldest_ts) = next(iter(cache.items()))
+            if now - oldest_ts > window_sec:
+                cache.pop(oldest_key, None)
+            else:
+                break
+        entry = cache.get(key)
+        if entry is None or now - entry[2] > window_sec:
+            cache[key] = ({source: 1}, 1, now)
+            cache.move_to_end(key)
+            while len(cache) > self._DEDUP_MAX_SIZE:
+                cache.popitem(last=False)
+            return False
+        counts, emitted, _ = entry
+        new_count = counts.get(source, 0) + 1
+        counts[source] = new_count
+        if new_count > emitted:
+            cache[key] = (counts, new_count, now)
+            cache.move_to_end(key)
+            return False
+        cache[key] = (counts, emitted, now)
+        cache.move_to_end(key)
+        return True
+
     def _enqueue_if_unique(
         self,
         msg: DanmakuMsg,
         *,
         from_history: bool = False,
         skip_gift_dedup: bool = False,
+        source: str = 'primary',
     ) -> bool:
         if isinstance(msg, DanmuMsg):
             uid_int = int(msg.uid)
@@ -358,18 +392,26 @@ class DanmakuReceiver(DanmakuListener, StoppableMixin):
                 return False
         elif isinstance(msg, GiftSendMsg):
             if not skip_gift_dedup:
-                gift_key: Tuple[object, ...] = (
-                    int(msg.uid),
-                    msg.gift_name,
-                    int(msg.count),
-                    msg.coin_type,
-                    int(msg.price),
-                    int(msg.timestamp),
-                )
-                if self._is_recent_duplicate(
-                    self._recent_gifts, gift_key, self._GIFT_DEDUP_WINDOW_SEC
-                ):
-                    return False
+                if msg.tid:
+                    if self._is_recent_duplicate(
+                        self._recent_gifts,
+                        ('tid', msg.tid),
+                        self._GIFT_DEDUP_WINDOW_SEC,
+                    ):
+                        return False
+                else:
+                    gift_key: Tuple[object, ...] = (
+                        int(msg.uid),
+                        msg.gift_name,
+                        int(msg.count),
+                        msg.coin_type,
+                        int(msg.price),
+                        int(msg.timestamp),
+                    )
+                    if self._is_recent_gift_count_duplicate(
+                        gift_key, source, self._GIFT_DEDUP_WINDOW_SEC
+                    ):
+                        return False
         elif isinstance(msg, GuardBuyMsg):
             guard_key: Tuple[object, ...] = (
                 int(msg.uid),
@@ -401,6 +443,9 @@ class DanmakuReceiver(DanmakuListener, StoppableMixin):
         return True
 
     async def on_danmaku_received(self, danmu: Danmaku) -> None:
+        await self._handle_danmaku(danmu, source='primary')
+
+    async def _handle_danmaku(self, danmu: Danmaku, *, source: str = 'primary') -> None:
         cmd: str = danmu.get('cmd', '')
         if not cmd:
             return
@@ -466,7 +511,7 @@ class DanmakuReceiver(DanmakuListener, StoppableMixin):
             return
 
         for msg in msgs:
-            self._enqueue_if_unique(msg, skip_gift_dedup=skip_gift_dedup)
+            self._enqueue_if_unique(msg, skip_gift_dedup=skip_gift_dedup, source=source)
 
     def _clear_queue(self) -> None:
         self._queue = Queue(maxsize=self._MAX_QUEUE_SIZE)
@@ -474,5 +519,6 @@ class DanmakuReceiver(DanmakuListener, StoppableMixin):
         self._recent_red_pockets.clear()
         self._recent_danmu.clear()
         self._recent_gifts.clear()
+        self._recent_gift_counts.clear()
         self._recent_guards.clear()
         self._recent_super_chats.clear()

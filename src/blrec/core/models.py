@@ -219,6 +219,7 @@ class GiftSendMsg:
     uid: int
     uname: str
     timestamp: int  # timestamp in seconds
+    tid: str = ''
 
     @staticmethod
     def from_danmu(danmu: Danmaku) -> 'GiftSendMsg':
@@ -231,6 +232,7 @@ class GiftSendMsg:
             uid=int(data['uid']),
             uname=data['uname'],
             timestamp=int(data['timestamp']),
+            tid=str(data.get('tid') or '').strip(),
         )
 
     @staticmethod
