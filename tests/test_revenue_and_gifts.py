@@ -553,6 +553,13 @@ class TestDanmakuIndexAndRevenueSummary(unittest.TestCase):
             self.assertAlmostEqual(summary.sc_revenue_yuan, 80.0, places=2)
             # guard revenue: 138.0 (paired toast) + 396.0 (unmatched guard 198*2) + 1998.0 (standalone toast) = 2532.0
             self.assertAlmostEqual(summary.guard_revenue_yuan, 2532.0, places=2)
+            # guard three-tier breakdown: 0 governor, 1 admiral (¥1998), 2 captains (¥138 + ¥396 = ¥534)
+            self.assertEqual(summary.guard_governor_count, 0)
+            self.assertEqual(summary.guard_admiral_count, 1)
+            self.assertEqual(summary.guard_captain_count, 2)
+            self.assertAlmostEqual(summary.guard_governor_revenue_yuan, 0.0, places=2)
+            self.assertAlmostEqual(summary.guard_admiral_revenue_yuan, 1998.0, places=2)
+            self.assertAlmostEqual(summary.guard_captain_revenue_yuan, 534.0, places=2)
             # total revenue: 2 + 80 + 2532 = 2614.0
             self.assertAlmostEqual(summary.total_revenue_yuan, 2614.0, places=2)
             # Red pocket sender & standalone toast user must be included in unique_user_keys
@@ -1362,6 +1369,7 @@ class TestDanmakuArchiveAndPeriodRevenueSummary(unittest.TestCase):
                         recorder='blrec test',
                     )
                 )
+                # Red pocket with red_pocket=True -> must emit red_pocket="1"
                 await writer.write_gift_send_record(
                     mods.GiftSendRecord(
                         ts=10.0,
@@ -1374,6 +1382,7 @@ class TestDanmakuArchiveAndPeriodRevenueSummary(unittest.TestCase):
                         red_pocket=True,
                     )
                 )
+                # Legacy red pocket without red_pocket attribute
                 await writer.write_gift_send_record(
                     mods.GiftSendRecord(
                         ts=11.0,
@@ -1386,6 +1395,7 @@ class TestDanmakuArchiveAndPeriodRevenueSummary(unittest.TestCase):
                         red_pocket=False,
                     )
                 )
+                # Real gold gift sent by viewer after grabbing red pocket -> counted!
                 await writer.write_gift_send_record(
                     mods.GiftSendRecord(
                         ts=25.0,
@@ -1414,12 +1424,769 @@ class TestDanmakuArchiveAndPeriodRevenueSummary(unittest.TestCase):
             self.assertIsNotNone(summary)
             self.assertEqual(summary.gift_count, 3)
             self.assertEqual(len(summary.unique_user_keys), 3)
+            # Only the 50 x 100 gold seeds (= ¥5) real gift counts
             self.assertAlmostEqual(summary.gift_revenue_yuan, 5.0, places=2)
             self.assertAlmostEqual(summary.total_revenue_yuan, 5.0, places=2)
 
             rp_hits = di.search_danmaku_xml_audience(xml_path, '發紅包老闆')
             self.assertEqual(len(rp_hits), 1)
             self.assertIn('不計入流水', rp_hits[0].extra)
+
+    def test_guard_three_tiers_and_recalculate_all_danmaku_stats(self) -> None:
+        mods = _get_mods()
+        di = mods.danmaku_index
+        HistoryStore = mods.HistoryStore
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, 'history.db')
+            store = HistoryStore(db_path)
+            try:
+                room_id = 778899
+                now_ts = time.time()
+
+                # Session 1: XML with red pocket (¥100), real gift (¥5),
+                # 1 governor (guard+toast paired ¥19998), 1 admiral (standalone toast ¥1998),
+                # 1 captain (guard with empty level inferred from giftname ¥198)
+                vid1 = os.path.join(tmpdir, 's1.m4s')
+                xml1 = os.path.join(tmpdir, 's1.xml')
+                with open(vid1, 'wb') as fh:
+                    fh.write(b'v1')
+                xml1_content = """<?xml version="1.0" encoding="UTF-8"?>
+<i>
+  <d p="1.0,1,25,16777215,1700000001000,0,a,1" uid="801" user="觀眾A">hi</d>
+  <gift ts="5.0" uid="802" user="紅包俠" giftname="人气红包" giftcount="1" cointype="金瓜子" price="100000" red_pocket="1" />
+  <gift ts="6.0" uid="803" user="真實送禮" giftname="小花花" giftcount="50" cointype="金瓜子" price="100" />
+  <guard ts="10.0" uid="804" user="總督大老" giftname="总督" count="1" price="19998000" level="1" />
+  <toast ts="12.0" uid="804" user="總督大老" unit="月" count="1" price="19998000" role="总督" level="1">總督大老 开通了总督</toast>
+  <toast ts="20.0" uid="805" user="純提督" unit="月" count="1" price="1998000" role="提督" level="2">純提督 开通了提督</toast>
+  <guard ts="30.0" uid="806" user="無等級艦長" giftname="舰长" count="1" price="198000" level="" />
+</i>
+"""
+                with open(xml1, 'wt', encoding='utf-8') as fh:
+                    fh.write(xml1_content)
+
+                s1 = store.start_session(
+                    room_id=room_id,
+                    user_name='航海測試主播',
+                    title='含舊紅包灌水場次',
+                    started_at=now_ts - 7200.0,
+                )
+                store.record_file(s1, room_id, vid1, file_size=200)
+                store.finish_session(s1, status='finished', ended_at=now_ts - 3600.0, duration_sec=3600.0)
+                # Simulate old DB state: red pocket ¥100 was inflated into gift_revenue_yuan, and 3-tier cols are 0
+                store.update_session_danmaku_stats(
+                    s1,
+                    interacting_users=6,
+                    danmu_count=1,
+                    sc_count=0,
+                    guard_count=3,
+                    gift_count=2,
+                    total_revenue_yuan=22299.0,  # 105 gift + 22194 guard
+                    gift_revenue_yuan=105.0,
+                    sc_revenue_yuan=0.0,
+                    guard_revenue_yuan=22194.0,
+                )
+
+                # Session 2: Legacy finished session with NO XML on disk/archive
+                s2 = store.start_session(
+                    room_id=room_id,
+                    user_name='航海測試主播',
+                    title='無XML舊場次',
+                    started_at=now_ts - 14400.0,
+                )
+                store.finish_session(s2, status='finished', ended_at=now_ts - 10800.0, duration_sec=3600.0)
+                store.update_session_danmaku_stats(
+                    s2,
+                    interacting_users=10,
+                    danmu_count=20,
+                    sc_count=0,
+                    guard_count=2,
+                    gift_count=0,
+                    total_revenue_yuan=396.0,
+                    gift_revenue_yuan=0.0,
+                    sc_revenue_yuan=0.0,
+                    guard_revenue_yuan=396.0,
+                )
+
+                # Session 3: Active recording session (must be skipped by recalculate_all_danmaku_stats)
+                s3 = store.start_session(
+                    room_id=room_id,
+                    user_name='航海測試主播',
+                    title='錄製中場次',
+                    started_at=now_ts - 60.0,
+                )
+                self.assertTrue(store.flush(timeout=5.0))
+
+                # Run full recalculation
+                recalc = store.recalculate_all_danmaku_stats()
+                self.assertEqual(
+                    recalc,
+                    {'total': 2, 'updated': 1, 'skipped_no_xml': 1, 'skipped_truncated': 0},
+                )
+
+                # Verify list_sessions returns updated 3-tier fields and corrected revenue
+                listed = store.list_sessions(room_id=room_id)
+                by_id = {it['id']: it for it in listed['items']}
+                it1 = by_id[s1]
+                self.assertAlmostEqual(it1['gift_revenue_yuan'], 5.0, places=2)
+                self.assertAlmostEqual(it1['guard_revenue_yuan'], 22194.0, places=2)
+                self.assertAlmostEqual(it1['total_revenue_yuan'], 22199.0, places=2)
+                self.assertEqual(it1['guard_count'], 3)
+                self.assertEqual(it1['guard_governor_count'], 1)
+                self.assertEqual(it1['guard_admiral_count'], 1)
+                self.assertEqual(it1['guard_captain_count'], 1)
+                self.assertAlmostEqual(it1['guard_governor_revenue_yuan'], 19998.0, places=2)
+                self.assertAlmostEqual(it1['guard_admiral_revenue_yuan'], 1998.0, places=2)
+                self.assertAlmostEqual(it1['guard_captain_revenue_yuan'], 198.0, places=2)
+
+                # Legacy session without XML preserves guard_count=2 & guard_revenue_yuan=396.0
+                it2 = by_id[s2]
+                self.assertEqual(it2['guard_count'], 2)
+                self.assertEqual(it2['guard_governor_count'], 0)
+                self.assertEqual(it2['guard_admiral_count'], 0)
+                self.assertEqual(it2['guard_captain_count'], 0)
+                self.assertAlmostEqual(it2['guard_revenue_yuan'], 396.0, places=2)
+                self.assertAlmostEqual(it2['total_revenue_yuan'], 396.0, places=2)
+
+                # list_sessions summary aggregates 3-tier counts & revenues
+                lsum = listed['summary']
+                self.assertEqual(lsum['guard_governor_count'], 1)
+                self.assertEqual(lsum['guard_admiral_count'], 1)
+                self.assertEqual(lsum['guard_captain_count'], 1)
+                self.assertAlmostEqual(lsum['guard_governor_revenue_yuan'], 19998.0, places=2)
+                self.assertAlmostEqual(lsum['guard_admiral_revenue_yuan'], 1998.0, places=2)
+                self.assertAlmostEqual(lsum['guard_captain_revenue_yuan'], 198.0, places=2)
+                self.assertAlmostEqual(lsum['total_revenue_yuan'], 22595.0, places=2)
+
+                # get_streamer_history returns 3-tier fields in both summary and sessions
+                hist = store.get_streamer_history(room_id)
+                hsum = hist['summary']
+                self.assertEqual(hsum['guard_governor_count'], 1)
+                self.assertEqual(hsum['guard_admiral_count'], 1)
+                self.assertEqual(hsum['guard_captain_count'], 1)
+                self.assertAlmostEqual(hsum['guard_governor_revenue_yuan'], 19998.0, places=2)
+                self.assertAlmostEqual(hsum['guard_admiral_revenue_yuan'], 1998.0, places=2)
+                self.assertAlmostEqual(hsum['guard_captain_revenue_yuan'], 198.0, places=2)
+                self.assertAlmostEqual(hsum['gift_revenue_yuan'], 5.0, places=2)
+
+                hs_by_id = {s['id']: s for s in hist['sessions']}
+                self.assertEqual(hs_by_id[s1]['guard_governor_count'], 1)
+                self.assertEqual(hs_by_id[s1]['guard_admiral_count'], 1)
+                self.assertEqual(hs_by_id[s1]['guard_captain_count'], 1)
+                self.assertEqual(hs_by_id[s2]['guard_count'], 2)
+                self.assertEqual(hs_by_id[s2]['guard_captain_count'], 0)
+                self.assertIn(s3, hs_by_id)
+            finally:
+                store.close()
+
+    def test_guard_months_and_annual_flag_end_to_end(self) -> None:
+        from blrec.history.danmaku_index import summarize_danmaku_xml
+        from blrec.history.store import HistoryStore
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # 1) 1x 12-month annual captain (2046元) + 2x single-month captains (138元 + 198元)
+            xml_mixed = os.path.join(tmpdir, 'mixed_annual.xml')
+            with open(xml_mixed, 'w', encoding='utf-8') as f:
+                f.write(
+                    '<?xml version="1.0" encoding="UTF-8"?><i>\n'
+                    '  <guard ts="10.0" uid="101" user="AnnualUser" level="3" count="12" price="198000" giftname="舰长"/>\n'
+                    '  <toast ts="10.5" uid="101" user="AnnualUser" level="3" count="12" unit="月" price="2046000" role="舰长"/>\n'
+                    '  <guard ts="20.0" uid="102" user="RenewUser" level="3" count="1" price="198000" giftname="舰长"/>\n'
+                    '  <toast ts="20.2" uid="102" user="RenewUser" level="3" count="1" unit="月" price="138000" role="舰长"/>\n'
+                    '  <guard ts="30.0" uid="103" user="NormalUser" level="3" count="1" price="198000" giftname="舰长"/>\n'
+                    '  <toast ts="30.3" uid="103" user="NormalUser" level="3" count="1" unit="月" price="198000" role="舰长"/>\n'
+                    '</i>\n'
+                )
+
+            s_mixed = summarize_danmaku_xml(xml_mixed)
+            self.assertIsNotNone(s_mixed)
+            assert s_mixed is not None
+            self.assertEqual(s_mixed.guard_count, 3)
+            self.assertEqual(s_mixed.guard_captain_count, 3)
+            self.assertEqual(s_mixed.guard_months, 14)
+            self.assertTrue(s_mixed.guard_has_annual)
+            self.assertAlmostEqual(s_mixed.guard_revenue_yuan, 2382.0, places=2)
+
+            # 2) unit="年" with count="1" => 12 months & guard_has_annual=True
+            xml_unit_year = os.path.join(tmpdir, 'unit_year.xml')
+            with open(xml_unit_year, 'w', encoding='utf-8') as f:
+                f.write(
+                    '<?xml version="1.0" encoding="UTF-8"?><i>\n'
+                    '  <toast ts="15.0" uid="201" user="YearUser" level="3" count="1" unit="年" price="2046000" role="舰长"/>\n'
+                    '</i>\n'
+                )
+
+            s_year = summarize_danmaku_xml(xml_unit_year)
+            self.assertIsNotNone(s_year)
+            assert s_year is not None
+            self.assertEqual(s_year.guard_count, 1)
+            self.assertEqual(s_year.guard_months, 12)
+            self.assertTrue(s_year.guard_has_annual)
+
+            # 3) All single-month guards => guard_months == guard_count & guard_has_annual=False
+            xml_monthly = os.path.join(tmpdir, 'monthly_only.xml')
+            with open(xml_monthly, 'w', encoding='utf-8') as f:
+                f.write(
+                    '<?xml version="1.0" encoding="UTF-8"?><i>\n'
+                    '  <guard ts="10.0" uid="301" user="M1" level="3" count="1" price="198000" giftname="舰长"/>\n'
+                    '  <toast ts="10.2" uid="301" user="M1" level="3" count="1" unit="月" price="198000" role="舰长"/>\n'
+                    '  <guard ts="20.0" uid="302" user="M2" level="3" count="1" price="198000" giftname="舰长"/>\n'
+                    '  <toast ts="20.2" uid="302" user="M2" level="3" count="1" unit="月" price="138000" role="舰长"/>\n'
+                    '</i>\n'
+                )
+
+            s_monthly = summarize_danmaku_xml(xml_monthly)
+            self.assertIsNotNone(s_monthly)
+            assert s_monthly is not None
+            self.assertEqual(s_monthly.guard_count, 2)
+            self.assertEqual(s_monthly.guard_months, 2)
+            self.assertFalse(s_monthly.guard_has_annual)
+
+            # 4) End-to-end via HistoryStore: recalculate_all_danmaku_stats, list_sessions, get_streamer_history
+            db_path = os.path.join(tmpdir, 'history.db')
+            store = HistoryStore(db_path)
+            try:
+                room_id = 778899
+                now = time.time()
+                sid1 = store.start_session(
+                    room_id=room_id,
+                    user_name='AnnualStreamer',
+                    title='Annual Live',
+                    started_at=now - 7200,
+                )
+                store.record_file(sid1, room_id, xml_mixed, file_size=1024)
+                store.finish_session(
+                    sid1,
+                    status='finished',
+                    ended_at=now - 5400,
+                    duration_sec=1800.0,
+                )
+
+                sid2 = store.start_session(
+                    room_id=room_id,
+                    user_name='AnnualStreamer',
+                    title='Monthly Live',
+                    started_at=now - 3600,
+                )
+                store.record_file(sid2, room_id, xml_monthly, file_size=1024)
+                store.finish_session(
+                    sid2,
+                    status='finished',
+                    ended_at=now - 1800,
+                    duration_sec=1800.0,
+                )
+                store.flush(timeout=5.0)
+
+                recalc = store.recalculate_all_danmaku_stats()
+                self.assertEqual(
+                    recalc,
+                    {'total': 2, 'updated': 2, 'skipped_no_xml': 0, 'skipped_truncated': 0},
+                )
+
+                listed = store.list_sessions(room_id=room_id)
+                by_id = {it['id']: it for it in listed['items']}
+                self.assertEqual(by_id[sid1]['guard_count'], 3)
+                self.assertEqual(by_id[sid1]['guard_months'], 14)
+                self.assertIs(by_id[sid1]['guard_has_annual'], True)
+                self.assertAlmostEqual(by_id[sid1]['guard_revenue_yuan'], 2382.0, places=2)
+
+                self.assertEqual(by_id[sid2]['guard_count'], 2)
+                self.assertEqual(by_id[sid2]['guard_months'], 2)
+                self.assertIs(by_id[sid2]['guard_has_annual'], False)
+
+                lsum = listed['summary']
+                self.assertEqual(lsum['guard_months'], 16)
+                self.assertIs(lsum['guard_has_annual'], True)
+
+                hist = store.get_streamer_history(room_id)
+                hsum = hist['summary']
+                self.assertEqual(hsum['guard_count'], 5)
+                self.assertEqual(hsum['guard_months'], 16)
+                self.assertIs(hsum['guard_has_annual'], True)
+
+                hs_by_id = {s['id']: s for s in hist['sessions']}
+                self.assertEqual(hs_by_id[sid1]['guard_months'], 14)
+                self.assertIs(hs_by_id[sid1]['guard_has_annual'], True)
+                self.assertEqual(hs_by_id[sid2]['guard_months'], 2)
+                self.assertIs(hs_by_id[sid2]['guard_has_annual'], False)
+            finally:
+                store.close()
+
+    def test_guard_months_and_annual_isolated_per_tier(self) -> None:
+        from blrec.history.danmaku_index import summarize_danmaku_xml
+        from blrec.history.store import HistoryStore
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # Session 1: 1x single-month admiral + 1x 12-month annual captain + 1x single-month captain
+            xml_mixed_tiers = os.path.join(tmpdir, 'mixed_tiers.xml')
+            with open(xml_mixed_tiers, 'w', encoding='utf-8') as f:
+                f.write(
+                    '<?xml version="1.0" encoding="UTF-8"?><i>\n'
+                    '  <guard ts="10.0" uid="501" user="Adm1" level="2" count="1" price="1998000" giftname="提督"/>\n'
+                    '  <toast ts="10.2" uid="501" user="Adm1" level="2" count="1" unit="月" price="1998000" role="提督"/>\n'
+                    '  <guard ts="20.0" uid="502" user="CapAnnual" level="3" count="12" price="198000" giftname="舰长"/>\n'
+                    '  <toast ts="20.2" uid="502" user="CapAnnual" level="3" count="12" unit="月" price="2046000" role="舰长"/>\n'
+                    '  <guard ts="30.0" uid="503" user="Cap1" level="3" count="1" price="198000" giftname="舰长"/>\n'
+                    '  <toast ts="30.2" uid="503" user="Cap1" level="3" count="1" unit="月" price="198000" role="舰长"/>\n'
+                    '</i>\n'
+                )
+
+            s1 = summarize_danmaku_xml(xml_mixed_tiers)
+            self.assertIsNotNone(s1)
+            assert s1 is not None
+            self.assertEqual(s1.guard_admiral_count, 1)
+            self.assertEqual(s1.guard_admiral_months, 1)
+            self.assertFalse(s1.guard_admiral_has_annual)
+            self.assertEqual(s1.guard_captain_count, 2)
+            self.assertEqual(s1.guard_captain_months, 13)
+            self.assertTrue(s1.guard_captain_has_annual)
+            self.assertEqual(s1.guard_governor_count, 0)
+            self.assertEqual(s1.guard_governor_months, 0)
+            self.assertFalse(s1.guard_governor_has_annual)
+            self.assertEqual(s1.guard_months, 14)
+            self.assertTrue(s1.guard_has_annual)
+
+            # Session 2: 1x 12-month annual admiral (via <guard>+<toast>)
+            xml_annual_admiral = os.path.join(tmpdir, 'annual_admiral.xml')
+            with open(xml_annual_admiral, 'w', encoding='utf-8') as f:
+                f.write(
+                    '<?xml version="1.0" encoding="UTF-8"?><i>\n'
+                    '  <guard ts="15.0" uid="601" user="AdmYear" level="2" count="12" price="1998000" giftname="提督"/>\n'
+                    '  <toast ts="15.2" uid="601" user="AdmYear" level="2" count="12" unit="月" price="20000000" role="提督"/>\n'
+                    '</i>\n'
+                )
+
+            # Session 3: 1x 12-month annual governor (standalone <toast> fallback without <guard>)
+            xml_annual_governor = os.path.join(tmpdir, 'annual_governor.xml')
+            with open(xml_annual_governor, 'w', encoding='utf-8') as f:
+                f.write(
+                    '<?xml version="1.0" encoding="UTF-8"?><i>\n'
+                    '  <toast ts="25.0" uid="701" user="GovYear" level="1" count="1" unit="年" price="200000000" role="总督"/>\n'
+                    '</i>\n'
+                )
+
+            db_path = os.path.join(tmpdir, 'tier_history.db')
+            store = HistoryStore(db_path)
+            try:
+                room_id = 889900
+                now = time.time()
+                sid1 = store.start_session(
+                    room_id=room_id, user_name='TierStreamer', title='Mixed', started_at=now - 10800
+                )
+                store.record_file(sid1, room_id, xml_mixed_tiers, file_size=512)
+                store.finish_session(sid1, status='finished', ended_at=now - 9000, duration_sec=1800.0)
+
+                sid2 = store.start_session(
+                    room_id=room_id, user_name='TierStreamer', title='AnnualAdm', started_at=now - 7200
+                )
+                store.record_file(sid2, room_id, xml_annual_admiral, file_size=512)
+                store.finish_session(sid2, status='finished', ended_at=now - 5400, duration_sec=1800.0)
+
+                sid3 = store.start_session(
+                    room_id=room_id, user_name='TierStreamer', title='AnnualGov', started_at=now - 3600
+                )
+                store.record_file(sid3, room_id, xml_annual_governor, file_size=512)
+                store.finish_session(sid3, status='finished', ended_at=now - 1800, duration_sec=1800.0)
+                store.flush(timeout=5.0)
+
+                store.recalculate_all_danmaku_stats()
+                listed = store.list_sessions(room_id=room_id)
+                by_id = {it['id']: it for it in listed['items']}
+
+                # Session 1: only captain has annual, admiral is single-month
+                self.assertEqual(by_id[sid1]['guard_admiral_count'], 1)
+                self.assertEqual(by_id[sid1]['guard_admiral_months'], 1)
+                self.assertIs(by_id[sid1]['guard_admiral_has_annual'], False)
+                self.assertEqual(by_id[sid1]['guard_captain_count'], 2)
+                self.assertEqual(by_id[sid1]['guard_captain_months'], 13)
+                self.assertIs(by_id[sid1]['guard_captain_has_annual'], True)
+                self.assertEqual(by_id[sid1]['guard_governor_months'], 0)
+                self.assertIs(by_id[sid1]['guard_governor_has_annual'], False)
+
+                # Session 2: only admiral has annual
+                self.assertEqual(by_id[sid2]['guard_admiral_months'], 12)
+                self.assertIs(by_id[sid2]['guard_admiral_has_annual'], True)
+                self.assertEqual(by_id[sid2]['guard_governor_months'], 0)
+                self.assertIs(by_id[sid2]['guard_governor_has_annual'], False)
+                self.assertEqual(by_id[sid2]['guard_captain_months'], 0)
+                self.assertIs(by_id[sid2]['guard_captain_has_annual'], False)
+
+                # Session 3: only governor has annual
+                self.assertEqual(by_id[sid3]['guard_governor_months'], 12)
+                self.assertIs(by_id[sid3]['guard_governor_has_annual'], True)
+                self.assertEqual(by_id[sid3]['guard_admiral_months'], 0)
+                self.assertIs(by_id[sid3]['guard_admiral_has_annual'], False)
+                self.assertEqual(by_id[sid3]['guard_captain_months'], 0)
+                self.assertIs(by_id[sid3]['guard_captain_has_annual'], False)
+
+                # list_sessions summary
+                lsum = listed['summary']
+                self.assertEqual(lsum['guard_months'], 38)
+                self.assertIs(lsum['guard_has_annual'], True)
+                self.assertEqual(lsum['guard_governor_months'], 12)
+                self.assertEqual(lsum['guard_admiral_months'], 13)
+                self.assertEqual(lsum['guard_captain_months'], 13)
+                self.assertIs(lsum['guard_governor_has_annual'], True)
+                self.assertIs(lsum['guard_admiral_has_annual'], True)
+                self.assertIs(lsum['guard_captain_has_annual'], True)
+
+                # get_streamer_history summary
+                hist = store.get_streamer_history(room_id)
+                hsum = hist['summary']
+                self.assertEqual(hsum['guard_months'], 38)
+                self.assertIs(hsum['guard_has_annual'], True)
+                self.assertEqual(hsum['guard_governor_months'], 12)
+                self.assertEqual(hsum['guard_admiral_months'], 13)
+                self.assertEqual(hsum['guard_captain_months'], 13)
+                self.assertIs(hsum['guard_governor_has_annual'], True)
+                self.assertIs(hsum['guard_admiral_has_annual'], True)
+                self.assertIs(hsum['guard_captain_has_annual'], True)
+            finally:
+                store.close()
+
+    def test_legacy_official_red_pocket_without_attr_excluded_from_revenue(self) -> None:
+        from blrec.history.danmaku_index import (
+            search_danmaku_xml_audience,
+            summarize_danmaku_xml,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            xml_path = os.path.join(tmpdir, 'legacy_official_rp.xml')
+            with open(xml_path, 'w', encoding='utf-8') as f:
+                f.write(
+                    '<?xml version="1.0" encoding="UTF-8"?><i>\n'
+                    '  <gift ts="10.0" uid="9617619" user="哔哩哔哩直播" giftname="红包" giftcount="1" cointype="金瓜子" price="150000"/>\n'
+                    '  <gift ts="315.0" uid="1001" user="觀眾甲" giftname="疯狂应援" giftcount="1" cointype="金瓜子" price="10000"/>\n'
+                    '</i>\n'
+                )
+
+            summary = summarize_danmaku_xml(xml_path)
+            self.assertIsNotNone(summary)
+            assert summary is not None
+            self.assertAlmostEqual(summary.gift_revenue_yuan, 10.0, places=2)
+            self.assertAlmostEqual(summary.total_revenue_yuan, 10.0, places=2)
+            self.assertEqual(summary.gift_count, 2)
+
+            matches = search_danmaku_xml_audience(xml_path, '哔哩哔哩直播')
+            self.assertEqual(len(matches), 1)
+            self.assertIn('不計入流水', matches[0].extra)
+
+    def test_recalculate_all_skips_truncated_xml(self) -> None:
+        from blrec.history.store import HistoryStore
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            trunc_xml = os.path.join(tmpdir, 'truncated_session.xml')
+            with open(trunc_xml, 'w', encoding='utf-8') as f:
+                f.write(
+                    '<?xml version="1.0" encoding="UTF-8"?><i>\n'
+                    '  <d p="1.0,1,25,16777215,1700000001,0,0,0" uid="1001" user="U1">hello</d>\n'
+                    '  <d p="2.0,1,25,16777215,1700000002,0,0,0" uid="1002" user="U2">world</d>\n'
+                    '  <gift ts="3.0" uid="1001" user="U1" giftname="小花花" giftcount="1" cointype="金瓜子" price="5000"/>\n'
+                    '</i>\n'
+                )
+
+            db_path = os.path.join(tmpdir, 'history.db')
+            store = HistoryStore(db_path)
+            try:
+                room_id = 889900
+                now = time.time()
+                sid = store.start_session(
+                    room_id=room_id,
+                    user_name='TruncStreamer',
+                    title='Truncated Live',
+                    started_at=now - 3600,
+                )
+                store.record_file(sid, room_id, trunc_xml, file_size=512)
+                store.finish_session(
+                    sid,
+                    status='finished',
+                    ended_at=now - 1800,
+                    duration_sec=1800.0,
+                )
+                store.update_session_danmaku_stats(
+                    sid,
+                    interacting_users=120,
+                    danmu_count=1000,
+                    sc_count=0,
+                    guard_count=0,
+                    gift_count=10,
+                    total_revenue_yuan=500.0,
+                    gift_revenue_yuan=500.0,
+                    sc_revenue_yuan=0.0,
+                    guard_revenue_yuan=0.0,
+                )
+                self.assertTrue(store.flush(timeout=5.0))
+
+                recalc = store.recalculate_all_danmaku_stats()
+                self.assertEqual(recalc['skipped_truncated'], 1)
+                self.assertEqual(recalc['updated'], 0)
+                self.assertEqual(
+                    recalc,
+                    {'total': 1, 'updated': 0, 'skipped_no_xml': 0, 'skipped_truncated': 1},
+                )
+
+                listed = store.list_sessions(room_id=room_id)
+                self.assertEqual(len(listed['items']), 1)
+                it = listed['items'][0]
+                self.assertEqual(it['danmu_count'], 1000)
+                self.assertAlmostEqual(it['total_revenue_yuan'], 500.0, places=2)
+                self.assertAlmostEqual(it['gift_revenue_yuan'], 500.0, places=2)
+            finally:
+                store.close()
+
+    def test_guard_tier_annual_count_and_summary(self) -> None:
+        from blrec.history.danmaku_index import summarize_danmaku_xml
+        from blrec.history.store import HistoryStore
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # Session 1: 2 monthly captains + 1 annual captain (count=3, annual=1, months=14)
+            #            + 1 monthly admiral + 1 annual admiral (count=2, annual=1, months=13)
+            xml1 = os.path.join(tmpdir, 'guard_mix_1.xml')
+            with open(xml1, 'w', encoding='utf-8') as f:
+                f.write(
+                    '<?xml version="1.0" encoding="UTF-8"?><i>\n'
+                    '  <guard ts="10.0" uid="101" user="船員A" giftname="舰长" count="1" price="198000" level="3"/>\n'
+                    '  <guard ts="20.0" uid="102" user="船員B" giftname="舰长" count="1" price="198000" level="3"/>\n'
+                    '  <guard ts="30.0" uid="103" user="年艦C" giftname="舰长" count="12" price="198000" level="3"/>\n'
+                    '  <toast ts="30.5" uid="103" user="年艦C" unit="年" count="1" price="1980000" role="舰长" level="3">年艦C 开通了年费舰长</toast>\n'
+                    '  <guard ts="40.0" uid="104" user="提督D" giftname="提督" count="1" price="1998000" level="2"/>\n'
+                    '  <guard ts="50.0" uid="105" user="年提E" giftname="提督" count="12" price="1998000" level="2"/>\n'
+                    '</i>\n'
+                )
+
+            # Session 2: toast-only fallback with 2 annual governors + 1 annual captain
+            xml2 = os.path.join(tmpdir, 'guard_mix_2.xml')
+            with open(xml2, 'w', encoding='utf-8') as f:
+                f.write(
+                    '<?xml version="1.0" encoding="UTF-8"?><i>\n'
+                    '  <toast ts="10.0" uid="201" user="年總A" unit="年" count="1" price="199980000" role="总督" level="1">年總A 开通了总督</toast>\n'
+                    '  <toast ts="20.0" uid="202" user="年總B" unit="月" count="12" price="199980000" role="总督" level="1">年總B 开通了总督</toast>\n'
+                    '  <toast ts="30.0" uid="203" user="年艦F" unit="年" count="1" price="1980000" role="舰长" level="3">年艦F 开通了舰长</toast>\n'
+                    '</i>\n'
+                )
+
+            s1_sum = summarize_danmaku_xml(xml1)
+            self.assertIsNotNone(s1_sum)
+            assert s1_sum is not None
+            self.assertEqual(s1_sum.guard_captain_count, 3)
+            self.assertEqual(s1_sum.guard_captain_annual_count, 1)
+            self.assertEqual(s1_sum.guard_captain_months, 14)
+            self.assertTrue(s1_sum.guard_captain_has_annual)
+            self.assertEqual(s1_sum.guard_admiral_count, 2)
+            self.assertEqual(s1_sum.guard_admiral_annual_count, 1)
+            self.assertEqual(s1_sum.guard_admiral_months, 13)
+            self.assertTrue(s1_sum.guard_admiral_has_annual)
+            self.assertEqual(s1_sum.guard_governor_annual_count, 0)
+
+            s2_sum = summarize_danmaku_xml(xml2)
+            self.assertIsNotNone(s2_sum)
+            assert s2_sum is not None
+            self.assertEqual(s2_sum.guard_governor_count, 2)
+            self.assertEqual(s2_sum.guard_governor_annual_count, 2)
+            self.assertEqual(s2_sum.guard_governor_months, 24)
+            self.assertTrue(s2_sum.guard_governor_has_annual)
+            self.assertEqual(s2_sum.guard_captain_count, 1)
+            self.assertEqual(s2_sum.guard_captain_annual_count, 1)
+            self.assertEqual(s2_sum.guard_captain_months, 12)
+
+            db_path = os.path.join(tmpdir, 'history.db')
+            store = HistoryStore(db_path)
+            try:
+                room_id = 778899
+                now = time.time()
+                sid1 = store.start_session(
+                    room_id=room_id, user_name='AnnualStreamer', title='S1', started_at=now - 7200
+                )
+                store.record_file(sid1, room_id, xml1, file_size=512)
+                store.finish_session(sid1, status='finished', ended_at=now - 3600, duration_sec=3600.0)
+
+                sid2 = store.start_session(
+                    room_id=room_id, user_name='AnnualStreamer', title='S2', started_at=now - 3000
+                )
+                store.record_file(sid2, room_id, xml2, file_size=512)
+                store.finish_session(sid2, status='finished', ended_at=now - 600, duration_sec=2400.0)
+                self.assertTrue(store.flush(timeout=5.0))
+
+                # list_sessions triggers backfill and aggregates summary
+                listed = store.list_sessions(room_id=room_id)
+                self.assertTrue(store.flush(timeout=5.0))
+                by_id = {int(it['id']): it for it in listed['items']}
+                self.assertEqual(by_id[sid1]['guard_captain_count'], 3)
+                self.assertEqual(by_id[sid1]['guard_captain_annual_count'], 1)
+                self.assertEqual(by_id[sid1]['guard_captain_months'], 14)
+                self.assertEqual(by_id[sid1]['guard_admiral_annual_count'], 1)
+                self.assertEqual(by_id[sid1]['guard_governor_annual_count'], 0)
+                self.assertEqual(by_id[sid2]['guard_governor_annual_count'], 2)
+                self.assertEqual(by_id[sid2]['guard_captain_annual_count'], 1)
+
+                lsum = listed['summary']
+                self.assertEqual(lsum['guard_governor_annual_count'], 2)
+                self.assertEqual(lsum['guard_admiral_annual_count'], 1)
+                self.assertEqual(lsum['guard_captain_annual_count'], 2)
+
+                # Second list_sessions reads directly from persisted SQLite columns
+                listed2 = store.list_sessions(room_id=room_id)
+                lsum2 = listed2['summary']
+                self.assertEqual(lsum2['guard_governor_annual_count'], 2)
+                self.assertEqual(lsum2['guard_admiral_annual_count'], 1)
+                self.assertEqual(lsum2['guard_captain_annual_count'], 2)
+
+                # get_streamer_history summary
+                hist = store.get_streamer_history(room_id)
+                hsum = hist['summary']
+                self.assertEqual(hsum['guard_governor_annual_count'], 2)
+                self.assertEqual(hsum['guard_admiral_annual_count'], 1)
+                self.assertEqual(hsum['guard_captain_annual_count'], 2)
+                h_by_id = {int(it['id']): it for it in hist['sessions']}
+                self.assertEqual(h_by_id[sid1]['guard_captain_annual_count'], 1)
+                self.assertEqual(h_by_id[sid2]['guard_governor_annual_count'], 2)
+            finally:
+                store.close()
+
+    def test_pagination_recalculate_skip_open_sessions_and_recover_open_danmaku_only(self) -> None:
+        mods = _get_mods()
+        HistoryStore = mods.HistoryStore
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, 'history.db')
+            store = HistoryStore(db_path)
+            try:
+                room_id = 889900
+                now = time.time()
+
+                xml_body = (
+                    '<?xml version="1.0" encoding="UTF-8"?>\n<i>\n'
+                    '  <d p="10.0,1,25,16777215,1700000010000,0,a,1" uid="101" user="觀眾A">早安</d>\n'
+                    '  <gift ts="20.0" uid="101" user="觀眾A" giftname="花" giftcount="1" cointype="金瓜子" price="59100" />\n'
+                )
+                rec_video = os.path.join(tmpdir, 'rec_open.m4s')
+                rec_xml = os.path.join(tmpdir, 'rec_open.xml')
+                dm_video = os.path.join(tmpdir, 'dm_open.m4s')
+                dm_xml = os.path.join(tmpdir, 'dm_open.xml')
+                fin_video = os.path.join(tmpdir, 'fin_done.m4s')
+                fin_xml = os.path.join(tmpdir, 'fin_done.xml')
+                for vpath, xpath, closed in (
+                    (rec_video, rec_xml, False),
+                    (dm_video, dm_xml, False),
+                    (fin_video, fin_xml, True),
+                ):
+                    with open(vpath, 'wb') as fh:
+                        fh.write(b'video')
+                    with open(xpath, 'wt', encoding='utf-8') as fh:
+                        fh.write(xml_body + ('</i>\n' if closed else ''))
+
+                # 1) Finished session (oldest, appears on offset=1 / later page or page 2)
+                fin_sid = store.start_session(
+                    room_id=room_id,
+                    user_name='測試主播',
+                    title='已結束場次',
+                    started_at=now - 7200.0,
+                )
+                store.record_file(fin_sid, room_id, fin_video, file_size=100)
+                store.finish_session(
+                    fin_sid,
+                    status='finished',
+                    ended_at=now - 3600.0,
+                    duration_sec=3600.0,
+                )
+
+                # 2) Open danmaku_only session (ended_at IS NULL)
+                dm_sid = store.start_session(
+                    room_id=room_id,
+                    user_name='測試主播',
+                    title='跳過直播中',
+                    started_at=now - 1800.0,
+                )
+                store.record_file(dm_sid, room_id, dm_video, file_size=0)
+                store.update_session_status(dm_sid, 'danmaku_only', reset_size=True)
+
+                # 3) Active recording session (ended_at IS NULL)
+                rec_sid = store.start_session(
+                    room_id=room_id,
+                    user_name='測試主播',
+                    title='錄製中',
+                    started_at=now - 300.0,
+                )
+                store.record_file(rec_sid, room_id, rec_video, file_size=100)
+                self.assertTrue(store.flush(timeout=5.0))
+
+                # Advance last_heartbeat_at on the open danmaku_only session to verify recovery timestamp
+                conn = sqlite3.connect(db_path)
+                try:
+                    conn.execute(
+                        'UPDATE recording_sessions SET last_heartbeat_at = ? WHERE id = ?',
+                        (now - 600.0, dm_sid),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+
+                # Paginating (offset=1, limit=1) triggers find_unbackfilled_revenue_sessions
+                # excluding current page IDs; must NOT prematurely archive or backfill open sessions.
+                store.list_sessions(room_id=room_id, limit=1, offset=1)
+                store.list_sessions(room_id=room_id, limit=1, offset=2)
+                self.assertTrue(store.flush(timeout=5.0))
+
+                rec_gz = os.path.join(
+                    store.danmaku_archive_dir, str(room_id), f'session_{rec_sid}_0.xml.gz'
+                )
+                dm_gz = os.path.join(
+                    store.danmaku_archive_dir, str(room_id), f'session_{dm_sid}_0.xml.gz'
+                )
+                self.assertFalse(os.path.exists(rec_gz))
+                self.assertFalse(os.path.exists(dm_gz))
+
+                def _read_db_row(session_id: int):
+                    c = sqlite3.connect(db_path)
+                    try:
+                        r = c.execute(
+                            'SELECT status, ended_at, total_revenue_yuan '
+                            'FROM recording_sessions WHERE id = ?',
+                            (session_id,),
+                        ).fetchone()
+                        assert r is not None
+                        return str(r[0]), r[1], r[2]
+                    finally:
+                        c.close()
+
+                rec_status, rec_ended, rec_rev = _read_db_row(rec_sid)
+                dm_status, dm_ended, dm_rev = _read_db_row(dm_sid)
+                self.assertEqual(rec_status, 'recording')
+                self.assertIsNone(rec_ended)
+                self.assertIsNone(rec_rev)
+                self.assertEqual(dm_status, 'danmaku_only')
+                self.assertIsNone(dm_ended)
+                self.assertIsNone(dm_rev)
+
+                # recalculate_all_danmaku_stats must skip both status='recording' and open danmaku_only
+                recalc = store.recalculate_all_danmaku_stats()
+                self.assertTrue(store.flush(timeout=5.0))
+                self.assertEqual(recalc['total'], 1)
+                self.assertFalse(os.path.exists(rec_gz))
+                self.assertFalse(os.path.exists(dm_gz))
+
+                _, _, rec_rev_after = _read_db_row(rec_sid)
+                _, _, dm_rev_after = _read_db_row(dm_sid)
+                self.assertIsNone(rec_rev_after)
+                self.assertIsNone(dm_rev_after)
+
+                # recover_interrupted_sessions must recover the recording session (rowcount == 1)
+                # and also close the open danmaku_only session while keeping status='danmaku_only'.
+                recovered = store.recover_interrupted_sessions()
+                self.assertEqual(recovered, 1)
+                self.assertTrue(store.flush(timeout=5.0))
+
+                rec_recovered = store.get_session_detail(rec_sid)
+                dm_recovered = store.get_session_detail(dm_sid)
+                assert rec_recovered is not None and dm_recovered is not None
+                self.assertEqual(rec_recovered['status'], 'interrupted')
+                self.assertIsNotNone(rec_recovered['ended_at'])
+                self.assertEqual(dm_recovered['status'], 'danmaku_only')
+                self.assertIsNotNone(dm_recovered['ended_at'])
+                self.assertAlmostEqual(dm_recovered['ended_at'], now - 600.0, places=2)
+                self.assertAlmostEqual(dm_recovered['duration_sec'], 1200.0, places=2)
+            finally:
+                store.close()
 
 
 if __name__ == '__main__':

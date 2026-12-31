@@ -24,6 +24,7 @@ __all__ = (
     'discover_session_danmaku_xmls',
     'search_danmaku_xml_audience',
     'summarize_danmaku_xml',
+    'summarize_danmaku_xmls',
 )
 
 _MAX_CACHE_ENTRIES: Final[int] = 512
@@ -64,11 +65,28 @@ class DanmakuFileSummary:
     all_user_names: FrozenSet[str] = frozenset()
     sc_count: int = 0
     guard_count: int = 0
+    guard_governor_count: int = 0
+    guard_admiral_count: int = 0
+    guard_captain_count: int = 0
     gift_count: int = 0
     total_revenue_yuan: float = 0.0
     gift_revenue_yuan: float = 0.0
     sc_revenue_yuan: float = 0.0
     guard_revenue_yuan: float = 0.0
+    guard_governor_revenue_yuan: float = 0.0
+    guard_admiral_revenue_yuan: float = 0.0
+    guard_captain_revenue_yuan: float = 0.0
+    guard_months: int = 0
+    guard_has_annual: bool = False
+    guard_governor_months: int = 0
+    guard_admiral_months: int = 0
+    guard_captain_months: int = 0
+    guard_governor_has_annual: bool = False
+    guard_admiral_has_annual: bool = False
+    guard_captain_has_annual: bool = False
+    guard_governor_annual_count: int = 0
+    guard_admiral_annual_count: int = 0
+    guard_captain_annual_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -231,6 +249,12 @@ def archive_session_danmaku_xmls(
     if not valid_sources:
         return []
 
+    sid = int(session_id)
+    if not force:
+        existing_archived = _discover_archived_danmaku_xmls(archive_dir, int(room_id), sid)
+        if len(existing_archived) > len(valid_sources):
+            return existing_archived
+
     room_dir = os.path.join(os.path.abspath(archive_dir), str(int(room_id)))
     try:
         os.makedirs(room_dir, exist_ok=True)
@@ -238,7 +262,6 @@ def archive_session_danmaku_xmls(
         return []
 
     archived: List[str] = []
-    sid = int(session_id)
     for idx, src_path in enumerate(valid_sources):
         target_path = os.path.join(room_dir, f'session_{sid}_{idx}.xml.gz')
         if not force and _archive_is_up_to_date(src_path, target_path):
@@ -315,11 +338,14 @@ def discover_session_danmaku_xmls(
                 existing.append(abs_path)
         except OSError:
             continue
-    if existing:
-        return existing
+    archived: List[str] = []
     if archive_dir and room_id is not None and session_id is not None:
-        return _discover_archived_danmaku_xmls(archive_dir, int(room_id), int(session_id))
-    return []
+        archived = _discover_archived_danmaku_xmls(archive_dir, int(room_id), int(session_id))
+    if existing:
+        if len(archived) > len(existing):
+            return archived
+        return existing
+    return archived
 
 
 def _safe_float(raw: Any, default: float = 0.0) -> float:
@@ -402,6 +428,28 @@ def _is_red_pocket_gift(elem: etree._Element) -> bool:
     if user == '哔哩哔哩直播' and ('红包' in giftname or '紅包' in giftname):
         return True
     return False
+
+
+def _normalize_guard_level(level: str, role_or_name: str = '') -> str:
+    lvl = str(level or '').strip()
+    if lvl in ('1', '2', '3'):
+        return lvl
+    if not lvl:
+        text = str(role_or_name or '').strip()
+        if '总督' in text or '總督' in text:
+            return '1'
+        if '提督' in text:
+            return '2'
+        if '舰长' in text or '艦長' in text:
+            return '3'
+    return ''
+
+
+def _guard_event_months(count: int, unit: str = '') -> int:
+    base = max(1, int(count or 1))
+    if '年' in str(unit or ''):
+        return base * 12
+    return base
 
 
 def _format_yuan(yuan: float) -> str:
@@ -517,16 +565,64 @@ def _parse_file_for_summary_and_matches(
     danmu_count = 0
     sc_count = 0
     guard_count = 0
+    guard_governor_count = 0
+    guard_admiral_count = 0
+    guard_captain_count = 0
     gift_count = 0
     sc_revenue_yuan = 0.0
     gift_revenue_yuan = 0.0
     guard_revenue_yuan = 0.0
-    guard_events: List[Tuple[float, str, str, float, int, Optional[int]]] = []
-    toast_events: List[Tuple[float, str, str, float, str, str, str, str]] = []
+    guard_governor_revenue_yuan = 0.0
+    guard_admiral_revenue_yuan = 0.0
+    guard_captain_revenue_yuan = 0.0
+    guard_months = 0
+    guard_has_annual = False
+    guard_governor_months = 0
+    guard_admiral_months = 0
+    guard_captain_months = 0
+    guard_governor_has_annual = False
+    guard_admiral_has_annual = False
+    guard_captain_has_annual = False
+    guard_governor_annual_count = 0
+    guard_admiral_annual_count = 0
+    guard_captain_annual_count = 0
+    guard_events: List[Tuple[float, str, str, float, int, Optional[int], str]] = []
+    toast_events: List[Tuple[float, str, str, float, str, str, str, str, str, int]] = []
     unique_user_keys: Set[str] = set()
     user_names_map: Dict[str, str] = {}
     all_user_names: Set[str] = set()
     matches: List[DanmakuMatchItem] = []
+
+    def _add_guard_tier(tier: str, paid_yuan: float, months: int) -> None:
+        nonlocal guard_governor_count, guard_admiral_count, guard_captain_count
+        nonlocal guard_governor_revenue_yuan, guard_admiral_revenue_yuan, guard_captain_revenue_yuan
+        nonlocal guard_governor_months, guard_admiral_months, guard_captain_months
+        nonlocal guard_governor_has_annual, guard_admiral_has_annual, guard_captain_has_annual
+        nonlocal guard_governor_annual_count, guard_admiral_annual_count, guard_captain_annual_count
+        if tier == '1':
+            guard_governor_count += 1
+            guard_governor_months += months
+            if months >= 12:
+                guard_governor_has_annual = True
+                guard_governor_annual_count += 1
+            if paid_yuan > 0:
+                guard_governor_revenue_yuan += paid_yuan
+        elif tier == '2':
+            guard_admiral_count += 1
+            guard_admiral_months += months
+            if months >= 12:
+                guard_admiral_has_annual = True
+                guard_admiral_annual_count += 1
+            if paid_yuan > 0:
+                guard_admiral_revenue_yuan += paid_yuan
+        elif tier == '3':
+            guard_captain_count += 1
+            guard_captain_months += months
+            if months >= 12:
+                guard_captain_has_annual = True
+                guard_captain_annual_count += 1
+            if paid_yuan > 0:
+                guard_captain_revenue_yuan += paid_yuan
 
     for child in root:
         if child.tag == 'toast':
@@ -538,8 +634,21 @@ def _parse_file_for_summary_and_matches(
             t_ukey = _make_user_key(t_uid, t_user)
             t_role = (child.get('role') or '').strip()
             t_count = (child.get('count') or '').strip()
+            t_unit = (child.get('unit') or '').strip()
+            t_count_num = max(1, int(_safe_float(t_count, 1.0)))
             toast_events.append(
-                (t_ts, t_uid, t_level, t_price, t_user, t_ukey, t_role, t_count)
+                (
+                    t_ts,
+                    t_uid,
+                    t_level,
+                    t_price,
+                    t_user,
+                    t_ukey,
+                    t_role,
+                    t_count,
+                    t_unit,
+                    t_count_num,
+                )
             )
             continue
 
@@ -550,6 +659,7 @@ def _parse_file_for_summary_and_matches(
         g_level = ''
         g_price = 0.0
         g_count = 1
+        g_giftname = ''
         if kind == 'd':
             danmu_count += 1
         elif kind == 'sc':
@@ -562,6 +672,7 @@ def _parse_file_for_summary_and_matches(
             g_level = (child.get('level') or '').strip()
             g_price = _safe_float(child.get('price'), 0.0)
             g_count = max(1, int(_safe_float(child.get('count'), 1.0)))
+            g_giftname = (child.get('giftname') or '').strip()
         elif kind == 'gift':
             gift_count += 1
             if not _is_red_pocket_gift(child):
@@ -593,10 +704,10 @@ def _parse_file_for_summary_and_matches(
                     )
                 )
         if kind == 'guard':
-            guard_events.append((time_sec, uid, g_level, g_price, g_count, match_idx))
+            guard_events.append((time_sec, uid, g_level, g_price, g_count, match_idx, g_giftname))
 
     matched_toast_indices: Set[int] = set()
-    for g_ts, g_uid, g_level, g_price, g_count, g_match_idx in guard_events:
+    for g_ts, g_uid, g_level, g_price, g_count, g_match_idx, g_giftname in guard_events:
         best_idx: Optional[int] = None
         best_diff = 5.000001
         for idx, (
@@ -608,6 +719,8 @@ def _parse_file_for_summary_and_matches(
             _t_ukey,
             _t_role,
             _t_count,
+            _t_unit,
+            _t_count_num,
         ) in enumerate(toast_events):
             if idx in matched_toast_indices:
                 continue
@@ -619,10 +732,19 @@ def _parse_file_for_summary_and_matches(
             if diff <= 5.0 and diff < best_diff:
                 best_diff = diff
                 best_idx = idx
+        paid_yuan = 0.0
+        eff_level_str = g_level
+        eff_role_str = g_giftname
         if best_idx is not None:
             matched_toast_indices.add(best_idx)
             t_level_matched = toast_events[best_idx][2]
             t_price = toast_events[best_idx][3]
+            t_role_matched = toast_events[best_idx][6]
+            t_unit_matched = toast_events[best_idx][8]
+            t_count_num_matched = toast_events[best_idx][9]
+            months = max(g_count, _guard_event_months(t_count_num_matched, t_unit_matched))
+            eff_level_str = g_level or t_level_matched
+            eff_role_str = g_giftname or t_role_matched
             if t_price > 0:
                 paid_yuan = t_price / 1000.0
                 guard_revenue_yuan += paid_yuan
@@ -634,13 +756,22 @@ def _parse_file_for_summary_and_matches(
                         uid=prev.uid,
                         user=prev.user,
                         text=prev.text,
-                        extra=_format_guard_extra(g_level or t_level_matched, paid_yuan),
+                        extra=_format_guard_extra(eff_level_str, paid_yuan),
                         user_key=prev.user_key,
                     )
             elif g_price > 0:
-                guard_revenue_yuan += (g_price * g_count) / 1000.0
-        elif g_price > 0:
-            guard_revenue_yuan += (g_price * g_count) / 1000.0
+                paid_yuan = (g_price * g_count) / 1000.0
+                guard_revenue_yuan += paid_yuan
+        else:
+            months = max(1, g_count)
+            if g_price > 0:
+                paid_yuan = (g_price * g_count) / 1000.0
+                guard_revenue_yuan += paid_yuan
+        guard_months += months
+        if months >= 12:
+            guard_has_annual = True
+        tier = _normalize_guard_level(eff_level_str, eff_role_str)
+        _add_guard_tier(tier, paid_yuan, months)
 
     added_toast_match = False
     for idx, (
@@ -652,13 +783,21 @@ def _parse_file_for_summary_and_matches(
         t_ukey,
         t_role,
         t_count,
+        t_unit,
+        t_count_num,
     ) in enumerate(toast_events):
         if idx in matched_toast_indices:
             continue
         guard_count += 1
+        months = _guard_event_months(t_count_num, t_unit)
+        guard_months += months
+        if months >= 12:
+            guard_has_annual = True
         paid_yuan = t_price / 1000.0 if t_price > 0 else 0.0
         if paid_yuan > 0:
             guard_revenue_yuan += paid_yuan
+        tier = _normalize_guard_level(t_level, t_role)
+        _add_guard_tier(tier, paid_yuan, months)
         if t_ukey:
             unique_user_keys.add(t_ukey)
             if t_user:
@@ -691,6 +830,9 @@ def _parse_file_for_summary_and_matches(
     gift_rev = round(gift_revenue_yuan, 2)
     sc_rev = round(sc_revenue_yuan, 2)
     guard_rev = round(guard_revenue_yuan, 2)
+    guard_gov_rev = round(guard_governor_revenue_yuan, 2)
+    guard_adm_rev = round(guard_admiral_revenue_yuan, 2)
+    guard_cap_rev = round(guard_captain_revenue_yuan, 2)
     total_rev = round(gift_rev + sc_rev + guard_rev, 2)
 
     summary = DanmakuFileSummary(
@@ -700,11 +842,28 @@ def _parse_file_for_summary_and_matches(
         all_user_names=frozenset(all_user_names),
         sc_count=sc_count,
         guard_count=guard_count,
+        guard_governor_count=guard_governor_count,
+        guard_admiral_count=guard_admiral_count,
+        guard_captain_count=guard_captain_count,
         gift_count=gift_count,
         total_revenue_yuan=total_rev,
         gift_revenue_yuan=gift_rev,
         sc_revenue_yuan=sc_rev,
         guard_revenue_yuan=guard_rev,
+        guard_governor_revenue_yuan=guard_gov_rev,
+        guard_admiral_revenue_yuan=guard_adm_rev,
+        guard_captain_revenue_yuan=guard_cap_rev,
+        guard_months=guard_months,
+        guard_has_annual=guard_has_annual,
+        guard_governor_months=guard_governor_months,
+        guard_admiral_months=guard_admiral_months,
+        guard_captain_months=guard_captain_months,
+        guard_governor_has_annual=guard_governor_has_annual,
+        guard_admiral_has_annual=guard_admiral_has_annual,
+        guard_captain_has_annual=guard_captain_has_annual,
+        guard_governor_annual_count=guard_governor_annual_count,
+        guard_admiral_annual_count=guard_admiral_annual_count,
+        guard_captain_annual_count=guard_captain_annual_count,
     )
     return summary, matches
 
@@ -735,6 +894,122 @@ def summarize_danmaku_xml(path: str) -> Optional[DanmakuFileSummary]:
     summary, _ = _parse_file_for_summary_and_matches(path, query_lower=None)
     _cache_set(cache_key, summary)
     return summary
+
+
+def summarize_danmaku_xmls(
+    xml_paths: Sequence[str],
+) -> Tuple[Optional[DanmakuFileSummary], int]:
+    """Aggregate danmaku summaries across multiple XML files.
+
+    Returns ``(aggregated_summary, readable_file_count)``, or ``(None, 0)`` if
+    no file could be parsed.
+    """
+    readable = 0
+    danmu_count = 0
+    sc_count = 0
+    guard_count = 0
+    guard_governor_count = 0
+    guard_admiral_count = 0
+    guard_captain_count = 0
+    guard_months = 0
+    guard_has_annual = False
+    guard_governor_months = 0
+    guard_admiral_months = 0
+    guard_captain_months = 0
+    guard_governor_has_annual = False
+    guard_admiral_has_annual = False
+    guard_captain_has_annual = False
+    guard_governor_annual_count = 0
+    guard_admiral_annual_count = 0
+    guard_captain_annual_count = 0
+    gift_count = 0
+    gift_rev = 0.0
+    sc_rev = 0.0
+    guard_rev = 0.0
+    guard_gov_rev = 0.0
+    guard_adm_rev = 0.0
+    guard_cap_rev = 0.0
+    unique_user_keys: Set[str] = set()
+    user_names_map: Dict[str, str] = {}
+    all_user_names: Set[str] = set()
+
+    for path in xml_paths:
+        summary = summarize_danmaku_xml(path)
+        if summary is None:
+            continue
+        readable += 1
+        danmu_count += summary.danmu_count
+        sc_count += summary.sc_count
+        guard_count += summary.guard_count
+        guard_governor_count += summary.guard_governor_count
+        guard_admiral_count += summary.guard_admiral_count
+        guard_captain_count += summary.guard_captain_count
+        guard_months += summary.guard_months
+        guard_has_annual = guard_has_annual or summary.guard_has_annual
+        guard_governor_months += summary.guard_governor_months
+        guard_admiral_months += summary.guard_admiral_months
+        guard_captain_months += summary.guard_captain_months
+        guard_governor_has_annual = guard_governor_has_annual or summary.guard_governor_has_annual
+        guard_admiral_has_annual = guard_admiral_has_annual or summary.guard_admiral_has_annual
+        guard_captain_has_annual = guard_captain_has_annual or summary.guard_captain_has_annual
+        guard_governor_annual_count += summary.guard_governor_annual_count
+        guard_admiral_annual_count += summary.guard_admiral_annual_count
+        guard_captain_annual_count += summary.guard_captain_annual_count
+        gift_count += summary.gift_count
+        gift_rev += summary.gift_revenue_yuan
+        sc_rev += summary.sc_revenue_yuan
+        guard_rev += summary.guard_revenue_yuan
+        guard_gov_rev += summary.guard_governor_revenue_yuan
+        guard_adm_rev += summary.guard_admiral_revenue_yuan
+        guard_cap_rev += summary.guard_captain_revenue_yuan
+        unique_user_keys.update(summary.unique_user_keys)
+        user_names_map.update(summary.user_names_map)
+        all_user_names.update(summary.all_user_names)
+
+    if readable == 0:
+        return None, 0
+
+    gift_rev_r = round(gift_rev, 2)
+    sc_rev_r = round(sc_rev, 2)
+    guard_rev_r = round(guard_rev, 2)
+    guard_gov_rev_r = round(guard_gov_rev, 2)
+    guard_adm_rev_r = round(guard_adm_rev, 2)
+    guard_cap_rev_r = round(guard_cap_rev, 2)
+    total_rev_r = round(gift_rev_r + sc_rev_r + guard_rev_r, 2)
+
+    return (
+        DanmakuFileSummary(
+            danmu_count=danmu_count,
+            unique_user_keys=frozenset(unique_user_keys),
+            user_names_map=user_names_map,
+            all_user_names=frozenset(all_user_names),
+            sc_count=sc_count,
+            guard_count=guard_count,
+            guard_governor_count=guard_governor_count,
+            guard_admiral_count=guard_admiral_count,
+            guard_captain_count=guard_captain_count,
+            gift_count=gift_count,
+            total_revenue_yuan=total_rev_r,
+            gift_revenue_yuan=gift_rev_r,
+            sc_revenue_yuan=sc_rev_r,
+            guard_revenue_yuan=guard_rev_r,
+            guard_governor_revenue_yuan=guard_gov_rev_r,
+            guard_admiral_revenue_yuan=guard_adm_rev_r,
+            guard_captain_revenue_yuan=guard_cap_rev_r,
+            guard_months=guard_months,
+            guard_has_annual=guard_has_annual,
+            guard_governor_months=guard_governor_months,
+            guard_admiral_months=guard_admiral_months,
+            guard_captain_months=guard_captain_months,
+            guard_governor_has_annual=guard_governor_has_annual,
+            guard_admiral_has_annual=guard_admiral_has_annual,
+            guard_captain_has_annual=guard_captain_has_annual,
+            guard_governor_annual_count=guard_governor_annual_count,
+            guard_admiral_annual_count=guard_admiral_annual_count,
+            guard_captain_annual_count=guard_captain_annual_count,
+        ),
+        readable,
+    )
 
 
 def search_danmaku_xml_audience(path: str, query: str) -> List[DanmakuMatchItem]:

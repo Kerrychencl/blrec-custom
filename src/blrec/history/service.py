@@ -26,7 +26,7 @@ from ..utils.url import is_transcoded_stream_url
 from .danmaku_index import (
     archive_session_danmaku_xmls,
     discover_session_danmaku_xmls,
-    summarize_danmaku_xml,
+    summarize_danmaku_xmls,
 )
 from .store import HistoryStore, normalize_source_key
 
@@ -325,11 +325,14 @@ class HistoryService:
         ts = float(now) if now is not None else time.time()
         existing = self._active_sessions.pop(room_id, None)
         if existing is not None:
+            paused_sec = existing.video_paused_total_sec
+            if existing.video_paused_at is not None:
+                paused_sec += max(0.0, ts - existing.video_paused_at)
             self._store.finish_session(
                 existing.session_id,
                 status='finished',
                 ended_at=ts,
-                duration_sec=max(0.0, ts - existing.started_at),
+                duration_sec=max(0.0, ts - existing.started_at - paused_sec),
                 total_size=existing.total_size,
                 user_name=existing.user_name,
                 title=existing.title,
@@ -556,40 +559,60 @@ class HistoryService:
                         session_id=session_id,
                         force=True,
                     )
-            user_keys = set()
-            danmu_count = 0
-            sc_count = 0
-            guard_count = 0
-            gift_count = 0
-            gift_rev = 0.0
-            sc_rev = 0.0
-            guard_rev = 0.0
-            readable = 0
-            for xml_path in xml_paths:
-                summary = summarize_danmaku_xml(xml_path)
-                if summary is None:
-                    continue
-                readable += 1
-                danmu_count += summary.danmu_count
-                sc_count += summary.sc_count
-                guard_count += summary.guard_count
-                gift_count += summary.gift_count
-                gift_rev += summary.gift_revenue_yuan
-                sc_rev += summary.sc_revenue_yuan
-                guard_rev += summary.guard_revenue_yuan
-                user_keys.update(summary.unique_user_keys)
-            interacting = len(user_keys) if readable > 0 else None
-            if readable > 0:
-                gift_rev_val: Optional[float] = round(gift_rev, 2)
-                sc_rev_val: Optional[float] = round(sc_rev, 2)
-                guard_rev_val: Optional[float] = round(guard_rev, 2)
-                total_rev_val: Optional[float] = round(
-                    gift_rev_val + sc_rev_val + guard_rev_val, 2
-                )
+            agg, readable = summarize_danmaku_xmls(xml_paths)
+            if agg is not None and readable > 0:
+                interacting: Optional[int] = len(agg.unique_user_keys)
+                danmu_count = agg.danmu_count
+                sc_count = agg.sc_count
+                guard_count = agg.guard_count
+                guard_governor_count = agg.guard_governor_count
+                guard_admiral_count = agg.guard_admiral_count
+                guard_captain_count = agg.guard_captain_count
+                guard_months = agg.guard_months
+                guard_has_annual = agg.guard_has_annual
+                guard_governor_months = agg.guard_governor_months
+                guard_admiral_months = agg.guard_admiral_months
+                guard_captain_months = agg.guard_captain_months
+                guard_governor_has_annual = agg.guard_governor_has_annual
+                guard_admiral_has_annual = agg.guard_admiral_has_annual
+                guard_captain_has_annual = agg.guard_captain_has_annual
+                guard_governor_annual_count = agg.guard_governor_annual_count
+                guard_admiral_annual_count = agg.guard_admiral_annual_count
+                guard_captain_annual_count = agg.guard_captain_annual_count
+                gift_count = agg.gift_count
+                gift_rev_val: Optional[float] = agg.gift_revenue_yuan
+                sc_rev_val: Optional[float] = agg.sc_revenue_yuan
+                guard_rev_val: Optional[float] = agg.guard_revenue_yuan
+                guard_gov_rev_val: Optional[float] = agg.guard_governor_revenue_yuan
+                guard_adm_rev_val: Optional[float] = agg.guard_admiral_revenue_yuan
+                guard_cap_rev_val: Optional[float] = agg.guard_captain_revenue_yuan
+                total_rev_val: Optional[float] = agg.total_revenue_yuan
             else:
+                interacting = None
+                danmu_count = 0
+                sc_count = 0
+                guard_count = 0
+                guard_governor_count = 0
+                guard_admiral_count = 0
+                guard_captain_count = 0
+                guard_months = 0
+                guard_has_annual = False
+                guard_governor_months = 0
+                guard_admiral_months = 0
+                guard_captain_months = 0
+                guard_governor_has_annual = False
+                guard_admiral_has_annual = False
+                guard_captain_has_annual = False
+                guard_governor_annual_count = 0
+                guard_admiral_annual_count = 0
+                guard_captain_annual_count = 0
+                gift_count = 0
                 gift_rev_val = None
                 sc_rev_val = None
                 guard_rev_val = None
+                guard_gov_rev_val = None
+                guard_adm_rev_val = None
+                guard_cap_rev_val = None
                 total_rev_val = None
             eff_danmu = max(danmu_count, max(0, int(fallback_danmu_total or 0)))
             if interacting is not None or eff_danmu > 0 or sc_count > 0 or guard_count > 0 or gift_count > 0:
@@ -599,11 +622,28 @@ class HistoryService:
                     danmu_count=eff_danmu,
                     sc_count=sc_count,
                     guard_count=guard_count,
+                    guard_governor_count=guard_governor_count,
+                    guard_admiral_count=guard_admiral_count,
+                    guard_captain_count=guard_captain_count,
+                    guard_months=guard_months,
+                    guard_has_annual=guard_has_annual,
+                    guard_governor_months=guard_governor_months,
+                    guard_admiral_months=guard_admiral_months,
+                    guard_captain_months=guard_captain_months,
+                    guard_governor_has_annual=guard_governor_has_annual,
+                    guard_admiral_has_annual=guard_admiral_has_annual,
+                    guard_captain_has_annual=guard_captain_has_annual,
+                    guard_governor_annual_count=guard_governor_annual_count,
+                    guard_admiral_annual_count=guard_admiral_annual_count,
+                    guard_captain_annual_count=guard_captain_annual_count,
                     gift_count=gift_count,
                     total_revenue_yuan=total_rev_val,
                     gift_revenue_yuan=gift_rev_val,
                     sc_revenue_yuan=sc_rev_val,
                     guard_revenue_yuan=guard_rev_val,
+                    guard_governor_revenue_yuan=guard_gov_rev_val,
+                    guard_admiral_revenue_yuan=guard_adm_rev_val,
+                    guard_captain_revenue_yuan=guard_cap_rev_val,
                 )
             if cleanup_internal_xmls and internal_existing:
                 archive_ok = (len(archived_paths) >= raw_non_empty_count) if raw_non_empty_count > 0 else True
@@ -940,6 +980,8 @@ class HistoryService:
                 state.skip_kept_files = False
                 state.resumed_from_skip = False
                 state.total_size = 0
+                state.video_paused_total_sec = 0.0
+                state.video_paused_at = state.started_at
                 became_danmaku_only = True
             else:
                 state.skip_kept_files = True
@@ -1047,6 +1089,63 @@ class HistoryService:
                 running_status = getattr(task_status, 'running_status', None)
                 status_val = getattr(running_status, 'value', running_status)
                 if status_val != 'recording':
+                    room_info = getattr(task_data, 'room_info', None)
+                    if room_info is None:
+                        continue
+                    room_id = int(room_info.room_id)
+                    state = self._active_sessions.get(room_id)
+                    if state is None or not (state.danmaku_only or state.skip_kept_files):
+                        continue
+                    user_info = getattr(task_data, 'user_info', None)
+                    user_name = str(getattr(user_info, 'name', '') or '')
+                    title = str(getattr(room_info, 'title', '') or '')
+                    area_name = str(getattr(room_info, 'area_name', '') or '')
+                    state.last_heartbeat_at = ts
+                    if user_name:
+                        state.user_name = user_name
+                    if title:
+                        self._record_title_entry(state, title, ts)
+                        state.title = title
+                    if area_name:
+                        state.area_name = area_name
+                    live_danmu = max(0, int(getattr(task_status, 'danmu_total', 0) or 0))
+                    if state.danmaku_only:
+                        skip_duration_sec = max(0.0, ts - state.started_at)
+                    else:
+                        paused_extra = (
+                            max(0.0, ts - state.video_paused_at)
+                            if state.video_paused_at is not None
+                            else 0.0
+                        )
+                        skip_duration_sec = max(
+                            0.0,
+                            (ts - state.started_at)
+                            - (state.video_paused_total_sec + paused_extra),
+                        )
+                    heartbeats.append(
+                        {
+                            'session_id': state.session_id,
+                            'last_heartbeat_at': ts,
+                            'duration_sec': skip_duration_sec,
+                            'total_size': state.total_size,
+                            'user_name': state.user_name,
+                            'title': state.title,
+                            'area_name': state.area_name,
+                            'avg_dl_rate': state.avg_dl_rate,
+                            'avg_rec_rate': state.avg_rec_rate,
+                            'peak_dl_rate': state.peak_dl_rate,
+                            'peak_rec_rate': state.peak_rec_rate,
+                            'reconnect_count': state.reconnect_count,
+                            'stall_restart_count': state.stall_restart_count,
+                            'lost_segments': state.lost_segments,
+                            'lost_duration_sec': state.lost_duration_sec,
+                            'title_history': list(state.title_history),
+                            'quality_number': state.quality_number,
+                            'is_transcoded': state.is_transcoded,
+                            'stream_format': state.stream_format,
+                            'danmu_count': live_danmu,
+                        }
+                    )
                     continue
 
                 recording_count += 1
@@ -1108,7 +1207,9 @@ class HistoryService:
                     {
                         'session_id': state.session_id,
                         'last_heartbeat_at': ts,
-                        'duration_sec': max(0.0, ts - state.started_at),
+                        'duration_sec': max(
+                            0.0, (ts - state.started_at) - state.video_paused_total_sec
+                        ),
                         'total_size': state.total_size,
                         'user_name': state.user_name,
                         'title': state.title,

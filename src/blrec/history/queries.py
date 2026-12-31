@@ -94,7 +94,18 @@ def find_unbackfilled_revenue_sessions(
     )
     clauses = list(item_clauses)
     params = list(item_params)
-    clauses.append('total_revenue_yuan IS NULL')
+    clauses.append("status != 'recording' AND ended_at IS NOT NULL")
+    clauses.append(
+        '(total_revenue_yuan IS NULL OR '
+        '(guard_count > 0 AND (guard_governor_count + guard_admiral_count + guard_captain_count) = 0) OR '
+        '(guard_count > 0 AND guard_months = 0) OR '
+        '(guard_governor_count > 0 AND guard_governor_months = 0) OR '
+        '(guard_admiral_count > 0 AND guard_admiral_months = 0) OR '
+        '(guard_captain_count > 0 AND guard_captain_months = 0) OR '
+        '(guard_governor_has_annual = 1 AND guard_governor_annual_count = 0) OR '
+        '(guard_admiral_has_annual = 1 AND guard_admiral_annual_count = 0) OR '
+        '(guard_captain_has_annual = 1 AND guard_captain_annual_count = 0))'
+    )
     unique_exclude = list(dict.fromkeys(int(sid) for sid in exclude_ids))[:500]
     if unique_exclude:
         placeholders = ','.join('?' for _ in unique_exclude)
@@ -105,8 +116,16 @@ def find_unbackfilled_revenue_sessions(
     rows = conn.execute(
         f"""
         SELECT
-            id, room_id, interacting_users, danmu_count,
-            sc_count, guard_count, gift_count, total_revenue_yuan
+            id, room_id, status, interacting_users, danmu_count,
+            sc_count, guard_count,
+            guard_governor_count, guard_admiral_count, guard_captain_count,
+            guard_months, guard_has_annual,
+            guard_governor_months, guard_admiral_months, guard_captain_months,
+            guard_governor_has_annual, guard_admiral_has_annual, guard_captain_has_annual,
+            guard_governor_annual_count, guard_admiral_annual_count, guard_captain_annual_count,
+            gift_count,
+            total_revenue_yuan, gift_revenue_yuan, sc_revenue_yuan, guard_revenue_yuan,
+            guard_governor_revenue_yuan, guard_admiral_revenue_yuan, guard_captain_revenue_yuan
         FROM recording_sessions
         {where_sql}
         ORDER BY started_at DESC, id DESC
@@ -118,14 +137,63 @@ def find_unbackfilled_revenue_sessions(
         {
             'id': int(r['id']),
             'room_id': int(r['room_id']),
+            'status': str(r['status'] or ''),
             'interacting_users': (
                 int(r['interacting_users']) if r['interacting_users'] is not None else None
             ),
             'danmu_count': int(r['danmu_count'] or 0),
             'sc_count': int(r['sc_count'] or 0),
             'guard_count': int(r['guard_count'] or 0),
+            'guard_governor_count': int(r['guard_governor_count'] or 0),
+            'guard_admiral_count': int(r['guard_admiral_count'] or 0),
+            'guard_captain_count': int(r['guard_captain_count'] or 0),
+            'guard_months': int(r['guard_months'] or 0),
+            'guard_has_annual': bool(int(r['guard_has_annual'] or 0)),
+            'guard_governor_months': int(r['guard_governor_months'] or 0),
+            'guard_admiral_months': int(r['guard_admiral_months'] or 0),
+            'guard_captain_months': int(r['guard_captain_months'] or 0),
+            'guard_governor_has_annual': bool(int(r['guard_governor_has_annual'] or 0)),
+            'guard_admiral_has_annual': bool(int(r['guard_admiral_has_annual'] or 0)),
+            'guard_captain_has_annual': bool(int(r['guard_captain_has_annual'] or 0)),
+            'guard_governor_annual_count': int(r['guard_governor_annual_count'] or 0),
+            'guard_admiral_annual_count': int(r['guard_admiral_annual_count'] or 0),
+            'guard_captain_annual_count': int(r['guard_captain_annual_count'] or 0),
             'gift_count': int(r['gift_count'] or 0),
-            'total_revenue_yuan': None,
+            'total_revenue_yuan': (
+                round(float(r['total_revenue_yuan']), 2)
+                if r['total_revenue_yuan'] is not None
+                else None
+            ),
+            'gift_revenue_yuan': (
+                round(float(r['gift_revenue_yuan']), 2)
+                if r['gift_revenue_yuan'] is not None
+                else None
+            ),
+            'sc_revenue_yuan': (
+                round(float(r['sc_revenue_yuan']), 2)
+                if r['sc_revenue_yuan'] is not None
+                else None
+            ),
+            'guard_revenue_yuan': (
+                round(float(r['guard_revenue_yuan']), 2)
+                if r['guard_revenue_yuan'] is not None
+                else None
+            ),
+            'guard_governor_revenue_yuan': (
+                round(float(r['guard_governor_revenue_yuan']), 2)
+                if r['guard_governor_revenue_yuan'] is not None
+                else None
+            ),
+            'guard_admiral_revenue_yuan': (
+                round(float(r['guard_admiral_revenue_yuan']), 2)
+                if r['guard_admiral_revenue_yuan'] is not None
+                else None
+            ),
+            'guard_captain_revenue_yuan': (
+                round(float(r['guard_captain_revenue_yuan']), 2)
+                if r['guard_captain_revenue_yuan'] is not None
+                else None
+            ),
         }
         for r in rows
     ]
@@ -200,6 +268,23 @@ def list_sessions(
             COALESCE(SUM(CASE WHEN total_revenue_yuan IS NOT NULL THEN COALESCE(gift_revenue_yuan, 0) ELSE 0 END), 0) AS gift_revenue_yuan,
             COALESCE(SUM(CASE WHEN total_revenue_yuan IS NOT NULL THEN COALESCE(sc_revenue_yuan, 0) ELSE 0 END), 0) AS sc_revenue_yuan,
             COALESCE(SUM(CASE WHEN total_revenue_yuan IS NOT NULL THEN COALESCE(guard_revenue_yuan, 0) ELSE 0 END), 0) AS guard_revenue_yuan,
+            COALESCE(SUM(guard_governor_count), 0) AS guard_governor_count,
+            COALESCE(SUM(guard_admiral_count), 0) AS guard_admiral_count,
+            COALESCE(SUM(guard_captain_count), 0) AS guard_captain_count,
+            COALESCE(SUM(guard_months), 0) AS guard_months,
+            COALESCE(MAX(guard_has_annual), 0) AS guard_has_annual,
+            COALESCE(SUM(guard_governor_months), 0) AS guard_governor_months,
+            COALESCE(SUM(guard_admiral_months), 0) AS guard_admiral_months,
+            COALESCE(SUM(guard_captain_months), 0) AS guard_captain_months,
+            COALESCE(MAX(guard_governor_has_annual), 0) AS guard_governor_has_annual,
+            COALESCE(MAX(guard_admiral_has_annual), 0) AS guard_admiral_has_annual,
+            COALESCE(MAX(guard_captain_has_annual), 0) AS guard_captain_has_annual,
+            COALESCE(SUM(guard_governor_annual_count), 0) AS guard_governor_annual_count,
+            COALESCE(SUM(guard_admiral_annual_count), 0) AS guard_admiral_annual_count,
+            COALESCE(SUM(guard_captain_annual_count), 0) AS guard_captain_annual_count,
+            COALESCE(SUM(CASE WHEN total_revenue_yuan IS NOT NULL THEN COALESCE(guard_governor_revenue_yuan, 0) ELSE 0 END), 0) AS guard_governor_revenue_yuan,
+            COALESCE(SUM(CASE WHEN total_revenue_yuan IS NOT NULL THEN COALESCE(guard_admiral_revenue_yuan, 0) ELSE 0 END), 0) AS guard_admiral_revenue_yuan,
+            COALESCE(SUM(CASE WHEN total_revenue_yuan IS NOT NULL THEN COALESCE(guard_captain_revenue_yuan, 0) ELSE 0 END), 0) AS guard_captain_revenue_yuan,
             SUM(CASE WHEN total_revenue_yuan IS NOT NULL THEN 1 ELSE 0 END) AS revenue_session_count
         FROM recording_sessions
         {item_where}
@@ -226,6 +311,63 @@ def list_sessions(
         ),
         'guard_revenue_yuan': (
             round(float(revenue_row['guard_revenue_yuan'] or 0.0), 2) if revenue_row else 0.0
+        ),
+        'guard_governor_count': (
+            int(revenue_row['guard_governor_count'] or 0) if revenue_row else 0
+        ),
+        'guard_admiral_count': (
+            int(revenue_row['guard_admiral_count'] or 0) if revenue_row else 0
+        ),
+        'guard_captain_count': (
+            int(revenue_row['guard_captain_count'] or 0) if revenue_row else 0
+        ),
+        'guard_months': (
+            int(revenue_row['guard_months'] or 0) if revenue_row else 0
+        ),
+        'guard_has_annual': (
+            bool(int(revenue_row['guard_has_annual'] or 0)) if revenue_row else False
+        ),
+        'guard_governor_months': (
+            int(revenue_row['guard_governor_months'] or 0) if revenue_row else 0
+        ),
+        'guard_admiral_months': (
+            int(revenue_row['guard_admiral_months'] or 0) if revenue_row else 0
+        ),
+        'guard_captain_months': (
+            int(revenue_row['guard_captain_months'] or 0) if revenue_row else 0
+        ),
+        'guard_governor_has_annual': (
+            bool(int(revenue_row['guard_governor_has_annual'] or 0)) if revenue_row else False
+        ),
+        'guard_admiral_has_annual': (
+            bool(int(revenue_row['guard_admiral_has_annual'] or 0)) if revenue_row else False
+        ),
+        'guard_captain_has_annual': (
+            bool(int(revenue_row['guard_captain_has_annual'] or 0)) if revenue_row else False
+        ),
+        'guard_governor_annual_count': (
+            int(revenue_row['guard_governor_annual_count'] or 0) if revenue_row else 0
+        ),
+        'guard_admiral_annual_count': (
+            int(revenue_row['guard_admiral_annual_count'] or 0) if revenue_row else 0
+        ),
+        'guard_captain_annual_count': (
+            int(revenue_row['guard_captain_annual_count'] or 0) if revenue_row else 0
+        ),
+        'guard_governor_revenue_yuan': (
+            round(float(revenue_row['guard_governor_revenue_yuan'] or 0.0), 2)
+            if revenue_row
+            else 0.0
+        ),
+        'guard_admiral_revenue_yuan': (
+            round(float(revenue_row['guard_admiral_revenue_yuan'] or 0.0), 2)
+            if revenue_row
+            else 0.0
+        ),
+        'guard_captain_revenue_yuan': (
+            round(float(revenue_row['guard_captain_revenue_yuan'] or 0.0), 2)
+            if revenue_row
+            else 0.0
         ),
         'revenue_session_count': (
             int(revenue_row['revenue_session_count'] or 0) if revenue_row else 0
