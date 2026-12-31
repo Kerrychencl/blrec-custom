@@ -293,6 +293,7 @@ class DanmakuDumper(
         return GiftSendRecord(
             ts=self._calc_stime(msg.timestamp), uid=msg.uid, user=msg.uname,
             giftname=msg.gift_name, giftcount=msg.count, cointype=msg.coin_type, price=msg.price,
+            red_pocket=msg.is_red_pocket,
         )
 
     def _make_guard_buy_record(self, msg: GuardBuyMsg) -> GuardBuyRecord:
