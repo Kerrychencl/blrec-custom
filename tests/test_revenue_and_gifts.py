@@ -184,6 +184,19 @@ class TestDanmakuCommandsAndModels(unittest.TestCase):
         self.assertEqual(msg.uid, 88888)
         self.assertEqual(msg.uname, '紅包老闆')
         self.assertEqual(msg.timestamp, 1700000500)
+        self.assertTrue(msg.is_red_pocket)
+
+        # Normal gift defaults is_red_pocket=False
+        normal_msg = GiftSendMsg(
+            gift_name='小花花',
+            count=1,
+            coin_type='gold',
+            price=100,
+            uid=1,
+            uname='路人',
+            timestamp=1700000501,
+        )
+        self.assertFalse(normal_msg.is_red_pocket)
 
         # Fallback default gift_name and current_time
         danmu_default = {
@@ -202,6 +215,7 @@ class TestDanmakuCommandsAndModels(unittest.TestCase):
         self.assertEqual(msg_def.coin_type, 'gold')
         self.assertEqual(msg_def.price, 50000)
         self.assertEqual(msg_def.timestamp, 1700000600)
+        self.assertTrue(msg_def.is_red_pocket)
 
 
 class TestDanmakuReceiverDedup(unittest.TestCase):
@@ -401,6 +415,7 @@ class TestDanmakuXmlIo(unittest.TestCase):
             self.assertEqual(gift.get('price'), '100')
             self.assertEqual(gift.get('giftcount'), '10')
             self.assertEqual(gift.get('cointype'), '金瓜子')
+            self.assertIsNone(gift.get('red_pocket'))
 
             guard = root.find('guard')
             self.assertIsNotNone(guard)
@@ -480,6 +495,22 @@ class TestDanmakuIndexAndRevenueSummary(unittest.TestCase):
         )
         self.assertEqual(di._extract_event(sc_el)[5], '¥30 · 60s')
 
+        # Red pocket formatting (explicit attribute, legacy name, zero price)
+        rp_attr = etree.fromstring(
+            '<gift ts="21.0" uid="5" user="紅包老闆" giftname="自訂名" giftcount="1" cointype="金瓜子" price="10000" red_pocket="1" />'
+        )
+        self.assertEqual(di._extract_event(rp_attr)[5], '紅包 ¥10（不計入流水）')
+
+        rp_legacy = etree.fromstring(
+            '<gift ts="22.0" uid="6" user="老紅包" giftname="红包" giftcount="1" cointype="金瓜子" price="50000" />'
+        )
+        self.assertEqual(di._extract_event(rp_legacy)[5], '紅包 ¥50（不計入流水）')
+
+        rp_zero = etree.fromstring(
+            '<gift ts="23.0" uid="7" user="哔哩哔哩直播" giftname="福利红包" giftcount="1" cointype="金瓜子" price="0" />'
+        )
+        self.assertEqual(di._extract_event(rp_zero)[5], '紅包（不計入流水）')
+
     def test_summarize_danmaku_xml_guard_toast_pairing_and_revenue(self) -> None:
         di = _get_mods().danmaku_index
         xml_content = """<?xml version="1.0" encoding="UTF-8"?>
@@ -516,16 +547,22 @@ class TestDanmakuIndexAndRevenueSummary(unittest.TestCase):
             # 1 paired + 1 unmatched guard + 1 standalone toast = 3
             self.assertEqual(summary.guard_count, 3)
 
-            # gift revenue: (20*100)/1000 + 10000/1000 = 2.0 + 10.0 = 12.0 (silver & 0 ignored)
-            self.assertAlmostEqual(summary.gift_revenue_yuan, 12.0, places=2)
+            # gift revenue: (20*100)/1000 = 2.0 (red pocket 10000, silver & 0 ignored)
+            self.assertAlmostEqual(summary.gift_revenue_yuan, 2.0, places=2)
             # sc revenue: 30 + 50 = 80.0
             self.assertAlmostEqual(summary.sc_revenue_yuan, 80.0, places=2)
             # guard revenue: 138.0 (paired toast) + 396.0 (unmatched guard 198*2) + 1998.0 (standalone toast) = 2532.0
             self.assertAlmostEqual(summary.guard_revenue_yuan, 2532.0, places=2)
-            # total revenue: 12 + 80 + 2532 = 2624.0
-            self.assertAlmostEqual(summary.total_revenue_yuan, 2624.0, places=2)
-            # Standalone toast user must be included in unique_user_keys
+            # total revenue: 2 + 80 + 2532 = 2614.0
+            self.assertAlmostEqual(summary.total_revenue_yuan, 2614.0, places=2)
+            # Red pocket sender & standalone toast user must be included in unique_user_keys
+            self.assertIn('uid:12', summary.unique_user_keys)
             self.assertIn('uid:22', summary.unique_user_keys)
+
+            # Audience search for red pocket must indicate excluded from revenue
+            rp_matches = di.search_danmaku_xml_audience(xml_path, '紅包俠')
+            self.assertEqual(len(rp_matches), 1)
+            self.assertEqual(rp_matches[0].extra, '紅包 ¥10（不計入流水）')
 
             # Audience search must reflect paired toast paid price (¥138) and standalone toast (¥1998)
             paired_matches = di.search_danmaku_xml_audience(xml_path, '打折艦長')
@@ -1305,6 +1342,84 @@ class TestDanmakuArchiveAndPeriodRevenueSummary(unittest.TestCase):
                 self.assertAlmostEqual(sess['total_revenue_yuan'], 326.5, places=2)
             finally:
                 store.close()
+
+    def test_red_pocket_xml_writer_and_real_gift_revenue(self) -> None:
+        mods = _get_mods()
+        DanmakuWriter = mods.DanmakuWriter
+        di = mods.danmaku_index
+
+        async def _write_xml(xml_path: str) -> None:
+            async with DanmakuWriter(xml_path) as writer:
+                await writer.write_metadata(
+                    mods.Metadata(
+                        user_name='紅包測試主播',
+                        room_id=5566,
+                        room_title='紅包流水驗證',
+                        area='聊天',
+                        parent_area='娛樂',
+                        live_start_time=1700000000,
+                        record_start_time=1700000000,
+                        recorder='blrec test',
+                    )
+                )
+                await writer.write_gift_send_record(
+                    mods.GiftSendRecord(
+                        ts=10.0,
+                        uid=701,
+                        user='發紅包老闆',
+                        giftname='电池红包',
+                        giftcount=1,
+                        cointype='gold',
+                        price=100000,
+                        red_pocket=True,
+                    )
+                )
+                await writer.write_gift_send_record(
+                    mods.GiftSendRecord(
+                        ts=11.0,
+                        uid=702,
+                        user='舊檔紅包',
+                        giftname='红包',
+                        giftcount=1,
+                        cointype='gold',
+                        price=50000,
+                        red_pocket=False,
+                    )
+                )
+                await writer.write_gift_send_record(
+                    mods.GiftSendRecord(
+                        ts=25.0,
+                        uid=703,
+                        user='送禮觀眾',
+                        giftname='小花花',
+                        giftcount=50,
+                        cointype='gold',
+                        price=100,
+                        red_pocket=False,
+                    )
+                )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            xml_path = os.path.join(tmpdir, 'rp_flow.xml')
+            asyncio.run(_write_xml(xml_path))
+
+            root = etree.parse(xml_path).getroot()
+            gifts = root.findall('gift')
+            self.assertEqual(len(gifts), 3)
+            self.assertEqual(gifts[0].get('red_pocket'), '1')
+            self.assertIsNone(gifts[1].get('red_pocket'))
+            self.assertIsNone(gifts[2].get('red_pocket'))
+
+            summary = di.summarize_danmaku_xml(xml_path)
+            self.assertIsNotNone(summary)
+            self.assertEqual(summary.gift_count, 3)
+            self.assertEqual(len(summary.unique_user_keys), 3)
+            self.assertAlmostEqual(summary.gift_revenue_yuan, 5.0, places=2)
+            self.assertAlmostEqual(summary.total_revenue_yuan, 5.0, places=2)
+
+            rp_hits = di.search_danmaku_xml_audience(xml_path, '發紅包老闆')
+            self.assertEqual(len(rp_hits), 1)
+            self.assertIn('不計入流水', rp_hits[0].extra)
 
 
 if __name__ == '__main__':

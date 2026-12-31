@@ -52,6 +52,7 @@ class GiftSendRecord:
     giftcount: int
     cointype: Literal['sliver', 'gold']
     price: int
+    red_pocket: bool = False
 
     def is_free_gift(self) -> bool:
         return self.cointype != 'gold'

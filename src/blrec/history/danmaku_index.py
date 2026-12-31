@@ -42,6 +42,20 @@ _VALID_ROOT_TAGS: Final[FrozenSet[str]] = frozenset({'i'})
 _SUPPORTED_EVENT_TAGS: Final[FrozenSet[str]] = frozenset({'d', 'sc', 'guard', 'gift'})
 
 
+_RED_POCKET_KEYWORDS: Final[Tuple[str, ...]] = (
+    '人气红包',
+    '人氣紅包',
+    '电池红包',
+    '電池紅包',
+    '舰长红包',
+    '艦長紅包',
+    '大航海红包',
+    '大航海紅包',
+    '航海红包',
+    '航海紅包',
+)
+
+
 @dataclass(frozen=True)
 class DanmakuFileSummary:
     danmu_count: int
@@ -375,6 +389,21 @@ def _is_silver_coin(cointype: str) -> bool:
     return bool(ct) and ('silver' in ct or 'sliver' in ct or '银' in ct or '銀' in ct)
 
 
+def _is_red_pocket_gift(elem: etree._Element) -> bool:
+    rp_attr = (elem.get('red_pocket') or '').strip().lower()
+    if rp_attr in ('1', 'true', 'yes'):
+        return True
+    giftname = (elem.get('giftname') or '').strip()
+    if giftname in ('红包', '紅包'):
+        return True
+    if any(kw in giftname for kw in _RED_POCKET_KEYWORDS):
+        return True
+    user = (elem.get('user') or '').strip()
+    if user == '哔哩哔哩直播' and ('红包' in giftname or '紅包' in giftname):
+        return True
+    return False
+
+
 def _format_yuan(yuan: float) -> str:
     rounded = round(float(yuan), 2)
     if rounded == 0:
@@ -456,7 +485,17 @@ def _extract_event(elem: etree._Element) -> Optional[Tuple[str, float, str, str,
     text = f'{giftname} x{giftcount}' if giftcount else giftname
     cointype = (elem.get('cointype') or '').strip()
     price_val = _safe_float(elem.get('price'), 0.0)
-    if _is_silver_coin(cointype) or price_val <= 0:
+    if _is_red_pocket_gift(elem):
+        total_yuan = (
+            (price_val * count_num) / 1000.0
+            if (not _is_silver_coin(cointype) and price_val > 0)
+            else 0.0
+        )
+        if total_yuan > 0:
+            extra = f'紅包 {_format_yuan(total_yuan)}（不計入流水）'
+        else:
+            extra = '紅包（不計入流水）'
+    elif _is_silver_coin(cointype) or price_val <= 0:
         extra = '免費'
     else:
         unit_yuan = price_val / 1000.0
@@ -525,11 +564,12 @@ def _parse_file_for_summary_and_matches(
             g_count = max(1, int(_safe_float(child.get('count'), 1.0)))
         elif kind == 'gift':
             gift_count += 1
-            g_coin = (child.get('cointype') or '').strip()
-            g_price = _safe_float(child.get('price'), 0.0)
-            g_count = max(1, int(_safe_float(child.get('giftcount'), 1.0)))
-            if not _is_silver_coin(g_coin) and g_price > 0:
-                gift_revenue_yuan += (g_price * g_count) / 1000.0
+            if not _is_red_pocket_gift(child):
+                g_coin = (child.get('cointype') or '').strip()
+                g_price = _safe_float(child.get('price'), 0.0)
+                g_count = max(1, int(_safe_float(child.get('giftcount'), 1.0)))
+                if not _is_silver_coin(g_coin) and g_price > 0:
+                    gift_revenue_yuan += (g_price * g_count) / 1000.0
         if user_key:
             unique_user_keys.add(user_key)
             if user:

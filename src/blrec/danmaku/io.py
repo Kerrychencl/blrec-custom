@@ -270,9 +270,16 @@ class DanmakuWriter:
         return '    ' + etree.tostring(elem, encoding='utf8').decode() + '\n'
 
     def _serialize_record(self, tag: str, record: Any, *, text_field: Optional[str] = None) -> str:
+        def _filter(a: attr.Attribute[Any], v: Any) -> bool:
+            if text_field and a.name == text_field:
+                return False
+            if isinstance(record, GiftSendRecord) and a.name == 'red_pocket' and not v:
+                return False
+            return True
+
         attrib = attr.asdict(
             record,
-            filter=(lambda a, _v: a.name != text_field) if text_field else None,
+            filter=_filter,
             value_serializer=record_value_serializer,
         )
         elem = etree.Element(tag, attrib=attrib)
@@ -290,6 +297,8 @@ def record_value_serializer(instance: Any, attribute: attr.Attribute[Any], value
             return str(int(yuan)) if yuan == int(yuan) else f'{yuan:g}'
     if attribute.name == 'cointype':
         return '金瓜子' if value == 'gold' else '银瓜子'
+    if isinstance(instance, GiftSendRecord) and attribute.name == 'red_pocket':
+        return '1' if value else '0'
     return remove_control_characters(value if isinstance(value, str) else str(value))
 
 

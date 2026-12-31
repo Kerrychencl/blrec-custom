@@ -219,6 +219,7 @@ class GiftSendMsg:
     uid: int
     uname: str
     timestamp: int  # timestamp in seconds
+    is_red_pocket: bool = False
     tid: str = ''
 
     @staticmethod
@@ -329,6 +330,7 @@ class GiftSendMsg:
             uid=uid,
             uname=uname,
             timestamp=timestamp,
+            is_red_pocket=True,
         )
 
 
