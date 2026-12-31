@@ -7,7 +7,7 @@ import time
 import zlib
 from contextlib import suppress
 from enum import Enum, IntEnum
-from typing import Any, Callable, Dict, Final, List, Optional, Tuple, Union, cast
+from typing import Any, Callable, Dict, Final, List, Optional, Set, Tuple, Union, cast
 
 import aiohttp
 import brotli
@@ -38,6 +38,59 @@ _PRIORITY_CONNECT_RATE_LOOP: Optional[asyncio.AbstractEventLoop] = None
 _LAST_PRIORITY_CONNECT_TIME: float = 0.0
 _PRIORITY_CONNECT_INTERVAL: Final[float] = 0.4
 _PRIORITY_CONNECT_JITTER_MAX: Final[float] = 0.15
+
+_HOST_COOLDOWN_UNTIL: Dict[str, float] = {}
+_HOST_COOLDOWN_SEC: Final[float] = 60.0
+
+
+def _mark_host_cooldown(host: str) -> None:
+    key = host.strip().lower()
+    if not key:
+        return
+    now = time.monotonic()
+    for h in [k for k, until in _HOST_COOLDOWN_UNTIL.items() if until <= now]:
+        _HOST_COOLDOWN_UNTIL.pop(h, None)
+    _HOST_COOLDOWN_UNTIL[key] = now + _HOST_COOLDOWN_SEC
+
+
+def _clear_host_cooldowns() -> None:
+    _HOST_COOLDOWN_UNTIL.clear()
+
+
+def _prioritize_host_list(hosts: Any) -> List[Dict[str, Any]]:
+    if not isinstance(hosts, list):
+        return []
+    seen: Set[Tuple[str, int]] = set()
+    deduped: List[Tuple[str, Dict[str, Any]]] = []
+    for h in hosts:
+        if not isinstance(h, dict):
+            continue
+        host_lower = str(h.get('host') or '').strip().lower()
+        if not host_lower:
+            continue
+        raw_port = h.get('wss_port')
+        try:
+            wss_port = int(raw_port) if raw_port else 443
+        except (TypeError, ValueError):
+            wss_port = 443
+        key = (host_lower, wss_port)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append((host_lower, h))
+
+    now = time.monotonic()
+    healthy: List[Dict[str, Any]] = []
+    cooled: List[Dict[str, Any]] = []
+    for host_lower, h in deduped:
+        until = _HOST_COOLDOWN_UNTIL.get(host_lower, 0.0)
+        if until > now:
+            cooled.append(h)
+        else:
+            if until > 0.0:
+                _HOST_COOLDOWN_UNTIL.pop(host_lower, None)
+            healthy.append(h)
+    return healthy + cooled
 
 
 def _get_danmaku_connect_interval() -> float:
@@ -103,6 +156,7 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
     _CONNECT_TIMEOUT_SEC: Final[float] = 5.0
     _FALLBACK_HOST: Final[str] = 'broadcastlv.chat.bilibili.com'
     _FALLBACK_RECOVERY_DELAYS_SEC: Final[Tuple[float, ...]] = (900.0, 1800.0, 3600.0)
+    _PRIORITY_FALLBACK_RECOVERY_DELAYS_SEC: Final[Tuple[float, ...]] = (180.0, 600.0, 1800.0)
     _FALLBACK_RECOVERY_JITTER_SEC: Final[float] = 60.0
     _FALLBACK_PROBE_TIMEOUT_SEC: Final[float] = 5.0
 
@@ -178,7 +232,24 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
         return str(self._danmu_info.get('token') or '')
 
     def set_priority(self, active: bool) -> None:
-        self._priority = bool(active)
+        new_priority = bool(active)
+        was_priority = self._priority
+        self._priority = new_priority
+        if (
+            not was_priority
+            and new_priority
+            and not self.stopped
+            and not self._pinned_host
+            and self._connected_host == self._FALLBACK_HOST
+        ):
+            self._fallback_recovery_attempt = 0
+            task = self._fallback_recovery_task
+            if task is not None and not task.done():
+                task.cancel()
+                self._fallback_recovery_task = None
+            with suppress(RuntimeError):
+                asyncio.get_running_loop()
+                self._schedule_fallback_recovery()
 
     @property
     def headers(self) -> Dict[str, str]:
@@ -227,11 +298,20 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
             if self.stopped:
                 return
             self._logger.debug('Reconnecting...')
+            failed_host = self._connected_host
             await self._disconnect()
             if self._pinned_host:
                 if await self._connect_pinned():
                     await self._emit('client_reconnected')
                 return
+            if failed_host:
+                _mark_host_cooldown(failed_host)
+                hosts = self._danmu_info.get('host_list')
+                if isinstance(hosts, list) and len(hosts) > 1:
+                    prioritized = _prioritize_host_list(hosts)
+                    if prioritized:
+                        self._danmu_info = {**self._danmu_info, 'host_list': prioritized}
+                        self._host_index = 0
             await self._connect()
             await self._emit('client_reconnected')
 
@@ -265,6 +345,7 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
             if self.stopped:
                 return
             if not self._pinned_host:
+                _mark_host_cooldown(host)
                 self._host_index += 1
                 if self._host_index >= len(self._danmu_info['host_list']):
                     self._host_index = 0
@@ -416,9 +497,13 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
         self._logger.debug(f'Updating danmu info via {self._api_platform} api...')
         api: Union[WebApi, AppApi] = self.webapi if self._api_platform == 'web' else self.appapi
         try:
-            self._danmu_info = await self._fetch_danmu_info_with_cooldown(
+            info = await self._fetch_danmu_info_with_cooldown(
                 api, allow_cooldown=allow_cooldown
             )
+            prioritized = _prioritize_host_list(info.get('host_list'))
+            if prioritized:
+                info = {**info, 'host_list': prioritized}
+            self._danmu_info = info
         except Exception as exc:
             self._logger.warning(f'Failed to update danmu info: {repr(exc)}')
             self._danmu_info = COMMON_DANMU_INFO
@@ -445,15 +530,20 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
     async def _fallback_recovery_loop(self) -> None:
         try:
             while not self.stopped and self._connected_host == self._FALLBACK_HOST:
-                idx = min(self._fallback_recovery_attempt, len(self._FALLBACK_RECOVERY_DELAYS_SEC) - 1)
-                base_delay = self._FALLBACK_RECOVERY_DELAYS_SEC[idx]
+                delays = (
+                    self._PRIORITY_FALLBACK_RECOVERY_DELAYS_SEC
+                    if self._priority
+                    else self._FALLBACK_RECOVERY_DELAYS_SEC
+                )
+                idx = min(self._fallback_recovery_attempt, len(delays) - 1)
+                base_delay = delays[idx]
                 jitter = random.uniform(0.0, self._FALLBACK_RECOVERY_JITTER_SEC)
                 await self._interruptible_sleep(base_delay + jitter)
                 if self.stopped or self._connected_host != self._FALLBACK_HOST:
                     return
                 if await self._try_recover_from_fallback():
                     return
-                if self._fallback_recovery_attempt < len(self._FALLBACK_RECOVERY_DELAYS_SEC) - 1:
+                if self._fallback_recovery_attempt < len(delays) - 1:
                     self._fallback_recovery_attempt += 1
         finally:
             if self._fallback_recovery_task is asyncio.current_task():
@@ -503,10 +593,15 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
             new_info = await api.get_danmu_info(self._room_id)
         except ApiRequestError as exc:
             if exc.code == -352:
-                self._fallback_recovery_attempt = len(self._FALLBACK_RECOVERY_DELAYS_SEC) - 1
+                delays = (
+                    self._PRIORITY_FALLBACK_RECOVERY_DELAYS_SEC
+                    if self._priority
+                    else self._FALLBACK_RECOVERY_DELAYS_SEC
+                )
+                self._fallback_recovery_attempt = len(delays) - 1
                 self._logger.warning(
                     'Hit Bilibili -352 risk control during fallback recovery probe; '
-                    'backing off to 60 minutes without altering active fallback connection'
+                    f'backing off to {delays[-1] / 60:.0f} minutes without altering active fallback connection'
                 )
                 return False
             self._logger.debug(f'Fallback recovery get_danmu_info failed: {repr(exc)}')
@@ -515,10 +610,12 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
             self._logger.debug(f'Fallback recovery get_danmu_info failed: {repr(exc)}')
             return False
 
-        host_list = new_info.get('host_list') or []
+        host_list = _prioritize_host_list(new_info.get('host_list'))
+        if host_list:
+            new_info = {**new_info, 'host_list': host_list}
         candidates: List[Tuple[int, Dict[str, Any], str]] = []
         for idx, info in enumerate(host_list):
-            host_name = str(info.get('host') or '').lower()
+            host_name = str(info.get('host') or '').strip().lower()
             if host_name and host_name != self._FALLBACK_HOST:
                 candidates.append((idx, info, host_name))
         if not candidates:

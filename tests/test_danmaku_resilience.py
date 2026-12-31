@@ -62,6 +62,12 @@ class _RecordingListener(DanmakuListener):
 
 
 class TestDanmakuClientTimeoutAndPriority(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        dc_mod._clear_host_cooldowns()
+
+    def tearDown(self) -> None:
+        dc_mod._clear_host_cooldowns()
+
     async def test_connect_websocket_timeout_enforces_limit(self) -> None:
         self.assertEqual(DanmakuClient._CONNECT_TIMEOUT_SEC, 5.0)
         session = MagicMock()
@@ -100,6 +106,12 @@ class TestDanmakuClientTimeoutAndPriority(unittest.IsolatedAsyncioTestCase):
 
 
 class TestDanmakuClientFallbackRecovery(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        dc_mod._clear_host_cooldowns()
+
+    def tearDown(self) -> None:
+        dc_mod._clear_host_cooldowns()
+
     async def test_polls_multiple_hosts_and_switches_seamlessly(self) -> None:
         old_ws = MagicMock()
         old_ws.closed = False
@@ -258,6 +270,12 @@ class TestDanmakuClientFallbackRecovery(unittest.IsolatedAsyncioTestCase):
 
 
 class TestDanmakuClientPinnedBackup(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        dc_mod._clear_host_cooldowns()
+
+    def tearDown(self) -> None:
+        dc_mod._clear_host_cooldowns()
+
     async def test_pinned_auth_error_waits_for_token_update_and_recovers(self) -> None:
         token_state = {'token': 'bad_token'}
         connect_calls = 0
@@ -719,6 +737,280 @@ class TestDanmakuReceiverResilience(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(msgs), 1)
         self.assertEqual(msgs[0].text, 'from_error_gap')
         receiver.stop()
+
+    async def test_same_second_rapid_gifts_with_tid_and_without_tid(self) -> None:
+        live = SimpleNamespace(room_id=4006)
+        client = SimpleNamespace(add_listener=lambda _l: None, remove_listener=lambda _l: None)
+        receiver = DanmakuReceiver(live, client)  # type: ignore[arg-type]
+        bridge = _BackupDanmakuBridge(receiver)
+
+        # 1) With tid: 3 same-second gifts kept on primary, all 3 deduped on backup
+        for tid in ('tid_1', 'tid_2', 'tid_3'):
+            pkt = {
+                'cmd': 'SEND_GIFT',
+                'data': {
+                    'giftName': '辣条',
+                    'num': 1,
+                    'coin_type': 'silver',
+                    'price': 100,
+                    'uid': 701,
+                    'uname': 'Clicker',
+                    'timestamp': 1700000500,
+                    'tid': tid,
+                },
+            }
+            await receiver.on_danmaku_received(pkt)
+        for tid in ('tid_1', 'tid_2', 'tid_3'):
+            pkt = {
+                'cmd': 'SEND_GIFT',
+                'data': {
+                    'giftName': '辣条',
+                    'num': 1,
+                    'coin_type': 'silver',
+                    'price': 100,
+                    'uid': 701,
+                    'uname': 'Clicker',
+                    'timestamp': 1700000500,
+                    'tid': tid,
+                },
+            }
+            await bridge.on_danmaku_received(pkt)
+
+        tid_msgs = _drain_queue(receiver._queue)
+        self.assertEqual(len(tid_msgs), 3)
+        self.assertEqual([m.tid for m in tid_msgs], ['tid_1', 'tid_2', 'tid_3'])
+
+        # 2) Without tid: primary sends 3 -> all 3 kept; backup resends 3 -> all 3 deduped
+        no_tid_pkt = {
+            'cmd': 'SEND_GIFT',
+            'data': {
+                'giftName': '小花花',
+                'num': 1,
+                'coin_type': 'gold',
+                'price': 100,
+                'uid': 702,
+                'uname': 'RapidUser',
+                'timestamp': 1700000501,
+            },
+        }
+        for _ in range(3):
+            await receiver.on_danmaku_received(no_tid_pkt)
+        for _ in range(3):
+            await bridge.on_danmaku_received(no_tid_pkt)
+
+        no_tid_msgs = _drain_queue(receiver._queue)
+        self.assertEqual(len(no_tid_msgs), 3)
+
+        # 3) Without tid: primary misses 3rd (only 2 arrive), backup delivers all 3 -> 3rd recovered
+        missed_pkt = {
+            'cmd': 'SEND_GIFT',
+            'data': {
+                'giftName': '粉丝团灯牌',
+                'num': 1,
+                'coin_type': 'gold',
+                'price': 100,
+                'uid': 703,
+                'uname': 'PartialDrop',
+                'timestamp': 1700000502,
+            },
+        }
+        for _ in range(2):
+            await receiver.on_danmaku_received(missed_pkt)
+        for _ in range(3):
+            await bridge.on_danmaku_received(missed_pkt)
+
+        recovered_msgs = _drain_queue(receiver._queue)
+        self.assertEqual(len(recovered_msgs), 3)
+
+
+class TestDanmakuClientHostCooldownAndPriorityRecovery(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        dc_mod._clear_host_cooldowns()
+
+    def tearDown(self) -> None:
+        dc_mod._clear_host_cooldowns()
+
+    def test_prioritize_host_list_dedup_malformed_and_cooldown_order(self) -> None:
+        self.assertEqual(dc_mod._prioritize_host_list(None), [])
+        self.assertEqual(dc_mod._prioritize_host_list('not-a-list'), [])
+
+        raw_hosts: List[Any] = [
+            'invalid-str',
+            None,
+            {'host': ''},
+            {'host': 'SG1.chat.bilibili.com', 'wss_port': 443},
+            {'host': 'sg1.chat.bilibili.com', 'wss_port': None},  # dup with default 443
+            {'host': 'sg1.chat.bilibili.com', 'wss_port': 2245},  # distinct port
+            {'host': 'sg2.chat.bilibili.com', 'wss_port': 443},
+            {'host': 'sg3.chat.bilibili.com', 'wss_port': 443},
+        ]
+
+        now = {'t': 1000.0}
+        with patch.object(dc_mod.time, 'monotonic', side_effect=lambda: now['t']):
+            dc_mod._mark_host_cooldown('sg1.chat.bilibili.com')
+            ordered = dc_mod._prioritize_host_list(raw_hosts)
+
+        self.assertEqual(
+            [(h['host'].lower(), h.get('wss_port')) for h in ordered],
+            [
+                ('sg2.chat.bilibili.com', 443),
+                ('sg3.chat.bilibili.com', 443),
+                ('sg1.chat.bilibili.com', 443),
+                ('sg1.chat.bilibili.com', 2245),
+            ],
+        )
+
+        # Even if every host is in cooldown, none are dropped
+        with patch.object(dc_mod.time, 'monotonic', side_effect=lambda: now['t']):
+            dc_mod._mark_host_cooldown('sg2.chat.bilibili.com')
+            dc_mod._mark_host_cooldown('sg3.chat.bilibili.com')
+            all_cooled = dc_mod._prioritize_host_list(raw_hosts)
+        self.assertEqual(len(all_cooled), 4)
+
+    async def test_reconnect_skips_failed_host_and_shares_cooldown_across_rooms(self) -> None:
+        ws_new = MagicMock()
+        ws_new.closed = False
+        ws_new.send_bytes = AsyncMock()
+        ws_new.receive = AsyncMock(return_value=_make_auth_reply(WS.AUTH_OK))
+        ws_new.close = AsyncMock()
+
+        attempted_urls: List[str] = []
+
+        async def _ws_connect(url: str, **_kwargs: Any) -> Any:
+            attempted_urls.append(url)
+            return ws_new
+
+        session = MagicMock()
+        session.ws_connect = AsyncMock(side_effect=_ws_connect)
+
+        host_list = [
+            {'host': 'sg1.chat.bilibili.com', 'port': 2243, 'wss_port': 443, 'ws_port': 2244},
+            {'host': 'sg2.chat.bilibili.com', 'port': 2243, 'wss_port': 443, 'ws_port': 2244},
+            {'host': 'broadcastlv.chat.bilibili.com', 'port': 2243, 'wss_port': 443, 'ws_port': 2244},
+        ]
+
+        client_a = DanmakuClient(session, MagicMock(), MagicMock(), room_id=5001)
+        client_a._stopped = False
+        client_a._ws = MagicMock(closed=False, close=AsyncMock())
+        client_a._connected_host = 'sg1.chat.bilibili.com'
+        client_a._danmu_info = {'token': 'tok_a', 'host_list': list(host_list)}
+        client_a._host_index = 0
+
+        now = {'t': 2000.0}
+        with (
+            patch.object(dc_mod, '_throttle_connect', AsyncMock()),
+            patch.object(dc_mod.time, 'monotonic', side_effect=lambda: now['t']),
+        ):
+            await client_a.reconnect()
+
+        try:
+            self.assertEqual(attempted_urls, ['wss://sg2.chat.bilibili.com:443/sub'])
+            self.assertEqual(client_a.connected_host, 'sg2.chat.bilibili.com')
+
+            # Another room fetches danmu info within 60s -> sg1 is deprioritized behind healthy hosts
+            webapi_b = MagicMock()
+            webapi_b.get_danmu_info = AsyncMock(
+                return_value={'token': 'tok_b', 'host_list': list(host_list)}
+            )
+            client_b = DanmakuClient(MagicMock(), MagicMock(), webapi_b, room_id=5002)
+            with patch.object(dc_mod.time, 'monotonic', side_effect=lambda: now['t']):
+                await client_b._update_danmu_info()
+            self.assertEqual(
+                [h['host'] for h in client_b._danmu_info['host_list']],
+                ['sg2.chat.bilibili.com', 'broadcastlv.chat.bilibili.com', 'sg1.chat.bilibili.com'],
+            )
+
+            # After 60s cooldown expires, original order is restored
+            now['t'] = 2061.0
+            with patch.object(dc_mod.time, 'monotonic', side_effect=lambda: now['t']):
+                await client_b._update_danmu_info()
+            self.assertEqual(
+                [h['host'] for h in client_b._danmu_info['host_list']],
+                ['sg1.chat.bilibili.com', 'sg2.chat.bilibili.com', 'broadcastlv.chat.bilibili.com'],
+            )
+        finally:
+            await client_a._cancel_task('_heartbeat_task')
+
+    async def test_priority_fallback_recovery_loop_uses_180s_first_wait(self) -> None:
+        priority_sleeps: List[float] = []
+        normal_sleeps: List[float] = []
+
+        priority_client = DanmakuClient(
+            MagicMock(), MagicMock(), MagicMock(), room_id=5003, priority=True
+        )
+        priority_client._stopped = False
+        priority_client._connected_host = DanmakuClient._FALLBACK_HOST
+
+        normal_client = DanmakuClient(
+            MagicMock(), MagicMock(), MagicMock(), room_id=5004, priority=False
+        )
+        normal_client._stopped = False
+        normal_client._connected_host = DanmakuClient._FALLBACK_HOST
+
+        async def _rec_priority(sec: float) -> None:
+            priority_sleeps.append(sec)
+
+        async def _rec_normal(sec: float) -> None:
+            normal_sleeps.append(sec)
+
+        with (
+            patch.object(dc_mod.random, 'uniform', return_value=0.0),
+            patch.object(priority_client, '_interruptible_sleep', side_effect=_rec_priority),
+            patch.object(priority_client, '_try_recover_from_fallback', AsyncMock(return_value=True)),
+            patch.object(normal_client, '_interruptible_sleep', side_effect=_rec_normal),
+            patch.object(normal_client, '_try_recover_from_fallback', AsyncMock(return_value=True)),
+        ):
+            await priority_client._fallback_recovery_loop()
+            await normal_client._fallback_recovery_loop()
+
+        self.assertEqual(priority_sleeps, [180.0])
+        self.assertEqual(normal_sleeps, [900.0])
+
+    async def test_set_priority_true_on_fallback_cancels_slow_recovery_and_reschedules_180s(
+        self,
+    ) -> None:
+        recorded_sleeps: List[float] = []
+        first_sleep_entered = asyncio.Event()
+        release_first_sleep = asyncio.Event()
+
+        client = DanmakuClient(
+            MagicMock(), MagicMock(), MagicMock(), room_id=5005, priority=False
+        )
+        client._stopped = False
+        client._connected_host = DanmakuClient._FALLBACK_HOST
+        client._fallback_recovery_attempt = 2
+
+        async def _fake_sleep(sec: float) -> None:
+            recorded_sleeps.append(sec)
+            if len(recorded_sleeps) == 1:
+                first_sleep_entered.set()
+                await release_first_sleep.wait()
+
+        with (
+            patch.object(dc_mod.random, 'uniform', return_value=0.0),
+            patch.object(client, '_interruptible_sleep', side_effect=_fake_sleep),
+            patch.object(client, '_try_recover_from_fallback', AsyncMock(return_value=True)),
+        ):
+            client._schedule_fallback_recovery()
+            old_task = client._fallback_recovery_task
+            self.assertIsNotNone(old_task)
+            assert old_task is not None
+            await asyncio.wait_for(first_sleep_entered.wait(), timeout=2.0)
+
+            client.set_priority(True)
+            new_task = client._fallback_recovery_task
+            self.assertEqual(client._fallback_recovery_attempt, 0)
+            self.assertIsNotNone(new_task)
+            assert new_task is not None
+            self.assertIsNot(new_task, old_task)
+
+            await asyncio.wait_for(new_task, timeout=2.0)
+            with self.assertRaises(asyncio.CancelledError):
+                await old_task
+
+        self.assertEqual(len(recorded_sleeps), 2)
+        self.assertGreater(recorded_sleeps[0], 180.0)
+        self.assertEqual(recorded_sleeps[1], 180.0)
 
 
 if __name__ == '__main__':

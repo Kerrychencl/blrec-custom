@@ -80,7 +80,7 @@ class LiveMonitor(EventEmitter[LiveEventListener], DanmakuListener, SwitchableMi
                 delattr(self, attr_name)
 
     async def on_client_reconnected(self) -> None:
-        self._logger.warning('The Danmaku Client Reconnected')
+        self._logger.info('The Danmaku Client Reconnected')
         await self._live.update_room_info()
         current_status = self._live.room_info.live_status
         if current_status == self._previous_status:
