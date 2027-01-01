@@ -19,6 +19,7 @@ from blrec.utils.string import camel_case
 from .typing import (
     BarkMessageType,
     EmailMessageType,
+    HevcStrategy,
     MessageType,
     PushdeerMessageType,
     PushplusMessageType,
@@ -185,6 +186,7 @@ class RecorderOptions(BaseModel):
     cover_save_strategy: Optional[CoverSaveStrategy]
     cover_widescreen: Optional[bool]
     title_filter_patterns: Optional[str] = None
+    hevc_strategy: Optional[HevcStrategy] = None
 
     @validator('fmp4_stream_timeout', 'read_timeout')
     def _validate_timeouts(cls, v: Optional[int]) -> Optional[int]:
@@ -228,6 +230,7 @@ class RecorderSettings(RecorderOptions):
     cover_save_strategy: CoverSaveStrategy = CoverSaveStrategy.DEFAULT
     cover_widescreen: bool = True
     title_filter_patterns: str = ''
+    hevc_strategy: HevcStrategy = 'off'
 
 
 class PostprocessingOptions(BaseModel):

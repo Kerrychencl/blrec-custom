@@ -10,7 +10,7 @@ from blrec.bili.typing import QualityNumber, StreamFormat
 from blrec.core.cover_downloader import CoverSaveStrategy
 from blrec.postprocess import DeleteStrategy, PostprocessorStatus
 from blrec.postprocess.typing import Progress
-from blrec.setting.typing import RecordingMode
+from blrec.setting.typing import HevcStrategy, RecordingMode
 
 
 class RunningStatus(str, Enum):
@@ -86,6 +86,7 @@ class TaskParam:
     delete_source: DeleteStrategy
     title_filter_patterns: str = ''
     convert_filename_to_tw: bool = False
+    hevc_strategy: HevcStrategy = 'off'
 
 
 @attr.s(auto_attribs=True, slots=True, frozen=True)

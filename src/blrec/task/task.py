@@ -390,7 +390,7 @@ bind_properties(
     RecordTask,
     '_live',
     readonly=('room_info', 'user_info'),
-    writable=('base_api_urls', 'base_live_api_urls', 'base_play_info_api_urls'),
+    writable=('base_api_urls', 'base_live_api_urls', 'base_play_info_api_urls', 'hevc_strategy'),
 )
 bind_properties(
     RecordTask,
