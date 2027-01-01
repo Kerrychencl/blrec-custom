@@ -129,6 +129,7 @@ class Recorder(
         cover_widescreen: bool = True,
         save_raw_danmaku: bool = False,
         title_filter_patterns: str = '',
+        prefer_origin_stream: bool = True,
         danmaku_archive_dir: Optional[str] = None,
     ) -> None:
         super().__init__()
@@ -143,6 +144,9 @@ class Recorder(
         self._stream_available: bool = False
         self._skipping_current_live: bool = False
         self._skipped_live_start_time: Optional[int] = None
+        self._skip_auto_resume_on_title_change: bool = False
+        self._skipped_title: str = ''
+        self._last_live_start_time: int = int(getattr(getattr(live, 'room_info', None), 'live_start_time', 0) or 0)
         self._suppressing_skip_events: bool = False
         self._danmaku_archive_dir: Optional[str] = str(danmaku_archive_dir) if danmaku_archive_dir else None
         self._danmaku_only_active: bool = False
@@ -155,6 +159,7 @@ class Recorder(
         self._title_filtered: bool = False
         self._matched_title_filter: Optional[str] = None
         self._title_filter_eval_task: Optional[asyncio.Task[None]] = None
+        self._origin_keepalive_task: Optional[asyncio.Task[None]] = None
         self.title_filter_patterns = title_filter_patterns
 
         self._stream_recorder = StreamRecorder(
@@ -172,6 +177,7 @@ class Recorder(
             filesize_limit=filesize_limit,
             duration_limit=duration_limit,
             convert_filename_to_tw=convert_filename_to_tw,
+            prefer_origin_stream=prefer_origin_stream,
         )
         self._danmaku_receiver = DanmakuReceiver(live, danmaku_client)
         self._danmaku_dumper = DanmakuDumper(
@@ -211,6 +217,13 @@ class Recorder(
     @property
     def skipped_live_start_time(self) -> Optional[int]:
         return self._skipped_live_start_time
+
+    @property
+    def skip_auto_resume_on_title_change(self) -> bool:
+        return self._skip_auto_resume_on_title_change
+
+    def clear_origin_cache(self) -> None:
+        self._stream_recorder.clear_origin_cache()
 
     @property
     def danmaku_only_active(self) -> bool:
@@ -295,9 +308,70 @@ class Recorder(
         except Exception as exc:
             self._logger.warning(f'Failed to re-evaluate title filter: {repr(exc)}')
 
+    def _stop_origin_keepalive(self) -> None:
+        task = self._origin_keepalive_task
+        self._origin_keepalive_task = None
+        if task is not None and not task.done():
+            task.cancel()
+
+    def _start_origin_keepalive(self, live_start_time: int) -> None:
+        self._stop_origin_keepalive()
+        if os.environ.get('BLREC_ORIGIN_KEEPALIVE', '1').strip().lower() in ('0', 'false', 'off', 'no'):
+            return
+        raw_interval = os.environ.get('BLREC_ORIGIN_KEEPALIVE_INTERVAL_SEC', '').strip()
+        interval = 1500.0
+        if raw_interval:
+            try:
+                interval = float(raw_interval)
+            except ValueError:
+                interval = 1500.0
+        if interval <= 0:
+            return
+        if (
+            not self._skipping_current_live
+            or not self.prefer_origin_stream
+            or live_start_time <= 0
+            or not self._stream_recorder.has_cached_origin_for(live_start_time)
+        ):
+            return
+
+        async def _keepalive_loop() -> None:
+            try:
+                while True:
+                    await asyncio.sleep(interval)
+                    if (
+                        self.stopped
+                        or not self._skipping_current_live
+                        or not self._live.is_living()
+                        or not self.prefer_origin_stream
+                        or not self._stream_recorder.has_cached_origin_for(live_start_time)
+                    ):
+                        break
+                    try:
+                        ok = await asyncio.to_thread(
+                            self._stream_recorder.keepalive_cached_origin, live_start_time
+                        )
+                    except Exception as exc:
+                        self._logger.debug(f'Origin keepalive probe raised error; stopping: {repr(exc)}')
+                        break
+                    if not ok:
+                        self._logger.debug(
+                            f'Origin keepalive probe failed (live_start_time={live_start_time}); stopping'
+                        )
+                        break
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:
+                self._logger.debug(f'Origin keepalive task stopped unexpectedly: {repr(exc)}')
+
+        self._origin_keepalive_task = asyncio.create_task(_keepalive_loop())
+
     def _clear_skip_state(self) -> None:
+        self._stop_origin_keepalive()
         self._skipping_current_live = False
         self._skipped_live_start_time = None
+        self._skip_auto_resume_on_title_change = False
+        self._skipped_title = ''
 
     def _maybe_clear_skip_for_new_live(self, live: Live, *, live_began: bool = False) -> bool:
         if not self._skipping_current_live:
@@ -379,15 +453,20 @@ class Recorder(
         self,
         *,
         delete_files: bool = True,
+        auto_resume_on_title_change: bool = True,
         before_delete: Optional[Callable[[List[str]], None]] = None,
     ) -> Dict[str, Any]:
         if not self._recording and not self._live.is_living():
             raise ValueError('房間目前未開播且未在錄製中，無法跳過本場')
 
         if self._skipping_current_live and not self._recording:
+            self._skip_auto_resume_on_title_change = bool(auto_resume_on_title_change)
+            if not self._skipped_title:
+                self._skipped_title = str(self._live.room_info.title or '').strip()
             return {
                 'skipping_current_live': True,
                 'skipped_live_start_time': self._skipped_live_start_time,
+                'auto_resume_on_title_change': self._skip_auto_resume_on_title_change,
                 'delete_files': bool(delete_files),
                 'deleted_files': [],
                 'failed_deletes': [],
@@ -397,10 +476,15 @@ class Recorder(
             }
 
         live_start = int(self._live.room_info.live_start_time or 0)
+        if live_start > 0:
+            self._last_live_start_time = live_start
         self._skipping_current_live = True
         self._skipped_live_start_time = live_start if live_start > 0 else None
+        self._skip_auto_resume_on_title_change = bool(auto_resume_on_title_change)
+        self._skipped_title = str(self._live.room_info.title or '').strip()
         self._logger.info(
-            f'Skipping current live (live_start_time={self._skipped_live_start_time}, delete_files={delete_files})'
+            f'Skipping current live (live_start_time={self._skipped_live_start_time}, '
+            f'delete_files={delete_files}, auto_resume_on_title_change={self._skip_auto_resume_on_title_change})'
         )
 
         video_files: List[str] = list(self._stream_recorder.get_files())
@@ -508,9 +592,13 @@ class Recorder(
                     failed_deletes.append(path)
                     self._logger.warning(f"Failed to delete skipped-live artifact '{path}': {repr(exc)}")
 
+        if live_start > 0:
+            self._start_origin_keepalive(live_start)
+
         return {
             'skipping_current_live': self._skipping_current_live,
             'skipped_live_start_time': self._skipped_live_start_time,
+            'auto_resume_on_title_change': self._skip_auto_resume_on_title_change,
             'delete_files': bool(delete_files),
             'deleted_files': deleted_files,
             'failed_deletes': failed_deletes,
@@ -521,6 +609,7 @@ class Recorder(
 
     async def cancel_skip_current_live(self) -> Dict[str, Any]:
         was_skipping = self._skipping_current_live
+        self._stop_origin_keepalive()
         self._clear_skip_state()
         preserve_internal = False
         if self._danmaku_only_active:
@@ -563,6 +652,15 @@ class Recorder(
 
     async def on_live_began(self, live: Live) -> None:
         self._logger.info('The live has began')
+        new_live_start = int(live.room_info.live_start_time or 0)
+        if (
+            new_live_start > 0
+            and self._last_live_start_time > 0
+            and new_live_start != self._last_live_start_time
+        ):
+            self._stream_recorder.clear_origin_cache()
+        if new_live_start > 0:
+            self._last_live_start_time = new_live_start
         if not self._maybe_clear_skip_for_new_live(live, live_began=True):
             self._logger.info('Skipping current live; ignoring live_began for same live_start_time')
             return
@@ -583,9 +681,12 @@ class Recorder(
 
     async def on_live_ended(self, live: Live) -> None:
         self._logger.info('The live has ended')
+        self._stop_origin_keepalive()
         was_danmaku_only = self._danmaku_only_active
         self._clear_title_filter_state()
         self._live.reset_hevc_fallback()
+        self._stream_recorder.clear_origin_cache()
+        self._last_live_start_time = 0
         await asyncio.sleep(3)
         if was_danmaku_only or self._danmaku_only_active:
             await self._finish_danmaku_only_session()
@@ -623,6 +724,13 @@ class Recorder(
 
     async def on_live_stream_reset(self, live: Live) -> None:
         self._logger.warning('The live stream has been reset')
+        self._stop_origin_keepalive()
+        new_live_start = int(live.room_info.live_start_time or 0)
+        prev_live_start = self._last_live_start_time or (self._skipped_live_start_time or 0)
+        if new_live_start > 0 and prev_live_start > 0 and new_live_start != prev_live_start:
+            self._stream_recorder.clear_origin_cache()
+        if new_live_start > 0:
+            self._last_live_start_time = new_live_start
         if self._skipping_current_live:
             if not self._maybe_clear_skip_for_new_live(live):
                 self._logger.debug('Skipping current live (same live_start_time); ignoring live_stream_reset')
@@ -645,6 +753,25 @@ class Recorder(
     async def on_room_changed(self, room_info: RoomInfo) -> None:
         self._print_changed_room_info(room_info)
         self._stream_recorder.update_progress_bar_info()
+        if not self.stopped and self._live.is_living() and self._skipping_current_live:
+            if self._skip_auto_resume_on_title_change:
+                new_title = str(room_info.title or '').strip()
+                if new_title and new_title != self._skipped_title:
+                    matched = self._match_title(new_title)
+                    if matched is None:
+                        self._logger.info(
+                            f'Title changed during skip_current_live '
+                            f'({self._skipped_title!r} -> {new_title!r}); auto-resuming recording'
+                        )
+                        await self.cancel_skip_current_live()
+                    else:
+                        self._logger.info(
+                            f'Title changed during skip_current_live '
+                            f'({self._skipped_title!r} -> {new_title!r}), '
+                            f'still matched filter pattern ({matched!r}); keeping skip'
+                        )
+                        self._skipped_title = new_title
+            return
         if not self.stopped and self._live.is_living() and not self._skipping_current_live:
             matched = self._match_title(room_info.title)
             if matched is not None:
@@ -756,6 +883,7 @@ class Recorder(
         self._danmaku_dumper.freeze_statistics()
 
     async def _do_stop(self) -> None:
+        self._stop_origin_keepalive()
         if self._title_filter_eval_task is not None and not self._title_filter_eval_task.done():
             self._title_filter_eval_task.cancel()
         self._clear_title_filter_state()
@@ -868,6 +996,7 @@ bind_properties(
         'stream_format', 'recording_mode', 'quality_number', 'fmp4_stream_timeout',
         'buffer_size', 'read_timeout', 'disconnection_timeout',
         'out_dir', 'path_template', 'filesize_limit', 'duration_limit', 'convert_filename_to_tw',
+        'prefer_origin_stream',
     ),
 )
 bind_properties(

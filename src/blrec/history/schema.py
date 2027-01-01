@@ -90,7 +90,8 @@ CREATE TABLE IF NOT EXISTS recording_sessions (
     guard_governor_revenue_yuan REAL,
     guard_admiral_revenue_yuan REAL,
     guard_captain_revenue_yuan REAL,
-    live_start_time REAL NOT NULL DEFAULT 0
+    live_start_time REAL NOT NULL DEFAULT 0,
+    was_resumed_from_skip INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_recording_sessions_started_at
     ON recording_sessions (started_at DESC);
@@ -411,6 +412,7 @@ def _session_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     guard_admiral_revenue_yuan = _opt_rev('guard_admiral_revenue_yuan')
     guard_captain_revenue_yuan = _opt_rev('guard_captain_revenue_yuan')
     live_start_raw = float(_row_col(row, 'live_start_time', 0.0) or 0.0)
+    was_resumed_from_skip = bool(int(_row_col(row, 'was_resumed_from_skip', 0) or 0))
     health_status, health_summary = _summarize_session_health(
         status=status,
         is_interrupted=is_interrupted,
@@ -479,6 +481,7 @@ def _session_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         'guard_admiral_revenue_yuan': guard_admiral_revenue_yuan,
         'guard_captain_revenue_yuan': guard_captain_revenue_yuan,
         'live_start_time': (live_start_raw if live_start_raw > 0.0 else None),
+        'was_resumed_from_skip': was_resumed_from_skip,
     }
 
 

@@ -159,6 +159,7 @@ class HistoryStore:
             ('guard_admiral_revenue_yuan', 'REAL'),
             ('guard_captain_revenue_yuan', 'REAL'),
             ('live_start_time', 'REAL NOT NULL DEFAULT 0'),
+            ('was_resumed_from_skip', 'INTEGER NOT NULL DEFAULT 0'),
         )
         for col_name, col_ddl in migrations:
             if col_name not in existing_cols:
@@ -562,6 +563,7 @@ class HistoryStore:
         status: str,
         *,
         reset_size: bool = False,
+        mark_resumed_from_skip: bool = False,
     ) -> None:
         if self._closed:
             return
@@ -572,6 +574,7 @@ class HistoryStore:
                     'id': int(session_id),
                     'status': str(status),
                     'reset_size': bool(reset_size),
+                    'mark_resumed_from_skip': bool(mark_resumed_from_skip),
                 },
             )
         )
@@ -1221,20 +1224,17 @@ class HistoryStore:
             return
 
         if op == 'update_session_status':
+            set_clauses = ['status = ?']
+            params: List[Any] = [payload['status']]
             if payload.get('reset_size'):
-                conn.execute(
-                    """
-                    UPDATE recording_sessions
-                    SET status = ?, total_size = 0, file_count = 0
-                    WHERE id = ?
-                    """,
-                    (payload['status'], payload['id']),
-                )
-            else:
-                conn.execute(
-                    'UPDATE recording_sessions SET status = ? WHERE id = ?',
-                    (payload['status'], payload['id']),
-                )
+                set_clauses.extend(['total_size = 0', 'file_count = 0'])
+            if payload.get('mark_resumed_from_skip'):
+                set_clauses.append('was_resumed_from_skip = 1')
+            params.append(payload['id'])
+            conn.execute(
+                f"UPDATE recording_sessions SET {', '.join(set_clauses)} WHERE id = ?",
+                tuple(params),
+            )
             return
 
         if op == 'delete_session':

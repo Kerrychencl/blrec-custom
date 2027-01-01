@@ -29,6 +29,7 @@ class TaskCustomOptionsPatch(BaseModel):
 
 class SkipCurrentLiveRequest(BaseModel):
     delete_files: bool = True
+    auto_resume_on_title_change: bool = True
 
 
 async def _run_maybe_bg(
@@ -140,8 +141,13 @@ async def skip_current_live(
     payload: Optional[SkipCurrentLiveRequest] = Body(default=None),
 ) -> ResponseMessage:
     delete_files = True if payload is None else payload.delete_files
+    auto_resume_on_title_change = True if payload is None else payload.auto_resume_on_title_change
     try:
-        data = await app.skip_current_live(room_id, delete_files=delete_files)
+        data = await app.skip_current_live(
+            room_id,
+            delete_files=delete_files,
+            auto_resume_on_title_change=auto_resume_on_title_change,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return ResponseMessage(message='已跳過本場直播並停止錄製', data=data)

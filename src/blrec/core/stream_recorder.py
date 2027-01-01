@@ -41,6 +41,7 @@ class StreamRecorder(
         filesize_limit: int = 0,
         duration_limit: int = 0,
         convert_filename_to_tw: bool = False,
+        prefer_origin_stream: bool = True,
     ) -> None:
         super().__init__()
         self._logger_context = {'room_id': live.room_id}
@@ -65,6 +66,7 @@ class StreamRecorder(
             filesize_limit=filesize_limit,
             duration_limit=duration_limit,
             convert_filename_to_tw=convert_filename_to_tw,
+            prefer_origin_stream=prefer_origin_stream,
         )
         self._impl.add_listener(self)
 
@@ -111,6 +113,21 @@ class StreamRecorder(
 
     def reset_health_counters(self) -> None:
         self._impl.reset_health_counters()
+
+    def clear_origin_cache(self) -> None:
+        self._impl.clear_origin_cache()
+
+    def has_cached_origin_for(self, live_start_time: int) -> bool:
+        impl = getattr(self, '_impl', None)
+        if impl is None or not hasattr(impl, 'has_cached_origin_for'):
+            return False
+        return bool(impl.has_cached_origin_for(live_start_time))
+
+    def keepalive_cached_origin(self, live_start_time: int) -> bool:
+        impl = getattr(self, '_impl', None)
+        if impl is None or not hasattr(impl, 'keepalive_cached_origin'):
+            return False
+        return bool(impl.keepalive_cached_origin(live_start_time))
 
     def update_progress_bar_info(self) -> None:
         self._impl.update_progress_bar_info()
@@ -208,6 +225,7 @@ class StreamRecorder(
             filesize_limit=self._impl.filesize_limit,
             duration_limit=self._impl.duration_limit,
             convert_filename_to_tw=self.convert_filename_to_tw,
+            prefer_origin_stream=self.prefer_origin_stream,
         )
         self._impl.add_listener(self)
         self._impl.stream_available_time = sat
@@ -226,6 +244,6 @@ bind_properties(
     writable=(
         'stream_available_time', 'hls_stream_available_time', 'out_dir', 'path_template',
         'quality_number', 'buffer_size', 'read_timeout', 'disconnection_timeout',
-        'filesize_limit', 'duration_limit', 'convert_filename_to_tw',
+        'filesize_limit', 'duration_limit', 'convert_filename_to_tw', 'prefer_origin_stream',
     ),
 )
