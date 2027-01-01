@@ -197,11 +197,19 @@ export function TasksPage() {
     });
   };
 
-  const handleConfirmSkipLive = async (task: TaskData, deleteFiles: boolean) => {
+  const handleConfirmSkipLive = async (
+    task: TaskData,
+    deleteFiles: boolean,
+    autoResumeOnTitleChange: boolean
+  ) => {
     const rid = task.room_info.room_id;
     setSkipSubmitting(true);
     try {
-      const res = await api.skipCurrentLive(rid, deleteFiles);
+      const res = await api.skipCurrentLive(
+        rid,
+        deleteFiles,
+        autoResumeOnTitleChange
+      );
       const deletedCount = res.data?.deleted_files?.length ?? 0;
       const failedCount = res.data?.failed_deletes?.length ?? 0;
       if (!deleteFiles) {
@@ -758,7 +766,9 @@ export function TasksPage() {
         task={skipConfirmTask}
         submitting={skipSubmitting}
         onClose={() => setSkipConfirmTask(null)}
-        onConfirm={(task, deleteFiles) => void handleConfirmSkipLive(task, deleteFiles)}
+        onConfirm={(task, deleteFiles, autoResumeOnTitleChange) =>
+          void handleConfirmSkipLive(task, deleteFiles, autoResumeOnTitleChange)
+        }
       />
     </div>
   );

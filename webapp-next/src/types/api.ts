@@ -1,5 +1,6 @@
 export type StreamFormat = 'flv' | 'ts' | 'fmp4';
 export type RecordingMode = 'standard' | 'raw';
+export type HevcStrategy = 'off' | 'on_bluray' | 'always';
 export type QualityNumber = 30000 | 25000 | 20000 | 10000 | 401 | 400 | 250 | 150 | 80;
 export type CoverSaveStrategy = 'default' | 'dedup';
 export type DeleteStrategy = 'auto' | 'safe' | 'never';
@@ -82,6 +83,7 @@ export interface TaskStatus {
   postprocessing_progress: Progress | null;
   skipping_current_live?: boolean;
   skipped_live_start_time?: number | null;
+  skip_auto_resume_on_title_change?: boolean;
   title_filtered?: boolean;
   matched_title_filter?: string | null;
 }
@@ -278,6 +280,8 @@ export interface TaskParam {
   inject_extra_metadata: boolean;
   delete_source: DeleteStrategy;
   title_filter_patterns?: string;
+  prefer_origin_stream?: boolean;
+  hevc_strategy?: HevcStrategy;
 }
 
 export interface StreamProfileStream {
@@ -452,6 +456,8 @@ export interface RecorderSettings {
   coverSaveStrategy: CoverSaveStrategy;
   coverWidescreen?: boolean;
   titleFilterPatterns: string;
+  preferOriginStream?: boolean;
+  hevcStrategy?: HevcStrategy;
 }
 
 export type RecorderOptions = Nullable<RecorderSettings>;
@@ -656,6 +662,7 @@ export interface HistorySession {
   guard_governor_annual_count?: number;
   guard_admiral_annual_count?: number;
   guard_captain_annual_count?: number;
+  was_resumed_from_skip?: boolean;
 }
 
 export interface HistorySessionSummary {
@@ -769,6 +776,25 @@ export interface StreamerHistorySummary {
   guard_admiral_annual_count?: number;
   guard_captain_annual_count?: number;
   revenue_session_count?: number;
+  offline_revenue_yuan?: number;
+  offline_event_count?: number;
+  offline_guard_count?: number;
+  offline_guard_revenue_yuan?: number;
+  offline_sc_revenue_yuan?: number;
+  offline_gift_revenue_yuan?: number;
+}
+
+export interface OfflineRevenueEvent {
+  id: number;
+  event_ts: number;
+  kind: 'guard' | 'sc' | 'gift';
+  uid: string;
+  sender_name: string;
+  title: string;
+  guard_level: number;
+  guard_months: number;
+  count: number;
+  revenue_yuan: number;
 }
 
 export interface StreamerCalendarDay {
@@ -801,6 +827,7 @@ export interface StreamerHistoryResponse {
   summary: StreamerHistorySummary;
   calendar: StreamerCalendarDay[];
   sessions: StreamerHistorySession[];
+  offline_revenue_events?: OfflineRevenueEvent[];
   total: number;
   limit: number;
   offset: number;
@@ -830,6 +857,7 @@ export interface StreamerAudienceSession {
   started_at: number;
   ended_at: number | null;
   duration_sec: number;
+  status?: string;
   message_count: number;
   messages: StreamerAudienceMessage[];
 }

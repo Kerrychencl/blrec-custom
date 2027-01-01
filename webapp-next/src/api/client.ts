@@ -223,12 +223,19 @@ export const api = {
   getRoomCustomOptions: (roomId: number) =>
     request<RoomCustomOptionsResponse>(`/api/v1/tasks/${roomId}/options`),
 
-  skipCurrentLive: (roomId: number, deleteFiles = true) =>
+  skipCurrentLive: (
+    roomId: number,
+    deleteFiles = true,
+    autoResumeOnTitleChange = true
+  ) =>
     request<ResponseMessage<SkipCurrentLiveData>>(
       `/api/v1/tasks/${roomId}/skip-current-live`,
       {
         method: 'POST',
-        body: JSON.stringify({ delete_files: deleteFiles }),
+        body: JSON.stringify({
+          delete_files: deleteFiles,
+          auto_resume_on_title_change: autoResumeOnTitleChange,
+        }),
       }
     ),
   cancelSkipCurrentLive: (roomId: number) =>

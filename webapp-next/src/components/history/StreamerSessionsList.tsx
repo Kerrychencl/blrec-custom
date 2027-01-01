@@ -306,42 +306,61 @@ export function StreamerSessionsList({
             const pp = getPostprocessBadge(session.postprocess_status);
             const titleHistory = detail?.title_history ?? session.title_history ?? [];
             const titleChanges = Math.max(0, titleHistory.length - 1);
-            const totalRevenue = detail?.total_revenue_yuan ?? session.total_revenue_yuan;
-            const guardRevenue = detail?.guard_revenue_yuan ?? session.guard_revenue_yuan;
-            const scRevenue = detail?.sc_revenue_yuan ?? session.sc_revenue_yuan;
-            const giftRevenue = detail?.gift_revenue_yuan ?? session.gift_revenue_yuan;
+            const isOngoing =
+              session.status === 'recording' ||
+              (session.status === 'danmaku_only' && session.ended_at == null);
+            const sessionGuardTierSum =
+              (session.guard_governor_count ?? 0) +
+              (session.guard_admiral_count ?? 0) +
+              (session.guard_captain_count ?? 0);
+            const detailGuardTierSum =
+              (detail?.guard_governor_count ?? 0) +
+              (detail?.guard_admiral_count ?? 0) +
+              (detail?.guard_captain_count ?? 0);
+            const detailHasStaleRevenue =
+              isOngoing &&
+              detail != null &&
+              ((session.total_revenue_yuan != null &&
+                (detail.total_revenue_yuan == null ||
+                  detail.total_revenue_yuan < session.total_revenue_yuan)) ||
+                (sessionGuardTierSum > 0 && detailGuardTierSum === 0));
+            const revSrc = detail && !detailHasStaleRevenue ? detail : session;
+            const totalRevenue = revSrc.total_revenue_yuan ?? session.total_revenue_yuan;
+            const guardRevenue = revSrc.guard_revenue_yuan ?? session.guard_revenue_yuan;
+            const scRevenue = revSrc.sc_revenue_yuan ?? session.sc_revenue_yuan;
+            const giftRevenue = revSrc.gift_revenue_yuan ?? session.gift_revenue_yuan;
             const guardTierSource: GuardTierFields = {
               guard_count: session.guard_count,
               guard_revenue_yuan: guardRevenue,
-              guard_governor_count: detail?.guard_governor_count ?? session.guard_governor_count,
-              guard_admiral_count: detail?.guard_admiral_count ?? session.guard_admiral_count,
-              guard_captain_count: detail?.guard_captain_count ?? session.guard_captain_count,
+              guard_governor_count: revSrc.guard_governor_count ?? session.guard_governor_count,
+              guard_admiral_count: revSrc.guard_admiral_count ?? session.guard_admiral_count,
+              guard_captain_count: revSrc.guard_captain_count ?? session.guard_captain_count,
               guard_governor_revenue_yuan:
-                detail?.guard_governor_revenue_yuan ?? session.guard_governor_revenue_yuan,
+                revSrc.guard_governor_revenue_yuan ?? session.guard_governor_revenue_yuan,
               guard_admiral_revenue_yuan:
-                detail?.guard_admiral_revenue_yuan ?? session.guard_admiral_revenue_yuan,
+                revSrc.guard_admiral_revenue_yuan ?? session.guard_admiral_revenue_yuan,
               guard_captain_revenue_yuan:
-                detail?.guard_captain_revenue_yuan ?? session.guard_captain_revenue_yuan,
-              guard_months: detail?.guard_months ?? session.guard_months,
-              guard_has_annual: detail?.guard_has_annual ?? session.guard_has_annual,
+                revSrc.guard_captain_revenue_yuan ?? session.guard_captain_revenue_yuan,
+              guard_months: revSrc.guard_months ?? session.guard_months,
+              guard_has_annual: revSrc.guard_has_annual ?? session.guard_has_annual,
               guard_governor_months:
-                detail?.guard_governor_months ?? session.guard_governor_months,
+                revSrc.guard_governor_months ?? session.guard_governor_months,
               guard_admiral_months:
-                detail?.guard_admiral_months ?? session.guard_admiral_months,
+                revSrc.guard_admiral_months ?? session.guard_admiral_months,
               guard_captain_months:
-                detail?.guard_captain_months ?? session.guard_captain_months,
+                revSrc.guard_captain_months ?? session.guard_captain_months,
               guard_governor_has_annual:
-                detail?.guard_governor_has_annual ?? session.guard_governor_has_annual,
+                revSrc.guard_governor_has_annual ?? session.guard_governor_has_annual,
               guard_admiral_has_annual:
-                detail?.guard_admiral_has_annual ?? session.guard_admiral_has_annual,
+                revSrc.guard_admiral_has_annual ?? session.guard_admiral_has_annual,
               guard_captain_has_annual:
-                detail?.guard_captain_has_annual ?? session.guard_captain_has_annual,
+                revSrc.guard_captain_has_annual ?? session.guard_captain_has_annual,
               guard_governor_annual_count:
-                detail?.guard_governor_annual_count ?? session.guard_governor_annual_count,
+                revSrc.guard_governor_annual_count ?? session.guard_governor_annual_count,
               guard_admiral_annual_count:
-                detail?.guard_admiral_annual_count ?? session.guard_admiral_annual_count,
+                revSrc.guard_admiral_annual_count ?? session.guard_admiral_annual_count,
               guard_captain_annual_count:
-                detail?.guard_captain_annual_count ?? session.guard_captain_annual_count,
+                revSrc.guard_captain_annual_count ?? session.guard_captain_annual_count,
             };
             const activeGuardTiers = getActiveGuardTiers(guardTierSource);
             const guardMultiMonth = getGuardMultiMonthBadge(guardTierSource);
@@ -423,6 +442,16 @@ export function StreamerSessionsList({
                           title={titleHistory.map((t) => t.title).join(' → ')}
                         >
                           改過 {titleChanges} 次標題
+                        </span>
+                      )}
+
+                      {(detail?.was_resumed_from_skip ?? session.was_resumed_from_skip) && (
+                        <span
+                          className="rounded px-1.5 py-0.5 text-[11px] font-medium"
+                          style={{ background: 'var(--info-soft)', color: 'var(--info)' }}
+                          title="本場曾設定跳過錄製，後續已恢復錄製"
+                        >
+                          曾跳過後恢復
                         </span>
                       )}
 

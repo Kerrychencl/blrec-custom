@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { StreamerCalendarDay } from '../../types/api';
 
 interface StreamerCalendarHeatmapProps {
@@ -101,7 +101,7 @@ export function StreamerCalendarHeatmap({
     };
   }, [calendar]);
 
-  const { weeks, monthMarkers } = useMemo(() => {
+  const { weeks, monthStartCols, monthMarkers, totalWidthPx } = useMemo(() => {
     const byDate = new Map<string, StreamerCalendarDay>();
     for (const day of calendar) {
       if (day?.date) {
@@ -119,13 +119,13 @@ export function StreamerCalendarHeatmap({
     startDate.setDate(today.getDate() - endSundayOffset - (totalWeeks - 1) * 7);
 
     const builtWeeks: GridCell[][] = [];
-    const markers: Array<{ col: number; label: string }> = [];
-    let lastLabeledMonth = -1;
-    let lastMarkerCol = -4;
+    const builtMonthStarts: boolean[] = [];
+    const colLeftPx: number[] = [];
+    const markers: Array<{ col: number; leftPx: number; label: string }> = [];
 
     for (let w = 0; w < totalWeeks; w++) {
       const colCells: GridCell[] = [];
-      let monthForCol: number | null = null;
+      let monthStartMonthNum: number | null = null;
 
       for (let dow = 0; dow < 7; dow++) {
         const d = new Date(startDate);
@@ -135,21 +135,48 @@ export function StreamerCalendarHeatmap({
         const data = !isFuture ? (byDate.get(dateKey) ?? null) : null;
         colCells.push({ dateKey, isFuture, data });
 
-        if (!isFuture && monthForCol === null && (d.getDate() <= 7 || (w === 0 && dow === 0))) {
-          monthForCol = d.getMonth();
+        if (!isFuture && dateKey.endsWith('-01') && monthStartMonthNum === null) {
+          monthStartMonthNum = d.getMonth() + 1;
         }
       }
 
-      if (monthForCol !== null && monthForCol !== lastLabeledMonth && w - lastMarkerCol >= 3) {
-        markers.push({ col: w, label: `${monthForCol + 1}月` });
-        lastLabeledMonth = monthForCol;
-        lastMarkerCol = w;
+      const isMonthStart = w > 0 && monthStartMonthNum !== null;
+      builtMonthStarts.push(isMonthStart);
+
+      // Each week column is 12px + 3px flex gap = 15px.
+      // A month divider adds 1px width + 4px horizontal margin (mx-[2px]) + 3px flex gap = 8px.
+      const leftPx = w === 0 ? 0 : colLeftPx[w - 1] + 15 + (isMonthStart ? 8 : 0);
+      colLeftPx.push(leftPx);
+
+      if (w === 0) {
+        const firstNonFuture = colCells.find((c) => !c.isFuture);
+        if (firstNonFuture) {
+          const mNum = Number(firstNonFuture.dateKey.slice(5, 7));
+          markers.push({ col: 0, leftPx: 0, label: `${mNum}月` });
+        }
+      } else if (isMonthStart && monthStartMonthNum !== null) {
+        if (w <= 1 && markers.length === 1 && markers[0].col === 0) {
+          markers.pop();
+        }
+        markers.push({
+          col: w,
+          leftPx,
+          label: `${monthStartMonthNum}月`,
+        });
       }
 
       builtWeeks.push(colCells);
     }
 
-    return { weeks: builtWeeks, monthMarkers: markers };
+    const widthPx =
+      colLeftPx.length > 0 ? colLeftPx[colLeftPx.length - 1] + 12 : 0;
+
+    return {
+      weeks: builtWeeks,
+      monthStartCols: builtMonthStarts,
+      monthMarkers: markers,
+      totalWidthPx: widthPx,
+    };
   }, [calendar]);
 
   const activeCell = hoveredCell ?? selectedCell;
@@ -190,14 +217,14 @@ export function StreamerCalendarHeatmap({
           <div className="flex items-end pl-[22px]">
             <div
               className="relative h-4"
-              style={{ width: `${weeks.length * 15 - 3}px` }}
+              style={{ width: `${totalWidthPx}px` }}
             >
               {monthMarkers.map((m) => (
                 <span
                   key={`${m.col}-${m.label}`}
                   className="absolute bottom-0 text-[11px] leading-none whitespace-nowrap select-none"
                   style={{
-                    left: `${m.col * 15}px`,
+                    left: `${m.leftPx}px`,
                     color: 'var(--text-muted)',
                   }}
                 >
@@ -233,48 +260,60 @@ export function StreamerCalendarHeatmap({
               onMouseLeave={() => setHoveredCell(null)}
             >
               {weeks.map((week, wIdx) => (
-                <div key={wIdx} className="flex flex-col gap-[3px]">
-                  {week.map((cell) => {
-                    if (cell.isFuture) {
+                <Fragment key={wIdx}>
+                  {monthStartCols[wIdx] && (
+                    <div
+                      aria-hidden="true"
+                      className="mx-[2px] my-[2px] w-[1px] shrink-0 self-stretch"
+                      style={{
+                        background:
+                          'linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--text-muted) 24%, transparent) 16%, color-mix(in srgb, var(--text-muted) 24%, transparent) 84%, transparent 100%)',
+                      }}
+                    />
+                  )}
+                  <div className="flex flex-col gap-[3px]">
+                    {week.map((cell) => {
+                      if (cell.isFuture) {
+                        return (
+                          <div
+                            key={cell.dateKey}
+                            className="h-3 w-3 cursor-default rounded-[2px]"
+                            style={{ background: 'transparent' }}
+                          />
+                        );
+                      }
+                      const recCount = cell.data?.session_count ?? 0;
+                      const skipCount = cell.data?.danmaku_only_count ?? 0;
+                      const lv = Math.max(0, Math.min(4, cell.data?.level ?? 0));
+                      const cellBg =
+                        recCount === 0 && skipCount > 0
+                          ? 'var(--info)'
+                          : recCount > 0
+                            ? LEVEL_COLORS[lv]
+                            : LEVEL_COLORS[0];
+                      const isActive = activeCell?.dateKey === cell.dateKey;
+                      const tooltip = formatCellTooltip(cell);
                       return (
                         <div
                           key={cell.dateKey}
-                          className="h-3 w-3 cursor-default rounded-[2px]"
-                          style={{ background: 'transparent' }}
+                          title={tooltip}
+                          onMouseEnter={() => setHoveredCell(cell)}
+                          onClick={() =>
+                            setSelectedCell((prev) =>
+                              prev?.dateKey === cell.dateKey ? null : cell
+                            )
+                          }
+                          className="h-3 w-3 cursor-pointer rounded-[2px] transition-opacity"
+                          style={{
+                            background: cellBg,
+                            outline: isActive ? '1.5px solid var(--text-primary)' : undefined,
+                            outlineOffset: isActive ? '1px' : undefined,
+                          }}
                         />
                       );
-                    }
-                    const recCount = cell.data?.session_count ?? 0;
-                    const skipCount = cell.data?.danmaku_only_count ?? 0;
-                    const lv = Math.max(0, Math.min(4, cell.data?.level ?? 0));
-                    const cellBg =
-                      recCount === 0 && skipCount > 0
-                        ? 'var(--info)'
-                        : recCount > 0
-                          ? LEVEL_COLORS[lv]
-                          : LEVEL_COLORS[0];
-                    const isActive = activeCell?.dateKey === cell.dateKey;
-                    const tooltip = formatCellTooltip(cell);
-                    return (
-                      <div
-                        key={cell.dateKey}
-                        title={tooltip}
-                        onMouseEnter={() => setHoveredCell(cell)}
-                        onClick={() =>
-                          setSelectedCell((prev) =>
-                            prev?.dateKey === cell.dateKey ? null : cell
-                          )
-                        }
-                        className="h-3 w-3 cursor-pointer rounded-[2px] transition-opacity"
-                        style={{
-                          background: cellBg,
-                          outline: isActive ? '1.5px solid var(--text-primary)' : undefined,
-                          outlineOffset: isActive ? '1px' : undefined,
-                        }}
-                      />
-                    );
-                  })}
-                </div>
+                    })}
+                  </div>
+                </Fragment>
               ))}
             </div>
           </div>

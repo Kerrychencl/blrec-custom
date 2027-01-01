@@ -16,6 +16,7 @@ import type { TaskData } from '../types/api';
 interface TaskCardMenuProps {
   task: TaskData;
   busy: boolean;
+  compact?: boolean;
   onToggleMonitor: (task: TaskData) => void;
   onRefreshRoomInfo: (task: TaskData) => void;
   onOpenSettings: (task: TaskData) => void;
@@ -25,6 +26,7 @@ interface TaskCardMenuProps {
 export function TaskCardMenu({
   task,
   busy,
+  compact = false,
   onToggleMonitor,
   onRefreshRoomInfo,
   onOpenSettings,
@@ -104,7 +106,7 @@ export function TaskCardMenu({
         aria-label={`${user.name} 更多操作`}
         title="更多操作"
         onClick={handleToggleOpen}
-        className="flex h-9 w-9 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 sm:h-7 sm:w-7"
+        className={`flex h-9 w-9 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 ${compact ? 'sm:h-6 sm:w-6' : 'sm:h-7 sm:w-7'}`}
         style={{ color: 'var(--text-secondary)' }}
       >
         <MoreHorizontal aria-hidden="true" className="h-4 w-4" />

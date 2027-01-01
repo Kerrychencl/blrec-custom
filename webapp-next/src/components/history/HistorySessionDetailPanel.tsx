@@ -298,6 +298,15 @@ export function HistorySessionDetailPanel({
                 )}
               </span>
             )}
+            {sessionDetail.was_resumed_from_skip && (
+              <span
+                className="rounded px-1.5 py-0.5 text-[11px] font-medium"
+                style={{ background: 'var(--info-soft)', color: 'var(--info)' }}
+                title="本場曾設定跳過錄製，後續已恢復錄製"
+              >
+                曾跳過後恢復
+              </span>
+            )}
           </div>
 
           {/* Estimated Session Revenue Card */}
