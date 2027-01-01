@@ -222,11 +222,45 @@ def get_streamer_history(
                 area_name = candidate
                 break
 
+    cutoff: Optional[float] = None
     if days is not None and days > 0:
         cutoff = now_ts - float(days) * 86400.0
         filtered_rows = [r for r in all_rows if float(r['started_at']) >= cutoff]
     else:
         filtered_rows = list(all_rows)
+
+    try:
+        if cutoff is not None:
+            offline_rows = conn.execute(
+                """
+                SELECT id, event_ts, kind, uid, sender_name, title,
+                       guard_level, guard_months, count, revenue_yuan, user_name
+                FROM offline_revenue_events
+                WHERE room_id = ? AND event_ts >= ?
+                ORDER BY event_ts DESC, id DESC
+                """,
+                (safe_room_id, cutoff),
+            ).fetchall()
+        else:
+            offline_rows = conn.execute(
+                """
+                SELECT id, event_ts, kind, uid, sender_name, title,
+                       guard_level, guard_months, count, revenue_yuan, user_name
+                FROM offline_revenue_events
+                WHERE room_id = ?
+                ORDER BY event_ts DESC, id DESC
+                """,
+                (safe_room_id,),
+            ).fetchall()
+    except sqlite3.OperationalError:
+        offline_rows = []
+
+    if not user_name:
+        for r in offline_rows:
+            candidate = str(r['user_name'] or '')
+            if candidate:
+                user_name = candidate
+                break
 
     # Local timezone past-365-days calendar window: [today - 364 days, today]
     today_local = datetime.fromtimestamp(now_ts).date()
@@ -605,6 +639,72 @@ def get_streamer_history(
             guard_admiral_revenue_sum += float(dm_stats.guard_admiral_revenue_yuan or 0.0)
             guard_captain_revenue_sum += float(dm_stats.guard_captain_revenue_yuan or 0.0)
 
+    offline_event_count = len(offline_rows)
+    offline_revenue_sum = 0.0
+    offline_guard_count = 0
+    offline_guard_revenue_sum = 0.0
+    offline_sc_revenue_sum = 0.0
+    offline_gift_revenue_sum = 0.0
+
+    for r in offline_rows:
+        rev = max(0.0, float(r['revenue_yuan'] or 0.0))
+        kind = str(r['kind'] or '')
+        offline_revenue_sum += rev
+        total_revenue_sum += rev
+        if kind == 'guard':
+            offline_guard_count += 1
+            offline_guard_revenue_sum += rev
+            guard_revenue_sum += rev
+            glvl = int(r['guard_level'] or 0)
+            gmonths = max(1, int(r['guard_months'] or 1))
+            guard_count_sum += 1
+            guard_months_sum += gmonths
+            if gmonths >= 12:
+                guard_has_annual_any = True
+            if glvl == 1:
+                guard_governor_count_sum += 1
+                guard_governor_months_sum += gmonths
+                guard_governor_revenue_sum += rev
+                if gmonths >= 12:
+                    guard_governor_has_annual_any = True
+                    guard_governor_annual_count_sum += 1
+            elif glvl == 2:
+                guard_admiral_count_sum += 1
+                guard_admiral_months_sum += gmonths
+                guard_admiral_revenue_sum += rev
+                if gmonths >= 12:
+                    guard_admiral_has_annual_any = True
+                    guard_admiral_annual_count_sum += 1
+            elif glvl == 3:
+                guard_captain_count_sum += 1
+                guard_captain_months_sum += gmonths
+                guard_captain_revenue_sum += rev
+                if gmonths >= 12:
+                    guard_captain_has_annual_any = True
+                    guard_captain_annual_count_sum += 1
+        elif kind == 'sc':
+            offline_sc_revenue_sum += rev
+            sc_revenue_sum += rev
+        elif kind == 'gift':
+            offline_gift_revenue_sum += rev
+            gift_revenue_sum += rev
+
+    offline_revenue_events = [
+        {
+            'id': int(r['id']),
+            'event_ts': float(r['event_ts']),
+            'kind': str(r['kind'] or ''),
+            'uid': int(r['uid'] or 0),
+            'sender_name': str(r['sender_name'] or ''),
+            'title': str(r['title'] or ''),
+            'guard_level': int(r['guard_level'] or 0),
+            'guard_months': int(r['guard_months'] or 0),
+            'count': int(r['count'] or 1),
+            'revenue_yuan': round(float(r['revenue_yuan'] or 0.0), 2),
+        }
+        for r in offline_rows[:200]
+    ]
+
     if sessions_with_interacting > 0:
         avg_interacting_users: Optional[int] = int(
             round(interacting_users_sum / sessions_with_interacting)
@@ -741,12 +841,19 @@ def get_streamer_history(
             'guard_governor_revenue_yuan': guard_governor_revenue_yuan_summary,
             'guard_admiral_revenue_yuan': guard_admiral_revenue_yuan_summary,
             'guard_captain_revenue_yuan': guard_captain_revenue_yuan_summary,
+            'offline_revenue_yuan': round(offline_revenue_sum, 2),
+            'offline_event_count': offline_event_count,
+            'offline_guard_count': offline_guard_count,
+            'offline_guard_revenue_yuan': round(offline_guard_revenue_sum, 2),
+            'offline_sc_revenue_yuan': round(offline_sc_revenue_sum, 2),
+            'offline_gift_revenue_yuan': round(offline_gift_revenue_sum, 2),
             'revenue_session_count': sessions_with_revenue,
             'avg_interacting_users': avg_interacting_users,
             'total_unique_interacting_users': total_unique_interacting_users,
             'sessions_with_danmaku_xml': sessions_with_danmaku_xml,
             'active_days_365': sum(1 for c in calendar if c['session_count'] > 0),
         },
+        'offline_revenue_events': offline_revenue_events,
         'calendar': calendar,
         'sessions': sessions,
         'total': total_filtered,
@@ -869,6 +976,94 @@ def search_streamer_audience(
                         'extra': m.extra,
                     }
                     for m in session_matches[:safe_limit_per_session]
+                ],
+            }
+        )
+
+    try:
+        offline_all = conn.execute(
+            """
+            SELECT id, event_ts, kind, uid, sender_name, title,
+                   guard_level, guard_months, count, revenue_yuan
+            FROM offline_revenue_events
+            WHERE room_id = ?
+            ORDER BY event_ts DESC, id DESC
+            """,
+            (safe_room_id,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        offline_all = []
+
+    q_lower = cleaned_query.lower()
+    offline_matches = [
+        r
+        for r in offline_all
+        if q_lower in str(r['uid'] or '').lower()
+        or q_lower in str(r['sender_name'] or '').lower()
+    ]
+    if offline_matches:
+        seen_offline: Set[str] = set()
+        for r in offline_matches:
+            uid_int = int(r['uid'] or 0)
+            uid_str = str(uid_int) if uid_int > 0 else ''
+            uname_str = str(r['sender_name'] or '').strip()
+            ukey = f'uid:{uid_str}' if uid_str else f'name:{uname_str.lower()}'
+            entry = users_acc.get(ukey)
+            if entry is None:
+                entry = {
+                    'uid': uid_str,
+                    'user': uname_str,
+                    'total_messages': 0,
+                    'session_count': 0,
+                }
+                users_acc[ukey] = entry
+            entry['total_messages'] += 1
+            if uid_str and not entry['uid']:
+                entry['uid'] = uid_str
+            if uname_str and not entry['user']:
+                entry['user'] = uname_str
+            seen_offline.add(ukey)
+        for ukey in seen_offline:
+            users_acc[ukey]['session_count'] += 1
+
+        def _format_offline_extra(row: sqlite3.Row) -> str:
+            rev = round(float(row['revenue_yuan'] or 0.0), 2)
+            rev_text = f'¥{rev:.2f}'.rstrip('0').rstrip('.')
+            kind_str = str(row['kind'] or '')
+            if kind_str == 'guard':
+                parts: List[str] = []
+                lvl = int(row['guard_level'] or 0)
+                if lvl > 0:
+                    parts.append(f'Lv.{lvl}')
+                if rev > 0:
+                    parts.append(rev_text)
+                return ' · '.join(parts)
+            if kind_str == 'gift':
+                cnt = max(1, int(row['count'] or 1))
+                if cnt > 1:
+                    return f'×{cnt} · {rev_text}'
+            return rev_text if rev > 0 else ''
+
+        total_messages += len(offline_matches)
+        matched_sessions.append(
+            {
+                'session_id': 0,
+                'title': '未開播離線流水',
+                'status': 'offline_revenue',
+                'started_at': max(float(r['event_ts']) for r in offline_matches),
+                'ended_at': None,
+                'duration_sec': 0.0,
+                'message_count': len(offline_matches),
+                'messages': [
+                    {
+                        'kind': str(r['kind'] or ''),
+                        'time_sec': round(float(r['event_ts']), 3),
+                        'uid': str(int(r['uid'] or 0)) if int(r['uid'] or 0) > 0 else '',
+                        'user': str(r['sender_name'] or ''),
+                        'text': str(r['title'] or ''),
+                        'extra': _format_offline_extra(r),
+                    }
+                    for r in offline_matches[:safe_limit_per_session]
                 ],
             }
         )

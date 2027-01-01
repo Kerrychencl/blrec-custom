@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, List
+from typing import TYPE_CHECKING, Any, Dict, List
 
 from ..bili.live import Live
 from ..bili.live_monitor import LiveEventListener
@@ -39,6 +39,25 @@ class LiveEventSubmitter(LiveEventListener):
 
     async def on_room_changed(self, room_info: RoomInfo) -> None:
         _submit(m.RoomChangeEvent, m.RoomChangeEventData, room_info)
+
+    async def on_offline_revenue_received(self, live: Live, payload: Dict[str, Any]) -> None:
+        _submit(
+            m.OfflineRevenueEvent,
+            m.OfflineRevenueEventData,
+            int(payload.get('room_id', live.room_id)),
+            str(payload.get('user_name') or getattr(live.user_info, 'name', '') or ''),
+            float(payload.get('event_ts') or 0.0),
+            str(payload.get('kind') or ''),
+            int(payload.get('uid') or 0),
+            str(payload.get('sender_name') or ''),
+            str(payload.get('title') or ''),
+            int(payload.get('guard_level') or 0),
+            int(payload.get('guard_months') or 0),
+            int(payload.get('count') or 1),
+            float(payload.get('revenue_yuan') or 0.0),
+            str(payload.get('source_cmd') or ''),
+            str(payload.get('dedup_key') or ''),
+        )
 
 
 class RecorderEventSubmitter(RecorderEventListener):

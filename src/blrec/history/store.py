@@ -579,6 +579,56 @@ class HistoryStore:
             )
         )
 
+    def record_offline_revenue(
+        self,
+        *,
+        room_id: int,
+        user_name: str = '',
+        event_ts: float,
+        kind: str,
+        uid: int = 0,
+        sender_name: str = '',
+        title: str = '',
+        guard_level: int = 0,
+        guard_months: int = 0,
+        count: int = 1,
+        revenue_yuan: float = 0.0,
+        source_cmd: str = '',
+        dedup_key: str = '',
+    ) -> None:
+        if self._closed:
+            return
+        cleaned_kind = str(kind or '').strip()
+        if not cleaned_kind:
+            return
+        rev = round(max(0.0, float(revenue_yuan or 0.0)), 2)
+        if rev <= 0.0 and cleaned_kind != 'guard':
+            return
+        ts = float(event_ts) if event_ts else time.time()
+        key = str(dedup_key or '').strip() or (
+            f'{cleaned_kind}:{int(room_id)}:{int(uid)}:{int(ts)}:{int(round(rev * 100))}:{str(title or "")[:24]}'
+        )
+        self._queue.put(
+            (
+                'record_offline_revenue',
+                {
+                    'room_id': int(room_id),
+                    'user_name': str(user_name or ''),
+                    'event_ts': ts,
+                    'kind': cleaned_kind,
+                    'uid': int(uid or 0),
+                    'sender_name': str(sender_name or ''),
+                    'title': str(title or ''),
+                    'guard_level': max(0, int(guard_level or 0)),
+                    'guard_months': max(0, int(guard_months or 0)),
+                    'count': max(1, int(count or 1)),
+                    'revenue_yuan': rev,
+                    'source_cmd': str(source_cmd or ''),
+                    'dedup_key': key,
+                },
+            )
+        )
+
     def record_metrics(
         self,
         rows: Sequence[Tuple[Any, ...]],
@@ -1233,7 +1283,129 @@ class HistoryStore:
             params.append(payload['id'])
             conn.execute(
                 f"UPDATE recording_sessions SET {', '.join(set_clauses)} WHERE id = ?",
-                tuple(params),
+                params,
+            )
+            return
+
+        if op == 'record_offline_revenue':
+            room_id = int(payload['room_id'])
+            user_name = str(payload.get('user_name') or '')
+            event_ts = float(payload['event_ts'])
+            kind = str(payload['kind'])
+            uid = int(payload.get('uid') or 0)
+            sender_name = str(payload.get('sender_name') or '')
+            title = str(payload.get('title') or '')
+            guard_level = max(0, int(payload.get('guard_level') or 0))
+            guard_months = max(0, int(payload.get('guard_months') or 0))
+            count = max(1, int(payload.get('count') or 1))
+            revenue_yuan = round(max(0.0, float(payload.get('revenue_yuan') or 0.0)), 2)
+            source_cmd = str(payload.get('source_cmd') or '')
+            dedup_key = str(payload['dedup_key']).replace('|', '_')
+
+            if (
+                conn.execute(
+                    'SELECT 1 FROM offline_revenue_events WHERE dedup_key = ? LIMIT 1',
+                    (dedup_key,),
+                ).fetchone()
+                is not None
+            ):
+                return
+
+            if kind == 'guard' and source_cmd in ('guard', 'toast', 'toast_v2'):
+                if (
+                    conn.execute(
+                        """
+                        SELECT 1 FROM offline_revenue_events
+                        WHERE room_id = ? AND kind = 'guard'
+                          AND INSTR('|' || dedup_key || '|', '|' || ? || '|') > 0
+                        LIMIT 1
+                        """,
+                        (room_id, dedup_key),
+                    ).fetchone()
+                    is not None
+                ):
+                    return
+                candidates = conn.execute(
+                    """
+                    SELECT id, source_cmd, dedup_key, guard_months, revenue_yuan, title, count
+                    FROM offline_revenue_events
+                    WHERE room_id = ? AND kind = 'guard' AND uid = ? AND guard_level = ?
+                      AND ABS(event_ts - ?) <= 5.0
+                    ORDER BY ABS(event_ts - ?) ASC, id ASC
+                    """,
+                    (room_id, uid, guard_level, event_ts, event_ts),
+                ).fetchall()
+                for existing in candidates:
+                    tokens = {
+                        t.strip()
+                        for t in str(existing['source_cmd'] or '').split(',')
+                        if t.strip()
+                    }
+                    if source_cmd in tokens:
+                        continue
+                    new_cmd = ','.join(sorted(tokens | {source_cmd}))
+                    existing_key = str(existing['dedup_key'] or '')
+                    new_dedup_key = f'{existing_key}|{dedup_key}' if existing_key else dedup_key
+                    if (
+                        source_cmd in ('toast', 'toast_v2')
+                        and 'toast' not in tokens
+                        and 'toast_v2' not in tokens
+                    ):
+                        new_rev = (
+                            revenue_yuan
+                            if revenue_yuan > 0.0
+                            else round(float(existing['revenue_yuan'] or 0.0), 2)
+                        )
+                        new_months = max(int(existing['guard_months'] or 0), guard_months)
+                        new_count = max(int(existing['count'] or 1), new_months, count)
+                        new_title = title or str(existing['title'] or '')
+                        conn.execute(
+                            """
+                            UPDATE offline_revenue_events
+                            SET revenue_yuan = ?, guard_months = ?, count = ?,
+                                title = ?, source_cmd = ?, dedup_key = ?
+                            WHERE id = ?
+                            """,
+                            (
+                                new_rev,
+                                new_months,
+                                new_count,
+                                new_title,
+                                new_cmd,
+                                new_dedup_key,
+                                int(existing['id']),
+                            ),
+                        )
+                    else:
+                        conn.execute(
+                            'UPDATE offline_revenue_events SET source_cmd = ?, dedup_key = ? WHERE id = ?',
+                            (new_cmd, new_dedup_key, int(existing['id'])),
+                        )
+                    return
+
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO offline_revenue_events (
+                    room_id, user_name, event_ts, kind, uid, sender_name,
+                    title, guard_level, guard_months, count, revenue_yuan,
+                    source_cmd, dedup_key
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    room_id,
+                    user_name,
+                    event_ts,
+                    kind,
+                    uid,
+                    sender_name,
+                    title,
+                    guard_level,
+                    guard_months,
+                    count,
+                    revenue_yuan,
+                    source_cmd,
+                    dedup_key,
+                ),
             )
             return
 
@@ -1391,7 +1563,17 @@ class HistoryStore:
     def _backfill_sessions_on_conn(
         self, conn: sqlite3.Connection, sessions: Sequence[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
+        def _is_ongoing(item: Dict[str, Any]) -> bool:
+            status_val = str(item.get('status') or '')
+            return status_val == 'recording' or (
+                status_val == 'danmaku_only'
+                and 'ended_at' in item
+                and item.get('ended_at') is None
+            )
+
         def _needs_backfill(item: Dict[str, Any]) -> bool:
+            if _is_ongoing(item):
+                return True
             if item.get('interacting_users') is None or item.get('total_revenue_yuan') is None:
                 return True
             stored_guard = int(item.get('guard_count') or 0)
