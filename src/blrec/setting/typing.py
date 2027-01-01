@@ -1,6 +1,7 @@
 from typing import AbstractSet, Literal, Union
 
 RecordingMode = Literal['standard', 'raw']
+HevcStrategy = Literal['off', 'on_bluray', 'always']
 
 TextMessageType = Literal['text']
 HtmlMessageType = Literal['html']

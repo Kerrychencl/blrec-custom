@@ -1,15 +1,20 @@
+from __future__ import annotations
+
 import asyncio
 import json
 import os
 import re
 import time
-from typing import Any, Dict, Final, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, Final, List, Optional
 from urllib.parse import quote
 
 import aiohttp
 from jsonpath import jsonpath
 from loguru import logger
 from tenacity import retry, retry_if_exception_type, stop_after_delay, wait_exponential
+
+if TYPE_CHECKING:
+    from blrec.setting.typing import HevcStrategy
 
 from .api import BASE_HEADERS, AppApi, WebApi
 from .exceptions import (
@@ -33,6 +38,7 @@ _INFO_PATTERN = re.compile(rb'<script>\s*window\.__NEPTUNE_IS_MY_WAIFU__\s*=\s*(
 _LIVE_STATUS_PATTERN = re.compile(rb'"live_status"\s*:\s*(\d)')
 _HEVC_SUFFIX_RE = re.compile(r'_(?:prohevc|minihevc|hevc|bluray)$', re.IGNORECASE)
 _GOTCHA_PRIORITY = {'04': 0, '09': 1, '08': 2, '05': 3, '07': 4}
+_VALID_HEVC_STRATEGIES = frozenset(('off', 'on_bluray', 'always'))
 
 
 def _normalize_stream_key(path_or_url: str) -> str:
@@ -88,6 +94,20 @@ class Live:
         self._no_flv_stream: bool
         self._hevc_fallback_until: float = 0.0
         self._hevc_fallback_stream_key: str = ''
+        self._hevc_strategy: HevcStrategy = 'off'
+        self._last_hevc_logged_live_start: int = 0
+
+    @property
+    def hevc_strategy(self) -> HevcStrategy:
+        return self._hevc_strategy
+
+    @hevc_strategy.setter
+    def hevc_strategy(self, value: Any) -> None:
+        normalized = str(value).strip().lower() if value is not None else 'off'
+        if normalized in _VALID_HEVC_STRATEGIES:
+            self._hevc_strategy = normalized  # type: ignore[assignment]
+        else:
+            self._hevc_strategy = 'off'
 
     def _set_api_attr(self, attr_name: str, value: Any) -> None:
         setattr(self._webapi, attr_name, value)
@@ -429,17 +449,32 @@ class Live:
                 exc.accept_qns = accept_list  # type: ignore[attr-defined]
                 raise exc
 
-        if (
-            can_try_hevc
-            and self._should_prefer_hevc_on_bluray(stream_key=str(codecs[0].get('base_url', '')))
-            and all('_bluray' in str(c.get('base_url', '')) for c in codecs)
-            and (hevc := self._pick_hevc_codecs(formats, qn, check_cooldown=False))
-        ):
-            self._logger.info(
-                f'Room {self._room_id} is on transcoded _bluray; '
-                'preferring HEVC (_prohevc) for better quality at low bitrate'
-            )
-            codecs = hevc
+        if can_try_hevc:
+            hevc_cand = self._pick_hevc_codecs(formats, qn, check_cooldown=False)
+            live_start = int(getattr(getattr(self, '_room_info', None), 'live_start_time', 0) or 0)
+            log_key = live_start if live_start > 0 else -1
+            if log_key != self._last_hevc_logged_live_start:
+                self._last_hevc_logged_live_start = log_key
+                self._logger.info(
+                    f'Room {self._room_id} H.265 stream availability: '
+                    f'{"available" if hevc_cand else "unavailable"} (qn={qn})'
+                )
+            strategy = self._effective_hevc_strategy(stream_key=str(codecs[0].get('base_url', '')))
+            if strategy == 'always' and hevc_cand:
+                self._logger.info(
+                    f'Room {self._room_id} preferring HEVC (_prohevc) stream (strategy=always)'
+                )
+                codecs = hevc_cand
+            elif (
+                strategy == 'on_bluray'
+                and all('_bluray' in str(c.get('base_url', '')) for c in codecs)
+                and hevc_cand
+            ):
+                self._logger.info(
+                    f'Room {self._room_id} is on transcoded _bluray; '
+                    'preferring HEVC (_prohevc) for better quality at low bitrate (strategy=on_bluray)'
+                )
+                codecs = hevc_cand
 
         url_infos = sorted(
             ({**i, 'base_url': c['base_url']} for c in codecs for i in c['url_info']),
@@ -498,14 +533,21 @@ class Live:
             return False
         return True
 
-    def _should_prefer_hevc_on_bluray(self, stream_key: str = '') -> bool:
+    def _effective_hevc_strategy(self, stream_key: str = '') -> HevcStrategy:
         if self.is_hevc_fallback_active(stream_key=stream_key):
-            return False
+            return 'off'
+        if self._hevc_strategy in ('on_bluray', 'always'):
+            return self._hevc_strategy
         raw = os.environ.get('BLREC_HEVC_ROOMS', '').strip()
         if not raw or raw.lower() in ('0', 'false', 'off', 'none'):
-            return False
+            return 'off'
         tokens = {t.strip() for t in raw.split(',') if t.strip()}
-        return '*' in tokens or str(self._room_id) in tokens
+        if '*' in tokens or str(self._room_id) in tokens:
+            return 'on_bluray'
+        return 'off'
+
+    def _should_prefer_hevc_on_bluray(self, stream_key: str = '') -> bool:
+        return self._effective_hevc_strategy(stream_key=stream_key) != 'off'
 
     def _check_room_play_info(self, data: ResponseData) -> None:
         if data.get('is_hidden'):

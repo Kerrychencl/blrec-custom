@@ -334,7 +334,7 @@ class RecordTaskManager:
             (
                 'stream_format', 'recording_mode', 'quality_number', 'fmp4_stream_timeout',
                 'read_timeout', 'disconnection_timeout', 'buffer_size', 'save_cover', 'cover_save_strategy',
-                'cover_widescreen', 'title_filter_patterns',
+                'cover_widescreen', 'title_filter_patterns', 'hevc_strategy',
             ),
         )
 
