@@ -1,7 +1,8 @@
 import asyncio
 import random
+import time
 from contextlib import suppress
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 from loguru import logger
 
@@ -9,6 +10,7 @@ from blrec.exception import exception_callback
 from blrec.logging.context import async_task_with_logger_context
 
 from ..event.event_emitter import EventEmitter, EventListener
+from ..history.danmaku_index import _RED_POCKET_KEYWORDS, _guard_event_months
 from ..utils.mixins import SwitchableMixin
 from .danmaku_client import DanmakuClient, DanmakuCommand, DanmakuListener
 from .helpers import extract_formats
@@ -26,6 +28,7 @@ class LiveEventListener(EventListener):
     async def on_live_stream_available(self, live: Live) -> None: ...
     async def on_live_stream_reset(self, live: Live) -> None: ...
     async def on_room_changed(self, room_info: RoomInfo) -> None: ...
+    async def on_offline_revenue_received(self, live: Live, payload: Dict[str, Any]) -> None: ...
 
 
 class LiveMonitor(EventEmitter[LiveEventListener], DanmakuListener, SwitchableMixin):
@@ -107,6 +110,174 @@ class LiveMonitor(EventEmitter[LiveEventListener], DanmakuListener, SwitchableMi
         elif cmd == DanmakuCommand.ROOM_CHANGE.value:
             await self._live.update_room_info()
             await self._emit('room_changed', self._live.room_info)
+        elif not self._live.is_living():
+            try:
+                await self._handle_offline_revenue(str(cmd or ''), danmu)
+            except Exception as e:
+                self._logger.debug(f'Failed to parse offline revenue danmaku ({cmd}): {repr(e)}')
+
+    @staticmethod
+    def _is_red_pocket_gift_name(gift_name: str, uname: str) -> bool:
+        name = str(gift_name or '').strip()
+        if name in ('红包', '紅包'):
+            return True
+        if any(kw in name for kw in _RED_POCKET_KEYWORDS):
+            return True
+        if str(uname or '').strip() == '哔哩哔哩直播' and ('红包' in name or '紅包' in name):
+            return True
+        return False
+
+    @staticmethod
+    def _parse_guard_level(raw_level: Any, role_name: str = '') -> int:
+        try:
+            lvl = int(str(raw_level or '').strip())
+            if lvl in (1, 2, 3):
+                return lvl
+        except (TypeError, ValueError):
+            pass
+        text = str(role_name or '').strip()
+        if '总督' in text or '總督' in text:
+            return 1
+        if '提督' in text:
+            return 2
+        if '舰长' in text or '艦長' in text:
+            return 3
+        return 0
+
+    async def _handle_offline_revenue(self, cmd: str, danmu: Danmaku) -> None:
+        import blrec.setting  # noqa: F401
+        from blrec.core.models import GiftSendMsg, GuardBuyMsg, SuperChatMsg, UserToastMsg
+
+        cmd_base = cmd.split(':', 1)[0]
+        if cmd_base == 'POPULARITY_RED_POCKET_NEW':
+            return
+        room_id = int(self._live.room_id)
+        user_name = str(getattr(self._live.user_info, 'name', '') or '')
+
+        if cmd_base == 'GUARD_BUY':
+            msg = GuardBuyMsg.from_danmu(danmu)
+            guard_level = self._parse_guard_level(msg.guard_level, msg.gift_name)
+            guard_months = max(1, int(msg.count or 1))
+            revenue_yuan = round((int(msg.price or 0) * guard_months) / 1000.0, 2)
+            event_ts = float(msg.timestamp) if msg.timestamp > 0 else time.time()
+            payload = {
+                'room_id': room_id,
+                'user_name': user_name,
+                'event_ts': event_ts,
+                'kind': 'guard',
+                'uid': int(msg.uid or 0),
+                'sender_name': str(msg.uname or ''),
+                'title': str(msg.gift_name or '').strip(),
+                'guard_level': guard_level,
+                'guard_months': guard_months,
+                'count': guard_months,
+                'revenue_yuan': revenue_yuan,
+                'source_cmd': 'guard',
+                'dedup_key': f'guard:{room_id}:{msg.uid}:{guard_level}:{int(event_ts)}:{guard_months}',
+            }
+            await self._emit('offline_revenue_received', self._live, payload)
+            return
+
+        if cmd_base in ('USER_TOAST_MSG', 'USER_TOAST_MSG_V2'):
+            msg = (
+                UserToastMsg.from_danmu(danmu)
+                if cmd_base == 'USER_TOAST_MSG'
+                else UserToastMsg.from_danmu_v2(danmu)
+            )
+            guard_level = self._parse_guard_level(msg.guard_level, msg.role_name)
+            guard_months = _guard_event_months(msg.num, msg.unit)
+            revenue_yuan = round(int(msg.price or 0) / 1000.0, 2)
+            event_ts = float(msg.start_time) if msg.start_time > 0 else time.time()
+            title = str(msg.toast_msg or msg.role_name or '').strip()
+            payload = {
+                'room_id': room_id,
+                'user_name': user_name,
+                'event_ts': event_ts,
+                'kind': 'guard',
+                'uid': int(msg.uid or 0),
+                'sender_name': str(msg.username or ''),
+                'title': title,
+                'guard_level': guard_level,
+                'guard_months': guard_months,
+                'count': guard_months,
+                'revenue_yuan': revenue_yuan,
+                'source_cmd': 'toast_v2' if cmd_base == 'USER_TOAST_MSG_V2' else 'toast',
+                'dedup_key': f'toast:{room_id}:{msg.uid}:{guard_level}:{int(event_ts)}:{guard_months}:{int(msg.price or 0)}',
+            }
+            await self._emit('offline_revenue_received', self._live, payload)
+            return
+
+        if cmd_base == 'SUPER_CHAT_MESSAGE':
+            msg = SuperChatMsg.from_danmu(danmu)
+            revenue_yuan = round(float(msg.price or 0.0), 2)
+            if revenue_yuan <= 0.0:
+                return
+            event_ts = float(msg.timestamp) if msg.timestamp > 0 else time.time()
+            data = danmu.get('data') or {}
+            sc_id = str(data.get('id') or '').strip()
+            title = str(msg.message or msg.gift_name or '醒目留言').strip()
+            dedup_key = (
+                f'sc:{room_id}:{sc_id}'
+                if sc_id
+                else f'sc:{room_id}:{msg.uid}:{int(event_ts)}:{int(round(revenue_yuan * 100))}:{title[:32]}'
+            )
+            payload = {
+                'room_id': room_id,
+                'user_name': user_name,
+                'event_ts': event_ts,
+                'kind': 'sc',
+                'uid': int(msg.uid or 0),
+                'sender_name': str(msg.uname or ''),
+                'title': title,
+                'guard_level': 0,
+                'guard_months': 0,
+                'count': max(1, int(msg.count or 1)),
+                'revenue_yuan': revenue_yuan,
+                'source_cmd': 'sc',
+                'dedup_key': dedup_key,
+            }
+            await self._emit('offline_revenue_received', self._live, payload)
+            return
+
+        if cmd_base in ('SEND_GIFT', 'SEND_GIFT_V2'):
+            msgs = (
+                [GiftSendMsg.from_danmu(danmu)]
+                if cmd_base == 'SEND_GIFT'
+                else GiftSendMsg.from_danmu_v2(danmu)
+            )
+            for msg in msgs:
+                if str(msg.coin_type or '').strip().lower() != 'gold':
+                    continue
+                if int(msg.price or 0) <= 0 or msg.is_red_pocket:
+                    continue
+                if self._is_red_pocket_gift_name(msg.gift_name, msg.uname):
+                    continue
+                count = max(1, int(msg.count or 1))
+                revenue_yuan = round((int(msg.price) * count) / 1000.0, 2)
+                if revenue_yuan <= 0.0:
+                    continue
+                event_ts = float(msg.timestamp) if msg.timestamp > 0 else time.time()
+                dedup_key = (
+                    f'gift:{room_id}:{msg.tid}'
+                    if msg.tid
+                    else f'gift:{room_id}:{msg.uid}:{int(event_ts)}:{msg.gift_name}:{count}:{int(msg.price)}'
+                )
+                payload = {
+                    'room_id': room_id,
+                    'user_name': user_name,
+                    'event_ts': event_ts,
+                    'kind': 'gift',
+                    'uid': int(msg.uid or 0),
+                    'sender_name': str(msg.uname or ''),
+                    'title': str(msg.gift_name or '').strip(),
+                    'guard_level': 0,
+                    'guard_months': 0,
+                    'count': count,
+                    'revenue_yuan': revenue_yuan,
+                    'source_cmd': 'gift',
+                    'dedup_key': dedup_key,
+                }
+                await self._emit('offline_revenue_received', self._live, payload)
 
     async def _handle_status_change(self, current_status: LiveStatus) -> None:
         prev_status = self._previous_status

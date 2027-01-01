@@ -98,6 +98,23 @@ class DanmakuOnlySessionFinishedEventData(BaseEventData):
     danmu_total: int = 0
 
 
+@attr.s(auto_attribs=True, slots=True, frozen=True)
+class OfflineRevenueEventData(BaseEventData):
+    room_id: int
+    user_name: str
+    event_ts: float
+    kind: str
+    uid: int
+    sender_name: str
+    title: str
+    guard_level: int = 0
+    guard_months: int = 0
+    count: int = 1
+    revenue_yuan: float = 0.0
+    source_cmd: str = ''
+    dedup_key: str = ''
+
+
 class VideoFileCreatedEventData(_RoomPathEventData):
     pass
 
@@ -162,6 +179,7 @@ RecordingCancelledEvent = _make_event('RecordingCancelledEvent', RecordingCancel
 DanmakuOnlySessionFinishedEvent = _make_event(
     'DanmakuOnlySessionFinishedEvent', DanmakuOnlySessionFinishedEventData
 )
+OfflineRevenueEvent = _make_event('OfflineRevenueEvent', OfflineRevenueEventData)
 VideoFileCreatedEvent = _make_event('VideoFileCreatedEvent', VideoFileCreatedEventData)
 VideoFileCompletedEvent = _make_event('VideoFileCompletedEvent', VideoFileCompletedEventData)
 DanmakuFileCreatedEvent = _make_event('DanmakuFileCreatedEvent', DanmakuFileCreatedEventData)

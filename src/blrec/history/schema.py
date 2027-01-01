@@ -132,6 +132,25 @@ CREATE INDEX IF NOT EXISTS idx_rate_metrics_session_ts
     ON rate_metrics (session_id, ts);
 CREATE INDEX IF NOT EXISTS idx_rate_metrics_res_ts
     ON rate_metrics (resolution, ts);
+
+CREATE TABLE IF NOT EXISTS offline_revenue_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_id INTEGER NOT NULL,
+    user_name TEXT NOT NULL DEFAULT '',
+    event_ts REAL NOT NULL,
+    kind TEXT NOT NULL,
+    uid INTEGER NOT NULL DEFAULT 0,
+    sender_name TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    guard_level INTEGER NOT NULL DEFAULT 0,
+    guard_months INTEGER NOT NULL DEFAULT 0,
+    count INTEGER NOT NULL DEFAULT 1,
+    revenue_yuan REAL NOT NULL DEFAULT 0,
+    source_cmd TEXT NOT NULL DEFAULT '',
+    dedup_key TEXT NOT NULL UNIQUE
+);
+CREATE INDEX IF NOT EXISTS idx_offline_rev_room_ts
+    ON offline_revenue_events (room_id, event_ts DESC);
 """
 
 

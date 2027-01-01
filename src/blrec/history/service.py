@@ -14,6 +14,7 @@ from loguru import logger
 from ..event import (
     DanmakuOnlySessionFinishedEvent,
     EventCenter,
+    OfflineRevenueEvent,
     RecordingCancelledEvent,
     RecordingFinishedEvent,
     RecordingStartedEvent,
@@ -707,7 +708,7 @@ class HistoryService:
                         self._store.update_session_status(
                             existing.session_id,
                             'recording',
-                            mark_resumed_from_skip=bool(existing.resumed_from_skip),
+                            mark_resumed_from_skip=True,
                         )
                     else:
                         self._start_active_session_locked(
@@ -920,6 +921,23 @@ class HistoryService:
                     room_id,
                     internal_xml_paths=merged_internal,
                     cleanup_internal_xmls=bool(merged_internal),
+                )
+            elif isinstance(event, OfflineRevenueEvent):
+                data = event.data
+                self._store.record_offline_revenue(
+                    room_id=int(data.room_id),
+                    user_name=str(data.user_name or ''),
+                    event_ts=float(data.event_ts),
+                    kind=str(data.kind or ''),
+                    uid=int(data.uid or 0),
+                    sender_name=str(data.sender_name or ''),
+                    title=str(data.title or ''),
+                    guard_level=int(data.guard_level or 0),
+                    guard_months=int(data.guard_months or 0),
+                    count=int(data.count or 1),
+                    revenue_yuan=float(data.revenue_yuan or 0.0),
+                    source_cmd=str(data.source_cmd or ''),
+                    dedup_key=str(data.dedup_key or ''),
                 )
         except Exception as exc:
             logger.debug(f'HistoryService failed to handle event {type(event).__name__}: {repr(exc)}')
