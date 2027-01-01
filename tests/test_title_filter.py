@@ -357,7 +357,7 @@ class TestRecorderTitleFilterBehavior(unittest.IsolatedAsyncioTestCase):
         await recorder.start()
         self.assertTrue(recorder.recording)
 
-        await recorder.skip_current_live(delete_files=False)
+        await recorder.skip_current_live(delete_files=False, auto_resume_on_title_change=False)
         self.assertTrue(recorder.skipping_current_live)
         self.assertFalse(recorder.recording)
 

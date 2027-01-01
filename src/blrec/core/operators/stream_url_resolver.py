@@ -5,7 +5,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Final, List, Optional, Tuple
+from typing import Dict, Final, List, Optional, Tuple
 from urllib.parse import parse_qs, urlparse, urlsplit, urlunsplit
 
 import requests
@@ -24,6 +24,7 @@ from blrec.bili.live import Live
 from blrec.bili.live_monitor import LiveMonitor
 from blrec.utils import operators as utils_ops
 from blrec.utils.mixins import AsyncCooperationMixin
+from blrec.utils.url import is_transcoded_stream_url
 
 from ..stream_param_holder import StreamParamHolder, StreamParams
 
@@ -53,6 +54,8 @@ class StreamURLResolver(AsyncCooperationMixin):
         session: requests.Session,
         live_monitor: LiveMonitor,
         stream_param_holder: StreamParamHolder,
+        *,
+        prefer_origin_stream: bool = True,
     ) -> None:
         super().__init__()
         self._live = live
@@ -63,7 +66,47 @@ class StreamURLResolver(AsyncCooperationMixin):
         self._last_logged_stream_key: str = ''
         self._last_logged_at: float = 0.0
         self._origin_quality_wait_sec: float = self._DEFAULT_ORIGIN_QUALITY_WAIT_SEC
+        self._prefer_origin_stream: bool = bool(prefer_origin_stream)
+        self._cached_origin: Optional[Tuple[int, str, int, str, List[str]]] = None
+        self._raw_probe_failed_until: Dict[str, float] = {}
         self.reset()
+
+    @property
+    def prefer_origin_stream(self) -> bool:
+        return self._prefer_origin_stream
+
+    @prefer_origin_stream.setter
+    def prefer_origin_stream(self, value: bool) -> None:
+        self._prefer_origin_stream = bool(value)
+
+    def clear_origin_cache(self) -> None:
+        self._cached_origin = None
+
+    def has_cached_origin_for(self, live_start_time: int) -> bool:
+        cached = self._cached_origin
+        return (
+            live_start_time > 0
+            and cached is not None
+            and cached[0] == live_start_time
+            and cached[1] == 'fmp4'
+            and getattr(self._live, 'hevc_strategy', 'off') != 'always'
+        )
+
+    def keepalive_cached_origin(self, live_start_time: int) -> bool:
+        if not self.has_cached_origin_for(live_start_time):
+            return False
+        cached = self._cached_origin
+        if cached is None:
+            return False
+        cached_url = cached[3]
+        try:
+            ok = self._probe_live_origin_url(cached_url, 'fmp4')
+        except Exception:
+            ok = False
+        if not ok:
+            self._cached_origin = None
+            return False
+        return True
 
     def set_origin_quality_wait_sec(self, sec: float) -> None:
         self._origin_quality_wait_sec = max(self._DEFAULT_ORIGIN_QUALITY_WAIT_SEC, float(sec))
@@ -179,6 +222,51 @@ class StreamURLResolver(AsyncCooperationMixin):
                 self._quality_wait_since = None
                 self._android_probe_tried = False
                 url, urls = self._try_upgrade_bluray_url(url, urls, params)
+                live_start = int(getattr(getattr(self._live, 'room_info', None), 'live_start_time', 0) or 0)
+                if not is_transcoded_stream_url(url):
+                    if live_start > 0:
+                        self._cached_origin = (
+                            live_start,
+                            params.stream_format,
+                            params.quality_number,
+                            url,
+                            list(urls),
+                        )
+                elif self._cached_origin is not None:
+                    (
+                        cached_live_start,
+                        cached_fmt,
+                        cached_qn,
+                        cached_url,
+                        cached_candidates,
+                    ) = self._cached_origin
+                    if live_start <= 0 or cached_live_start != live_start:
+                        self._cached_origin = None
+                    elif (
+                        self._prefer_origin_stream
+                        and os.environ.get('BLREC_REUSE_ORIGIN_ON_RESUME', '1').strip().lower()
+                        not in ('0', 'false', 'off', 'no')
+                        and cached_fmt == params.stream_format
+                        and cached_qn == params.quality_number
+                        and getattr(self._live, 'hevc_strategy', 'off') != 'always'
+                    ):
+                        if self._probe_live_origin_url(cached_url, params.stream_format):
+                            merged: List[str] = []
+                            for cand in (cached_url, *cached_candidates, *urls):
+                                if cand and cand not in merged:
+                                    merged.append(cand)
+                            logger.info(
+                                'Reused cached origin stream URL instead of transcoded stream: '
+                                f"'{self._compact_url(cached_url)}' ({len(merged)} candidates)"
+                            )
+                            url = cached_url
+                            urls = merged
+                        else:
+                            logger.debug(
+                                'Cached origin stream URL probe failed; falling back to transcoded stream: '
+                                f"'{self._compact_url(cached_url)}'"
+                            )
+                            self._cached_origin = None
                 stream_key = self._stream_name_key(url)
                 now = time.monotonic()
                 same_as_recent = stream_key == self._last_logged_stream_key and (now - self._last_logged_at) < 30.0
@@ -220,6 +308,20 @@ class StreamURLResolver(AsyncCooperationMixin):
             tags.append(f"br={qs['origin_bitrate'][0]}k")
         return f"{base} [{', '.join(tags)}]" if tags else base
 
+    def _probe_live_origin_url(self, url: str, stream_format: str) -> bool:
+        try:
+            with self._session.get(url, stream=True, headers=self._live.headers, timeout=(1.5, 2.0)) as resp:
+                if resp.status_code != 200:
+                    return False
+                if stream_format == 'fmp4':
+                    resp.encoding = 'utf-8'
+                    text = resp.text
+                    return '#EXTM3U' in text and '#EXT-X-ENDLIST' not in text
+            return True
+        except Exception as e:
+            logger.debug(f'Origin stream probe failed for {self._compact_url(url)}: {repr(e)}')
+            return False
+
     @staticmethod
     def _strip_bluray_suffix(url: str) -> Optional[str]:
         p = urlsplit(url)
@@ -232,7 +334,8 @@ class StreamURLResolver(AsyncCooperationMixin):
                 resp.raise_for_status()
                 if stream_format == 'fmp4':
                     resp.encoding = 'utf-8'
-                    return '#EXTM3U' in resp.text
+                    text = resp.text
+                    return '#EXTM3U' in text and '#EXT-X-ENDLIST' not in text
             return True
         except Exception as e:
             logger.debug(f'Raw stream probe failed for {self._compact_url(raw_url)}: {repr(e)}')
@@ -241,13 +344,23 @@ class StreamURLResolver(AsyncCooperationMixin):
     def _try_upgrade_bluray_url(
         self, url: str, candidate_urls: List[str], params: StreamParams
     ) -> Tuple[str, List[str]]:
+        if getattr(self._live, 'hevc_strategy', 'off') == 'always':
+            return url, candidate_urls
+        url_lower = url.lower()
+        if '_prohevc' in url_lower or '_hevc' in url_lower:
+            return url, candidate_urls
         if os.environ.get('BLREC_TRY_RAW_STREAM', '0').strip().lower() not in ('1', 'true', 'on', 'yes'):
             return url, candidate_urls
         if params.quality_number != 10000:
             return url, candidate_urls
+        stream_key = self._stream_name_key(url)
+        failed_until = self._raw_probe_failed_until.get(stream_key)
+        if failed_until is not None and time.monotonic() < failed_until:
+            return url, candidate_urls
         raw_url = self._strip_bluray_suffix(url)
         if not raw_url or not self._probe_raw_url(raw_url, params.stream_format):
             if raw_url:
+                self._raw_probe_failed_until[stream_key] = time.monotonic() + 900.0
                 logger.debug('Raw stream probe failed on primary, keeping _bluray stream')
             return url, candidate_urls
 
@@ -263,6 +376,9 @@ class StreamURLResolver(AsyncCooperationMixin):
                 for cand, ok in ex.map(lambda u: (u, self._probe_raw_url(u, params.stream_format)), other_raws):
                     if ok:
                         upgraded.append(cand)
+        for orig in candidate_urls:
+            if orig and orig not in upgraded:
+                upgraded.append(orig)
         return raw_url, upgraded
 
     def _can_resue_url(self, params: StreamParams) -> bool:

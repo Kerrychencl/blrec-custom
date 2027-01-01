@@ -186,6 +186,7 @@ class RecorderOptions(BaseModel):
     cover_save_strategy: Optional[CoverSaveStrategy]
     cover_widescreen: Optional[bool]
     title_filter_patterns: Optional[str] = None
+    prefer_origin_stream: Optional[bool] = None
     hevc_strategy: Optional[HevcStrategy] = None
 
     @validator('fmp4_stream_timeout', 'read_timeout')
@@ -230,6 +231,7 @@ class RecorderSettings(RecorderOptions):
     cover_save_strategy: CoverSaveStrategy = CoverSaveStrategy.DEFAULT
     cover_widescreen: bool = True
     title_filter_patterns: str = ''
+    prefer_origin_stream: bool = True
     hevc_strategy: HevcStrategy = 'off'
 
 

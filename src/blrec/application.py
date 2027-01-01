@@ -374,8 +374,18 @@ class Application:
     def cut_stream(self, room_id: int) -> bool:
         return self._task_manager.cut_stream(room_id)
 
-    async def skip_current_live(self, room_id: int, *, delete_files: bool = True) -> Dict[str, Any]:
-        result = await self._task_manager.skip_current_live(room_id, delete_files=delete_files)
+    async def skip_current_live(
+        self,
+        room_id: int,
+        *,
+        delete_files: bool = True,
+        auto_resume_on_title_change: bool = True,
+    ) -> Dict[str, Any]:
+        result = await self._task_manager.skip_current_live(
+            room_id,
+            delete_files=delete_files,
+            auto_resume_on_title_change=auto_resume_on_title_change,
+        )
         service = getattr(self, '_history_service', None)
         if delete_files:
             video_files = result.get('video_files') or []
@@ -398,6 +408,9 @@ class Application:
             'room_id': room_id,
             'skipping_current_live': bool(result.get('skipping_current_live', True)),
             'skipped_live_start_time': result.get('skipped_live_start_time'),
+            'auto_resume_on_title_change': bool(
+                result.get('auto_resume_on_title_change', auto_resume_on_title_change)
+            ),
             'recorder_enabled': bool(result.get('recorder_enabled', False)),
             'delete_files': bool(delete_files),
             'kept_files': (not delete_files),

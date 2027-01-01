@@ -44,6 +44,7 @@ class TaskStatus:
     is_transcoded: bool = False
     skipping_current_live: bool = False
     skipped_live_start_time: Optional[int] = None
+    skip_auto_resume_on_title_change: bool = False
     title_filtered: bool = False
     matched_title_filter: Optional[str] = None
 
@@ -86,6 +87,7 @@ class TaskParam:
     delete_source: DeleteStrategy
     title_filter_patterns: str = ''
     convert_filename_to_tw: bool = False
+    prefer_origin_stream: bool = True
     hevc_strategy: HevcStrategy = 'off'
 
 

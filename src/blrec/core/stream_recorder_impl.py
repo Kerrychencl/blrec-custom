@@ -74,6 +74,7 @@ class StreamRecorderImpl(
         filesize_limit: int = 0,
         duration_limit: int = 0,
         convert_filename_to_tw: bool = False,
+        prefer_origin_stream: bool = True,
     ) -> None:
         super().__init__()
         self._logger_context = {'room_id': live.room_id}
@@ -92,7 +93,11 @@ class StreamRecorderImpl(
             stream_format=stream_format, quality_number=quality_number
         )
         self._stream_url_resolver = core_ops.StreamURLResolver(
-            live, self._session, live_monitor, self._stream_param_holder
+            live,
+            self._session,
+            live_monitor,
+            self._stream_param_holder,
+            prefer_origin_stream=prefer_origin_stream,
         )
         self._progress_bar = core_ops.ProgressBar(live)
         self._metadata_provider = MetadataProvider(live, self)
@@ -245,6 +250,21 @@ class StreamRecorderImpl(
 
     def cut_stream(self) -> bool:
         return False
+
+    def clear_origin_cache(self) -> None:
+        self._stream_url_resolver.clear_origin_cache()
+
+    def has_cached_origin_for(self, live_start_time: int) -> bool:
+        resolver = getattr(self, '_stream_url_resolver', None)
+        if resolver is None or not hasattr(resolver, 'has_cached_origin_for'):
+            return False
+        return bool(resolver.has_cached_origin_for(live_start_time))
+
+    def keepalive_cached_origin(self, live_start_time: int) -> bool:
+        resolver = getattr(self, '_stream_url_resolver', None)
+        if resolver is None or not hasattr(resolver, 'keepalive_cached_origin'):
+            return False
+        return bool(resolver.keepalive_cached_origin(live_start_time))
 
     def update_progress_bar_info(self) -> None:
         self._progress_bar.update_bar_info()
@@ -520,7 +540,12 @@ class StreamRecorderImpl(
         self._call_coroutine(self._emit(name, *args, **kwds))
 
 
-bind_properties(StreamRecorderImpl, '_stream_url_resolver', readonly=('stream_url', 'stream_host'))
+bind_properties(
+    StreamRecorderImpl,
+    '_stream_url_resolver',
+    readonly=('stream_url', 'stream_host'),
+    writable=('prefer_origin_stream',),
+)
 bind_properties(
     StreamRecorderImpl,
     '_path_provider',

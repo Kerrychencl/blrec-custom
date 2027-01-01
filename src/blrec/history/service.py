@@ -704,7 +704,11 @@ class HistoryService:
                             existing.stream_format = fmt
                         if live_start > 0 and existing.live_start_time <= 0:
                             existing.live_start_time = live_start
-                        self._store.update_session_status(existing.session_id, 'recording')
+                        self._store.update_session_status(
+                            existing.session_id,
+                            'recording',
+                            mark_resumed_from_skip=bool(existing.resumed_from_skip),
+                        )
                     else:
                         self._start_active_session_locked(
                             room_id,
@@ -1015,7 +1019,12 @@ class HistoryService:
             state.skip_kept_files = False
             state.resumed_from_skip = True
             session_id = state.session_id
-        self._store.update_session_status(session_id, 'recording', reset_size=False)
+        self._store.update_session_status(
+            session_id,
+            'recording',
+            reset_size=False,
+            mark_resumed_from_skip=True,
+        )
         return session_id
 
     def on_postprocess_item_updated(self, item: Any) -> None:

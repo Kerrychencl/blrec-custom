@@ -136,6 +136,7 @@ class RecordTask:
             is_transcoded=bool(getattr(r, 'is_transcoded', False)),
             skipping_current_live=bool(getattr(r, 'skipping_current_live', False)),
             skipped_live_start_time=getattr(r, 'skipped_live_start_time', None),
+            skip_auto_resume_on_title_change=bool(getattr(r, 'skip_auto_resume_on_title_change', False)),
             title_filtered=bool(getattr(r, 'title_filtered', False)),
             matched_title_filter=getattr(r, 'matched_title_filter', None),
         )
@@ -206,7 +207,12 @@ class RecordTask:
     def cut_stream(self) -> bool:
         return self._recorder.cut_stream()
 
-    async def skip_current_live(self, *, delete_files: bool = True) -> Dict[str, Any]:
+    async def skip_current_live(
+        self,
+        *,
+        delete_files: bool = True,
+        auto_resume_on_title_change: bool = True,
+    ) -> Dict[str, Any]:
         def _cleanup_postprocess(video_files: List[str]) -> None:
             if not video_files:
                 return
@@ -220,6 +226,7 @@ class RecordTask:
 
         result = await self._recorder.skip_current_live(
             delete_files=delete_files,
+            auto_resume_on_title_change=auto_resume_on_title_change,
             before_delete=_cleanup_postprocess if delete_files else None,
         )
         if delete_files:
@@ -397,7 +404,7 @@ bind_properties(
     '_recorder',
     readonly=(
         'real_stream_format', 'real_quality_number', 'recording_path', 'metadata', 'stream_profile',
-        'skipping_current_live', 'skipped_live_start_time',
+        'skipping_current_live', 'skipped_live_start_time', 'skip_auto_resume_on_title_change',
         'title_filtered', 'matched_title_filter',
     ),
     writable=(
@@ -405,7 +412,7 @@ bind_properties(
         'save_cover', 'cover_save_strategy', 'cover_widescreen', 'save_raw_danmaku', 'stream_format', 'recording_mode',
         'quality_number', 'fmp4_stream_timeout', 'buffer_size', 'read_timeout', 'disconnection_timeout',
         'out_dir', 'path_template', 'filesize_limit', 'duration_limit', 'convert_filename_to_tw',
-        'title_filter_patterns',
+        'title_filter_patterns', 'prefer_origin_stream',
     ),
 )
 bind_properties(
