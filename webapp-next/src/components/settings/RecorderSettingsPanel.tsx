@@ -4,12 +4,13 @@ import {
   BUFFER_OPTIONS,
   COVER_SAVE_STRATEGY_OPTIONS,
   DISCONNECTION_TIMEOUT_OPTIONS,
+  HEVC_STRATEGY_OPTIONS,
   QUALITY_OPTIONS,
   RECORDING_MODE_OPTIONS,
   STREAM_FORMAT_OPTIONS,
   TIMEOUT_OPTIONS,
 } from '../../lib/constants';
-import type { Settings } from '../../types/api';
+import type { HevcStrategy, Settings } from '../../types/api';
 
 const inputStyle = {
   background: 'var(--bg-subtle)',
@@ -294,6 +295,65 @@ export function RecorderSettingsPanel({
               </button>
             </div>
           )}
+        </div>
+
+        <div
+          className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 sm:px-4 sm:py-3"
+          style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
+        >
+          <div className="min-w-0">
+            <div className="text-sm font-medium">恢復錄製時優先沿用真原畫</div>
+            <div className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              從跳過狀態恢復或斷流重連時優先延續已知的真原畫串流，避免降級為二壓流
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={recorder.preferOriginStream ?? true}
+            aria-label="恢復錄製時優先沿用真原畫"
+            onClick={() =>
+              onChange({
+                ...recorder,
+                preferOriginStream: !(recorder.preferOriginStream ?? true),
+              })
+            }
+            className="app-switch shrink-0"
+          >
+            <span className="app-switch-thumb" />
+          </button>
+        </div>
+
+        <div
+          className="flex flex-col gap-2 rounded-lg border px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:py-3"
+          style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}
+        >
+          <div className="min-w-0">
+            <label htmlFor="set-hevc-strategy" className="block text-sm font-medium">
+              H.265（HEVC）省空間策略
+            </label>
+            <div className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              適用於 fMP4 串流；「僅二壓時切 H.265」在真原畫維持 H.264，「優先使用 H.265」可大幅降低硬碟寫入，不支援或異常時自動退回 H.264
+            </div>
+          </div>
+          <select
+            id="set-hevc-strategy"
+            value={recorder.hevcStrategy ?? 'off'}
+            onChange={(e) =>
+              onChange({
+                ...recorder,
+                hevcStrategy: e.target.value as HevcStrategy,
+              })
+            }
+            className="min-h-10 w-full shrink-0 rounded-md border px-3 py-1.5 text-sm sm:min-h-0 sm:w-64"
+            style={inputStyle}
+          >
+            {HEVC_STRATEGY_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div

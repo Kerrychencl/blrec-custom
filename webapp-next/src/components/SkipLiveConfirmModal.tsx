@@ -7,7 +7,11 @@ interface SkipLiveConfirmModalProps {
   task: TaskData | null;
   submitting: boolean;
   onClose: () => void;
-  onConfirm: (task: TaskData, deleteFiles: boolean) => void;
+  onConfirm: (
+    task: TaskData,
+    deleteFiles: boolean,
+    autoResumeOnTitleChange: boolean
+  ) => void;
 }
 
 export function SkipLiveConfirmModal({
@@ -17,7 +21,9 @@ export function SkipLiveConfirmModal({
   onConfirm,
 }: SkipLiveConfirmModalProps) {
   const [pendingMode, setPendingMode] = useState<'keep' | 'delete' | null>(null);
+  const [autoResumeOnTitleChange, setAutoResumeOnTitleChange] = useState(true);
   const isRecording = task?.task_status.running_status === 'recording';
+  const taskRoomId = task?.room_info.room_id ?? null;
 
   useEffect(() => {
     if (!submitting || !task) {
@@ -25,10 +31,14 @@ export function SkipLiveConfirmModal({
     }
   }, [submitting, task]);
 
+  useEffect(() => {
+    setAutoResumeOnTitleChange(true);
+  }, [taskRoomId]);
+
   const handleAction = (deleteFiles: boolean) => {
     if (!task || submitting) return;
     setPendingMode(deleteFiles ? 'delete' : 'keep');
-    onConfirm(task, deleteFiles);
+    onConfirm(task, deleteFiles, autoResumeOnTitleChange);
   };
 
   return (
@@ -197,6 +207,36 @@ export function SkipLiveConfirmModal({
               </div>
             </div>
           )}
+
+          <label
+            className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              background: 'var(--bg-elevated)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={autoResumeOnTitleChange}
+              disabled={submitting}
+              onChange={(e) => setAutoResumeOnTitleChange(e.target.checked)}
+              className="mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer accent-[var(--accent)]"
+            />
+            <span className="min-w-0 space-y-0.5">
+              <span
+                className="block font-medium"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                主播更改標題時自動恢復錄製
+              </span>
+              <span
+                className="block text-[11px]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                若主播更改標題且未命中標題過濾規則，將自動取消跳過並恢復錄製
+              </span>
+            </span>
+          </label>
         </div>
       )}
     </Modal>

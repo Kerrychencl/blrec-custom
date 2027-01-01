@@ -129,10 +129,17 @@ export function TaskDetailPage() {
     void loadRoomOptions();
   }, [loadDetails, loadRoomOptions]);
 
-  const handleConfirmSkipLive = async (deleteFiles: boolean) => {
+  const handleConfirmSkipLive = async (
+    deleteFiles: boolean,
+    autoResumeOnTitleChange: boolean
+  ) => {
     setSkipSubmitting(true);
     try {
-      const res = await api.skipCurrentLive(roomId, deleteFiles);
+      const res = await api.skipCurrentLive(
+        roomId,
+        deleteFiles,
+        autoResumeOnTitleChange
+      );
       const deletedCount = res.data?.deleted_files?.length ?? 0;
       const failedCount = res.data?.failed_deletes?.length ?? 0;
       if (!deleteFiles) {
@@ -750,7 +757,9 @@ export function TaskDetailPage() {
         task={skipConfirmOpen ? task : null}
         submitting={skipSubmitting}
         onClose={() => setSkipConfirmOpen(false)}
-        onConfirm={(_task, deleteFiles) => void handleConfirmSkipLive(deleteFiles)}
+        onConfirm={(_task, deleteFiles, autoResumeOnTitleChange) =>
+          void handleConfirmSkipLive(deleteFiles, autoResumeOnTitleChange)
+        }
       />
     </div>
   );

@@ -3,13 +3,14 @@ import {
   BUFFER_OPTIONS,
   COVER_SAVE_STRATEGY_OPTIONS,
   DISCONNECTION_TIMEOUT_OPTIONS,
+  HEVC_STRATEGY_OPTIONS,
   PATH_TEMPLATE_VARIABLES,
   QUALITY_OPTIONS,
   RECORDING_MODE_OPTIONS,
   STREAM_FORMAT_OPTIONS,
   TIMEOUT_OPTIONS,
 } from '../../lib/constants';
-import type { Settings, TaskOptions } from '../../types/api';
+import type { HevcStrategy, Settings, TaskOptions } from '../../types/api';
 
 export type SectionKey = keyof TaskOptions;
 
@@ -552,6 +553,59 @@ export function TaskRecorderTab({
             />
           </div>
         )}
+
+        <SwitchRow
+          label="恢復錄製時優先沿用真原畫"
+          checked={
+            draft.recorder.preferOriginStream ??
+            globalSettings.recorder.preferOriginStream ??
+            true
+          }
+          inherited={isInherited('recorder', 'preferOriginStream')}
+          onEnableCustom={() =>
+            setField(
+              'recorder',
+              'preferOriginStream',
+              globalSettings.recorder.preferOriginStream ?? true
+            )
+          }
+          onResetGlobal={() => setField('recorder', 'preferOriginStream', null)}
+          onToggle={(next) => setField('recorder', 'preferOriginStream', next)}
+        />
+
+        <div>
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 gap-y-1">
+            <label htmlFor="task-hevc-strategy" className="text-xs font-medium">
+              H.265（HEVC）省空間策略
+            </label>
+            <OverrideControl
+              inherited={isInherited('recorder', 'hevcStrategy')}
+              onEnableCustom={() =>
+                setField('recorder', 'hevcStrategy', globalSettings.recorder.hevcStrategy ?? 'off')
+              }
+              onResetGlobal={() => setField('recorder', 'hevcStrategy', null)}
+            />
+          </div>
+          <select
+            id="task-hevc-strategy"
+            disabled={isInherited('recorder', 'hevcStrategy')}
+            value={draft.recorder.hevcStrategy ?? globalSettings.recorder.hevcStrategy ?? 'off'}
+            onChange={(e) =>
+              setField('recorder', 'hevcStrategy', e.target.value as HevcStrategy)
+            }
+            className="w-full rounded-md border px-2.5 py-1.5 text-xs"
+            style={getOverrideInputStyle(isInherited('recorder', 'hevcStrategy'))}
+          >
+            {HEVC_STRATEGY_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 break-words text-xs" style={{ color: 'var(--text-muted)' }}>
+            適用於 fMP4 串流；「僅二壓時切 H.265」在真原畫維持 H.264，「優先使用 H.265」可大幅降低硬碟寫入，不支援或異常時自動退回 H.264
+          </p>
+        </div>
 
         <div>
           <div className="mb-1 flex flex-wrap items-center justify-between gap-2 gap-y-1">

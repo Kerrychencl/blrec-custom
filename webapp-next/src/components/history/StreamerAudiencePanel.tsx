@@ -313,19 +313,31 @@ export function StreamerAudiencePanel({ roomId, streamerName }: StreamerAudience
                       }}
                     >
                       <div className="min-w-0 flex-1">
-                        <div
-                          className="truncate text-sm font-semibold"
-                          style={{ color: 'var(--text-primary)' }}
-                          title={session.title}
-                        >
-                          {session.title || '（無標題）'}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <div
+                            className="truncate text-sm font-semibold"
+                            style={{ color: 'var(--text-primary)' }}
+                            title={session.title}
+                          >
+                            {session.title || '（無標題）'}
+                          </div>
+                          {session.status === 'offline_revenue' && (
+                            <span
+                              className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold"
+                              style={{ background: 'var(--info-soft)', color: 'var(--info)' }}
+                            >
+                              離線流水
+                            </span>
+                          )}
                         </div>
                         <div
                           className="font-mono-num mt-0.5 flex flex-wrap items-center gap-x-3 text-xs"
                           style={{ color: 'var(--text-muted)' }}
                         >
                           <span>{formatTimestamp(session.started_at)}</span>
-                          <span>時長 {formatDuration(session.duration_sec)}</span>
+                          {session.status !== 'offline_revenue' && (
+                            <span>時長 {formatDuration(session.duration_sec)}</span>
+                          )}
                         </div>
                       </div>
 
@@ -353,6 +365,7 @@ export function StreamerAudiencePanel({ roomId, streamerName }: StreamerAudience
                     <ul className="m-0 divide-y p-0 list-none" style={{ borderColor: 'var(--border-subtle)' }}>
                       {session.messages.map((msg, idx) => {
                         const badge = getKindBadge(msg.kind, msg.extra, msg.text);
+                        const isOfflineSession = session.status === 'offline_revenue';
                         return (
                           <li
                             key={`${session.session_id}-${idx}-${msg.time_sec}`}
@@ -360,11 +373,17 @@ export function StreamerAudiencePanel({ roomId, streamerName }: StreamerAudience
                             style={{ borderColor: 'var(--border-subtle)' }}
                           >
                             <span
-                              className="font-mono-num w-16 shrink-0"
+                              className={
+                                isOfflineSession
+                                  ? 'font-mono-num shrink-0'
+                                  : 'font-mono-num w-16 shrink-0'
+                              }
                               style={{ color: 'var(--text-muted)' }}
-                              title="相對於開播的時間點"
+                              title={isOfflineSession ? '事件發生時間' : '相對於開播的時間點'}
                             >
-                              {formatDuration(msg.time_sec)}
+                              {isOfflineSession
+                                ? formatTimestamp(msg.time_sec)
+                                : formatDuration(msg.time_sec)}
                             </span>
 
                             <span
