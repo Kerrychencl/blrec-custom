@@ -94,9 +94,10 @@ def find_unbackfilled_revenue_sessions(
     )
     clauses = list(item_clauses)
     params = list(item_params)
-    clauses.append("status != 'recording' AND ended_at IS NOT NULL")
     clauses.append(
-        '(total_revenue_yuan IS NULL OR '
+        "(status = 'recording' OR (status = 'danmaku_only' AND ended_at IS NULL) OR ("
+        "ended_at IS NOT NULL AND ("
+        'total_revenue_yuan IS NULL OR '
         '(guard_count > 0 AND (guard_governor_count + guard_admiral_count + guard_captain_count) = 0) OR '
         '(guard_count > 0 AND guard_months = 0) OR '
         '(guard_governor_count > 0 AND guard_governor_months = 0) OR '
@@ -104,7 +105,8 @@ def find_unbackfilled_revenue_sessions(
         '(guard_captain_count > 0 AND guard_captain_months = 0) OR '
         '(guard_governor_has_annual = 1 AND guard_governor_annual_count = 0) OR '
         '(guard_admiral_has_annual = 1 AND guard_admiral_annual_count = 0) OR '
-        '(guard_captain_has_annual = 1 AND guard_captain_annual_count = 0))'
+        '(guard_captain_has_annual = 1 AND guard_captain_annual_count = 0)'
+        ')))'
     )
     unique_exclude = list(dict.fromkeys(int(sid) for sid in exclude_ids))[:500]
     if unique_exclude:
@@ -116,7 +118,8 @@ def find_unbackfilled_revenue_sessions(
     rows = conn.execute(
         f"""
         SELECT
-            id, room_id, status, interacting_users, danmu_count,
+            id, room_id, status, started_at, ended_at, live_start_time,
+            interacting_users, danmu_count,
             sc_count, guard_count,
             guard_governor_count, guard_admiral_count, guard_captain_count,
             guard_months, guard_has_annual,
@@ -138,6 +141,11 @@ def find_unbackfilled_revenue_sessions(
             'id': int(r['id']),
             'room_id': int(r['room_id']),
             'status': str(r['status'] or ''),
+            'started_at': float(r['started_at']) if r['started_at'] is not None else 0.0,
+            'ended_at': float(r['ended_at']) if r['ended_at'] is not None else None,
+            'live_start_time': (
+                float(r['live_start_time']) if r['live_start_time'] is not None else 0.0
+            ),
             'interacting_users': (
                 int(r['interacting_users']) if r['interacting_users'] is not None else None
             ),

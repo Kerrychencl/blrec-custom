@@ -27,7 +27,9 @@ from .schema import (
     _DEFAULT_RAW_RETENTION_HOURS,
     _DEFAULT_RETENTION_DAYS,
     _SCHEMA_SQL,
+    _file_row_to_dict,
     _parse_float_env,
+    _parse_title_history,
     _summarize_postprocess_files,
     _truncate_text,
     normalize_source_key,
@@ -72,6 +74,9 @@ class HistoryStore:
         )
 
         self._id_lock = threading.Lock()
+        self._no_xml_lock = threading.Lock()
+        self._no_xml_checked_at: Dict[int, float] = {}
+        self._no_xml_ttl_sec: float = 300.0
         self._next_session_id = 1
         self._closed = False
         self._queue: queue.Queue[Tuple[str, Any]] = queue.Queue()
@@ -389,6 +394,8 @@ class HistoryStore:
     ) -> None:
         if self._closed:
             return
+        with self._no_xml_lock:
+            self._no_xml_checked_at.pop(int(session_id), None)
         self._queue.put(
             (
                 'update_danmaku_stats',
@@ -468,6 +475,8 @@ class HistoryStore:
     ) -> None:
         if self._closed or not source_path:
             return
+        with self._no_xml_lock:
+            self._no_xml_checked_at.pop(int(session_id), None)
         self._queue.put(
             (
                 'upsert_file',
@@ -578,6 +587,190 @@ class HistoryStore:
                 },
             )
         )
+
+    def reopen_session(
+        self,
+        session_id: int,
+        *,
+        status: str,
+        last_heartbeat_at: float,
+        user_name: str = '',
+        title: str = '',
+        area_name: str = '',
+        title_history: Optional[List[Dict[str, Any]]] = None,
+        quality_number: int = 0,
+        is_transcoded: bool = False,
+        stream_format: str = '',
+        mark_resumed_from_skip: bool = False,
+    ) -> None:
+        if self._closed:
+            return
+        self._queue.put(
+            (
+                'reopen_session',
+                {
+                    'id': int(session_id),
+                    'status': str(status),
+                    'last_heartbeat_at': float(last_heartbeat_at),
+                    'user_name': str(user_name or ''),
+                    'title': str(title or ''),
+                    'area_name': str(area_name or ''),
+                    'title_history_json': (
+                        self._serialize_title_history(title_history)
+                        if title_history is not None
+                        else ''
+                    ),
+                    'quality_number': max(0, int(quality_number or 0)),
+                    'is_transcoded': 1 if is_transcoded else 0,
+                    'stream_format': str(stream_format or ''),
+                    'mark_resumed_from_skip': bool(mark_resumed_from_skip),
+                },
+            )
+        )
+
+    def save_room_skip_state(
+        self,
+        room_id: int,
+        *,
+        live_start_time: float,
+        auto_resume_on_title_change: bool,
+        skipped_title: str = '',
+        delete_files: bool = True,
+    ) -> None:
+        payload = {
+            'room_id': int(room_id),
+            'live_start_time': float(live_start_time or 0.0),
+            'auto_resume_on_title_change': 1 if auto_resume_on_title_change else 0,
+            'skipped_title': str(skipped_title or ''),
+            'delete_files': 1 if delete_files else 0,
+            'updated_at': time.time(),
+        }
+        if self._closed:
+            conn = self._open_connection(readonly=False)
+            try:
+                with conn:
+                    self._save_room_skip_state_on_conn(conn, payload)
+            finally:
+                conn.close()
+            return
+        self._submit_sync('_save_room_skip_state', payload)
+
+    def clear_room_skip_state(self, room_id: int) -> None:
+        payload = {'room_id': int(room_id)}
+        if self._closed:
+            conn = self._open_connection(readonly=False)
+            try:
+                with conn:
+                    self._clear_room_skip_state_on_conn(conn, payload)
+            finally:
+                conn.close()
+            return
+        self._submit_sync('_clear_room_skip_state', payload)
+
+    def load_all_room_skip_states(self) -> Dict[int, Dict[str, Any]]:
+        conn = self._open_connection(readonly=True)
+        try:
+            rows = conn.execute(
+                """
+                SELECT
+                    room_id,
+                    live_start_time,
+                    auto_resume_on_title_change,
+                    skipped_title,
+                    delete_files,
+                    updated_at
+                FROM room_skip_states
+                """
+            ).fetchall()
+            out: Dict[int, Dict[str, Any]] = {}
+            for row in rows:
+                rid = int(row['room_id'])
+                out[rid] = {
+                    'room_id': rid,
+                    'live_start_time': float(row['live_start_time'] or 0.0),
+                    'auto_resume_on_title_change': bool(int(row['auto_resume_on_title_change'] or 0)),
+                    'skipped_title': str(row['skipped_title'] or ''),
+                    'delete_files': bool(
+                        int(row['delete_files']) if row['delete_files'] is not None else 1
+                    ),
+                    'updated_at': float(row['updated_at'] or 0.0),
+                }
+            return out
+        finally:
+            conn.close()
+
+    def find_reusable_session(
+        self,
+        room_id: int,
+        live_start_time: float,
+        *,
+        max_age_sec: float = 86400.0,
+        now: Optional[float] = None,
+    ) -> Optional[Dict[str, Any]]:
+        live_start = float(live_start_time or 0.0)
+        if live_start <= 0.0:
+            return None
+        now_ts = float(now) if now is not None else time.time()
+        if not self._closed:
+            with suppress(Exception):
+                self.flush(timeout=2.0)
+        conn = self._open_connection(readonly=True)
+        try:
+            row = conn.execute(
+                """
+                SELECT
+                    id, room_id, started_at, ended_at, duration_sec, total_size,
+                    status, title, area_name, user_name, title_history,
+                    quality_number, is_transcoded, stream_format,
+                    reconnect_count, stall_restart_count, lost_segments,
+                    lost_duration_sec, live_start_time, was_resumed_from_skip
+                FROM recording_sessions
+                WHERE room_id = ?
+                ORDER BY started_at DESC, id DESC
+                LIMIT 1
+                """,
+                (int(room_id),),
+            ).fetchone()
+            if row is None:
+                return None
+            row_live_start = float(row['live_start_time'] or 0.0)
+            row_started_at = float(row['started_at'] or 0.0)
+            if (
+                row_live_start <= 0.0
+                or abs(row_live_start - live_start) > 5.0
+                or row_started_at < now_ts - float(max_age_sec)
+            ):
+                return None
+            session_id = int(row['id'])
+            file_rows = conn.execute(
+                'SELECT * FROM recording_session_files WHERE session_id = ? ORDER BY id ASC',
+                (session_id,),
+            ).fetchall()
+            return {
+                'id': session_id,
+                'room_id': int(row['room_id']),
+                'started_at': row_started_at,
+                'ended_at': float(row['ended_at']) if row['ended_at'] is not None else None,
+                'duration_sec': max(0.0, float(row['duration_sec'] or 0.0)),
+                'total_size': max(0, int(row['total_size'] or 0)),
+                'status': str(row['status'] or 'recording'),
+                'title': str(row['title'] or ''),
+                'area_name': str(row['area_name'] or ''),
+                'user_name': str(row['user_name'] or ''),
+                'title_history': _parse_title_history(row['title_history']),
+                'quality_number': max(0, int(row['quality_number'] or 0)),
+                'is_transcoded': bool(int(row['is_transcoded'] or 0)),
+                'stream_format': str(row['stream_format'] or ''),
+                'reconnect_count': max(0, int(row['reconnect_count'] or 0)),
+                'stall_restart_count': max(0, int(row['stall_restart_count'] or 0)),
+                'lost_segments': max(0, int(row['lost_segments'] or 0)),
+                'lost_duration_sec': max(0.0, float(row['lost_duration_sec'] or 0.0)),
+                'live_start_time': row_live_start,
+                'was_resumed_from_skip': bool(int(row['was_resumed_from_skip'] or 0)),
+                'files': [_file_row_to_dict(fr) for fr in file_rows],
+            }
+        finally:
+            conn.close()
 
     def record_offline_revenue(
         self,
@@ -748,6 +941,8 @@ class HistoryStore:
                     '_recover',
                     '_compact',
                     '_cleanup_ghost_files',
+                    '_save_room_skip_state',
+                    '_clear_room_skip_state',
                 )
                 if not immediate:
                     deadline = time.monotonic() + self._flush_window_sec
@@ -766,45 +961,131 @@ class HistoryStore:
                             '_recover',
                             '_compact',
                             '_cleanup_ghost_files',
+                            '_save_room_skip_state',
+                            '_clear_room_skip_state',
                         ):
                             break
 
                 flush_events: List[threading.Event] = []
                 sync_callbacks: List[Tuple[str, Any, Dict[str, Any], threading.Event]] = []
+                retry_delays = (0.05, 0.15, 0.3)
+                batch_exc: Optional[Exception] = None
+
+                for attempt in range(len(retry_delays) + 1):
+                    flush_events = []
+                    sync_callbacks = []
+                    try:
+                        with conn:
+                            for op, payload in batch:
+                                if op == '_stop':
+                                    stop_requested = True
+                                elif op == '_flush':
+                                    flush_events.append(payload)
+                                elif op in (
+                                    '_recover',
+                                    '_compact',
+                                    '_cleanup_ghost_files',
+                                    '_save_room_skip_state',
+                                    '_clear_room_skip_state',
+                                ):
+                                    p_arg, box, done = payload
+                                    box.clear()
+                                    sync_callbacks.append((op, p_arg, box, done))
+                                    try:
+                                        if op == '_recover':
+                                            box['result'] = self._recover_on_conn(
+                                                conn, p_arg['reason']
+                                            )
+                                        elif op == '_compact':
+                                            box['result'] = self._compact_and_prune_on_conn(
+                                                conn, p_arg['now']
+                                            )
+                                            last_compaction = time.monotonic()
+                                        elif op == '_cleanup_ghost_files':
+                                            box['result'] = self._cleanup_empty_ghost_files_on_conn(
+                                                conn
+                                            )
+                                        elif op == '_save_room_skip_state':
+                                            self._save_room_skip_state_on_conn(conn, p_arg)
+                                            box['result'] = True
+                                        elif op == '_clear_room_skip_state':
+                                            self._clear_room_skip_state_on_conn(conn, p_arg)
+                                            box['result'] = True
+                                    except Exception as exc:
+                                        box['error'] = exc
+                                else:
+                                    self._apply_op_on_conn(conn, op, payload)
+                        batch_exc = None
+                        break
+                    except sqlite3.OperationalError as exc:
+                        msg = str(exc).lower()
+                        if ('locked' in msg or 'busy' in msg) and attempt < len(retry_delays):
+                            logger.debug(
+                                f'HistoryStore batch locked/busy (attempt {attempt + 1}/{len(retry_delays)}), '
+                                f'retrying in {retry_delays[attempt]:.2f}s: {repr(exc)}'
+                            )
+                            time.sleep(retry_delays[attempt])
+                            continue
+                        batch_exc = exc
+                        break
+                    except Exception as exc:
+                        batch_exc = exc
+                        break
 
                 try:
-                    with conn:
+                    if batch_exc is not None:
+                        logger.warning(
+                            f'HistoryStore batch commit failed ({repr(batch_exc)}); '
+                            f'replaying {len(batch)} op(s) individually'
+                        )
+                        flush_events = []
+                        sync_callbacks = []
                         for op, payload in batch:
                             if op == '_stop':
                                 stop_requested = True
                             elif op == '_flush':
                                 flush_events.append(payload)
-                            elif op in ('_recover', '_compact', '_cleanup_ghost_files'):
+                            elif op in (
+                                '_recover',
+                                '_compact',
+                                '_cleanup_ghost_files',
+                                '_save_room_skip_state',
+                                '_clear_room_skip_state',
+                            ):
                                 p_arg, box, done = payload
+                                box.clear()
                                 sync_callbacks.append((op, p_arg, box, done))
                                 try:
-                                    if op == '_recover':
-                                        box['result'] = self._recover_on_conn(
-                                            conn, p_arg['reason']
-                                        )
-                                    elif op == '_compact':
-                                        box['result'] = self._compact_and_prune_on_conn(
-                                            conn, p_arg['now']
-                                        )
-                                        last_compaction = time.monotonic()
-                                    elif op == '_cleanup_ghost_files':
-                                        box['result'] = self._cleanup_empty_ghost_files_on_conn(
-                                            conn
-                                        )
+                                    with conn:
+                                        if op == '_recover':
+                                            box['result'] = self._recover_on_conn(
+                                                conn, p_arg['reason']
+                                            )
+                                        elif op == '_compact':
+                                            box['result'] = self._compact_and_prune_on_conn(
+                                                conn, p_arg['now']
+                                            )
+                                            last_compaction = time.monotonic()
+                                        elif op == '_cleanup_ghost_files':
+                                            box['result'] = self._cleanup_empty_ghost_files_on_conn(
+                                                conn
+                                            )
+                                        elif op == '_save_room_skip_state':
+                                            self._save_room_skip_state_on_conn(conn, p_arg)
+                                            box['result'] = True
+                                        elif op == '_clear_room_skip_state':
+                                            self._clear_room_skip_state_on_conn(conn, p_arg)
+                                            box['result'] = True
                                 except Exception as exc:
                                     box['error'] = exc
                             else:
-                                self._apply_op_on_conn(conn, op, payload)
-                except Exception as exc:
-                    logger.warning(f'HistoryStore batch commit failed: {repr(exc)}')
-                    for _, _, box, _ in sync_callbacks:
-                        if 'error' not in box and 'result' not in box:
-                            box['error'] = exc
+                                try:
+                                    with conn:
+                                        self._apply_op_on_conn(conn, op, payload)
+                                except Exception as exc:
+                                    logger.warning(
+                                        f'HistoryStore isolated op {op!r} failed: {repr(exc)}'
+                                    )
                 finally:
                     for ev in flush_events:
                         ev.set()
@@ -876,8 +1157,8 @@ class HistoryStore:
                     user_name = CASE WHEN ? != '' THEN ? ELSE user_name END,
                     title = CASE WHEN ? != '' THEN ? ELSE title END,
                     area_name = CASE WHEN ? != '' THEN ? ELSE area_name END,
-                    avg_dl_rate = ?,
-                    avg_rec_rate = ?,
+                    avg_dl_rate = CASE WHEN ? > 0 THEN ? ELSE avg_dl_rate END,
+                    avg_rec_rate = CASE WHEN ? > 0 THEN ? ELSE avg_rec_rate END,
                     peak_dl_rate = MAX(peak_dl_rate, ?),
                     peak_rec_rate = MAX(peak_rec_rate, ?),
                     reconnect_count = MAX(reconnect_count, ?),
@@ -903,6 +1184,8 @@ class HistoryStore:
                         u['area_name'],
                         u['area_name'],
                         u['avg_dl_rate'],
+                        u['avg_dl_rate'],
+                        u['avg_rec_rate'],
                         u['avg_rec_rate'],
                         u['peak_dl_rate'],
                         u['peak_rec_rate'],
@@ -939,8 +1222,8 @@ class HistoryStore:
                     user_name = CASE WHEN ? != '' THEN ? ELSE user_name END,
                     title = CASE WHEN ? != '' THEN ? ELSE title END,
                     area_name = CASE WHEN ? != '' THEN ? ELSE area_name END,
-                    avg_dl_rate = ?,
-                    avg_rec_rate = ?,
+                    avg_dl_rate = CASE WHEN ? > 0 THEN ? ELSE avg_dl_rate END,
+                    avg_rec_rate = CASE WHEN ? > 0 THEN ? ELSE avg_rec_rate END,
                     peak_dl_rate = MAX(peak_dl_rate, ?),
                     peak_rec_rate = MAX(peak_rec_rate, ?),
                     reconnect_count = MAX(reconnect_count, ?),
@@ -967,6 +1250,8 @@ class HistoryStore:
                     payload['area_name'],
                     payload['area_name'],
                     payload['avg_dl_rate'],
+                    payload['avg_dl_rate'],
+                    payload['avg_rec_rate'],
                     payload['avg_rec_rate'],
                     payload['peak_dl_rate'],
                     payload['peak_rec_rate'],
@@ -1287,6 +1572,56 @@ class HistoryStore:
             )
             return
 
+        if op == 'reopen_session':
+            title_history_json = str(payload.get('title_history_json') or '')
+            user_name = str(payload.get('user_name') or '')
+            title = str(payload.get('title') or '')
+            area_name = str(payload.get('area_name') or '')
+            qn = max(0, int(payload.get('quality_number', 0) or 0))
+            is_transcoded = 1 if payload.get('is_transcoded') else 0
+            stream_format = str(payload.get('stream_format') or '')
+            mark_resumed = 1 if payload.get('mark_resumed_from_skip') else 0
+            conn.execute(
+                """
+                UPDATE recording_sessions
+                SET
+                    status = ?,
+                    ended_at = NULL,
+                    last_heartbeat_at = ?,
+                    is_interrupted = 0,
+                    interrupted_reason = '',
+                    user_name = CASE WHEN ? != '' THEN ? ELSE user_name END,
+                    title = CASE WHEN ? != '' THEN ? ELSE title END,
+                    area_name = CASE WHEN ? != '' THEN ? ELSE area_name END,
+                    title_history = CASE WHEN ? != '' THEN ? ELSE title_history END,
+                    quality_number = CASE WHEN ? > 0 THEN ? ELSE quality_number END,
+                    is_transcoded = CASE WHEN ? > 0 THEN 1 ELSE is_transcoded END,
+                    stream_format = CASE WHEN ? != '' THEN ? ELSE stream_format END,
+                    was_resumed_from_skip = CASE WHEN ? > 0 THEN 1 ELSE was_resumed_from_skip END
+                WHERE id = ?
+                """,
+                (
+                    payload['status'],
+                    payload['last_heartbeat_at'],
+                    user_name,
+                    user_name,
+                    title,
+                    title,
+                    area_name,
+                    area_name,
+                    title_history_json,
+                    title_history_json,
+                    qn,
+                    qn,
+                    is_transcoded,
+                    stream_format,
+                    stream_format,
+                    mark_resumed,
+                    payload['id'],
+                ),
+            )
+            return
+
         if op == 'record_offline_revenue':
             room_id = int(payload['room_id'])
             user_name = str(payload.get('user_name') or '')
@@ -1530,6 +1865,40 @@ class HistoryStore:
                 (file_count, files_total_size, session_id),
             )
 
+    @staticmethod
+    def _save_room_skip_state_on_conn(
+        conn: sqlite3.Connection, payload: Dict[str, Any]
+    ) -> None:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO room_skip_states (
+                room_id,
+                live_start_time,
+                auto_resume_on_title_change,
+                skipped_title,
+                delete_files,
+                updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                int(payload['room_id']),
+                float(payload['live_start_time']),
+                int(payload['auto_resume_on_title_change']),
+                str(payload['skipped_title']),
+                int(payload['delete_files']),
+                float(payload['updated_at']),
+            ),
+        )
+
+    @staticmethod
+    def _clear_room_skip_state_on_conn(
+        conn: sqlite3.Connection, payload: Dict[str, Any]
+    ) -> None:
+        conn.execute(
+            'DELETE FROM room_skip_states WHERE room_id = ?',
+            (int(payload['room_id']),),
+        )
+
     def _recover_on_conn(self, conn: sqlite3.Connection, reason: str) -> int:
         return _maintenance.recover_on_conn(conn, reason)
 
@@ -1571,9 +1940,16 @@ class HistoryStore:
                 and item.get('ended_at') is None
             )
 
+        now_mono = time.monotonic()
+
         def _needs_backfill(item: Dict[str, Any]) -> bool:
             if _is_ongoing(item):
                 return True
+            sid = int(item['id'])
+            with self._no_xml_lock:
+                checked_at = self._no_xml_checked_at.get(sid)
+            if checked_at is not None and (now_mono - checked_at) < self._no_xml_ttl_sec:
+                return False
             if item.get('interacting_users') is None or item.get('total_revenue_yuan') is None:
                 return True
             stored_guard = int(item.get('guard_count') or 0)
@@ -1652,9 +2028,18 @@ class HistoryStore:
                 archive_dir=archive_dir,
                 room_id=rid,
                 session_id=sid,
+                include_live_temp=is_recording,
+                live_start_time=item.get('live_start_time'),
+                started_at=item.get('started_at'),
             )
             if not xml_paths:
+                if not is_recording:
+                    with self._no_xml_lock:
+                        self._no_xml_checked_at[sid] = time.monotonic()
                 continue
+            if not is_recording:
+                with self._no_xml_lock:
+                    self._no_xml_checked_at.pop(sid, None)
             if not is_recording and rid is not None:
                 raw_xmls = [p for p in xml_paths if p.lower().endswith('.xml')]
                 if raw_xmls:
@@ -1850,6 +2235,8 @@ class HistoryStore:
         """Re-parse danmaku XML/archive files for all finished sessions and force-overwrite stats."""
         self.flush(timeout=10.0)
         clear_danmaku_cache()
+        with self._no_xml_lock:
+            self._no_xml_checked_at.clear()
         effective_archive_dir = archive_dir if archive_dir is not None else self.danmaku_archive_dir
         total = 0
         updated = 0
@@ -1990,6 +2377,31 @@ class HistoryStore:
                 offset=offset,
                 now_ts=now_ts,
             )
+            def _revenue_snapshot(row: Mapping[str, Any]) -> Dict[str, Any]:
+                return {
+                    'total_revenue_yuan': row.get('total_revenue_yuan'),
+                    'gift_revenue_yuan': row.get('gift_revenue_yuan'),
+                    'sc_revenue_yuan': row.get('sc_revenue_yuan'),
+                    'guard_revenue_yuan': row.get('guard_revenue_yuan'),
+                    'guard_governor_count': int(row.get('guard_governor_count') or 0),
+                    'guard_admiral_count': int(row.get('guard_admiral_count') or 0),
+                    'guard_captain_count': int(row.get('guard_captain_count') or 0),
+                    'guard_months': int(row.get('guard_months') or 0),
+                    'guard_has_annual': bool(row.get('guard_has_annual', False)),
+                    'guard_governor_months': int(row.get('guard_governor_months') or 0),
+                    'guard_admiral_months': int(row.get('guard_admiral_months') or 0),
+                    'guard_captain_months': int(row.get('guard_captain_months') or 0),
+                    'guard_governor_has_annual': bool(row.get('guard_governor_has_annual', False)),
+                    'guard_admiral_has_annual': bool(row.get('guard_admiral_has_annual', False)),
+                    'guard_captain_has_annual': bool(row.get('guard_captain_has_annual', False)),
+                    'guard_governor_annual_count': int(row.get('guard_governor_annual_count') or 0),
+                    'guard_admiral_annual_count': int(row.get('guard_admiral_annual_count') or 0),
+                    'guard_captain_annual_count': int(row.get('guard_captain_annual_count') or 0),
+                    'guard_governor_revenue_yuan': row.get('guard_governor_revenue_yuan'),
+                    'guard_admiral_revenue_yuan': row.get('guard_admiral_revenue_yuan'),
+                    'guard_captain_revenue_yuan': row.get('guard_captain_revenue_yuan'),
+                }
+
             items = result.get('items')
             prev_by_sid: Dict[int, Dict[str, Any]] = {}
             page_ids: List[int] = []
@@ -1997,29 +2409,7 @@ class HistoryStore:
                 for it in items:
                     sid = int(it['id'])
                     page_ids.append(sid)
-                    prev_by_sid[sid] = {
-                        'total_revenue_yuan': it.get('total_revenue_yuan'),
-                        'gift_revenue_yuan': it.get('gift_revenue_yuan'),
-                        'sc_revenue_yuan': it.get('sc_revenue_yuan'),
-                        'guard_revenue_yuan': it.get('guard_revenue_yuan'),
-                        'guard_governor_count': int(it.get('guard_governor_count') or 0),
-                        'guard_admiral_count': int(it.get('guard_admiral_count') or 0),
-                        'guard_captain_count': int(it.get('guard_captain_count') or 0),
-                        'guard_months': int(it.get('guard_months') or 0),
-                        'guard_has_annual': bool(it.get('guard_has_annual', False)),
-                        'guard_governor_months': int(it.get('guard_governor_months') or 0),
-                        'guard_admiral_months': int(it.get('guard_admiral_months') or 0),
-                        'guard_captain_months': int(it.get('guard_captain_months') or 0),
-                        'guard_governor_has_annual': bool(it.get('guard_governor_has_annual', False)),
-                        'guard_admiral_has_annual': bool(it.get('guard_admiral_has_annual', False)),
-                        'guard_captain_has_annual': bool(it.get('guard_captain_has_annual', False)),
-                        'guard_governor_annual_count': int(it.get('guard_governor_annual_count') or 0),
-                        'guard_admiral_annual_count': int(it.get('guard_admiral_annual_count') or 0),
-                        'guard_captain_annual_count': int(it.get('guard_captain_annual_count') or 0),
-                        'guard_governor_revenue_yuan': it.get('guard_governor_revenue_yuan'),
-                        'guard_admiral_revenue_yuan': it.get('guard_admiral_revenue_yuan'),
-                        'guard_captain_revenue_yuan': it.get('guard_captain_revenue_yuan'),
-                    }
+                    prev_by_sid[sid] = _revenue_snapshot(it)
                 backfill.extend(self._backfill_sessions_on_conn(conn, items))
 
             extra_unbackfilled = _queries.find_unbackfilled_revenue_sessions(
@@ -2037,33 +2427,16 @@ class HistoryStore:
             if extra_unbackfilled:
                 for extra in extra_unbackfilled:
                     sid = int(extra['id'])
-                    prev_by_sid[sid] = {
-                        'total_revenue_yuan': extra.get('total_revenue_yuan'),
-                        'gift_revenue_yuan': extra.get('gift_revenue_yuan'),
-                        'sc_revenue_yuan': extra.get('sc_revenue_yuan'),
-                        'guard_revenue_yuan': extra.get('guard_revenue_yuan'),
-                        'guard_governor_count': int(extra.get('guard_governor_count') or 0),
-                        'guard_admiral_count': int(extra.get('guard_admiral_count') or 0),
-                        'guard_captain_count': int(extra.get('guard_captain_count') or 0),
-                        'guard_months': int(extra.get('guard_months') or 0),
-                        'guard_has_annual': bool(extra.get('guard_has_annual', False)),
-                        'guard_governor_months': int(extra.get('guard_governor_months') or 0),
-                        'guard_admiral_months': int(extra.get('guard_admiral_months') or 0),
-                        'guard_captain_months': int(extra.get('guard_captain_months') or 0),
-                        'guard_governor_has_annual': bool(extra.get('guard_governor_has_annual', False)),
-                        'guard_admiral_has_annual': bool(extra.get('guard_admiral_has_annual', False)),
-                        'guard_captain_has_annual': bool(extra.get('guard_captain_has_annual', False)),
-                        'guard_governor_annual_count': int(extra.get('guard_governor_annual_count') or 0),
-                        'guard_admiral_annual_count': int(extra.get('guard_admiral_annual_count') or 0),
-                        'guard_captain_annual_count': int(extra.get('guard_captain_annual_count') or 0),
-                        'guard_governor_revenue_yuan': extra.get('guard_governor_revenue_yuan'),
-                        'guard_admiral_revenue_yuan': extra.get('guard_admiral_revenue_yuan'),
-                        'guard_captain_revenue_yuan': extra.get('guard_captain_revenue_yuan'),
-                    }
+                    prev_by_sid[sid] = _revenue_snapshot(extra)
                 backfill.extend(self._backfill_sessions_on_conn(conn, extra_unbackfilled))
 
             summary = result.get('summary')
-            if isinstance(summary, dict) and backfill and prev_by_sid:
+            updated_entries: List[Dict[str, Any]] = []
+            if isinstance(items, list):
+                updated_entries.extend(items)
+            if extra_unbackfilled:
+                updated_entries.extend(extra_unbackfilled)
+            if isinstance(summary, dict) and updated_entries and prev_by_sid:
                 add_total = 0.0
                 add_gift = 0.0
                 add_sc = 0.0
@@ -2087,85 +2460,69 @@ class HistoryStore:
                 add_guard_cap_rev = 0.0
                 add_cnt = 0
                 counted_sids = set()
-                for entry in backfill:
-                    sid = int(entry['session_id'])
+                for entry in updated_entries:
+                    sid = int(entry['id'])
                     if sid not in prev_by_sid or sid in counted_sids:
                         continue
                     prev = prev_by_sid[sid]
-                    t_rev = entry.get('total_revenue_yuan')
-                    if t_rev is None:
+                    cur = _revenue_snapshot(entry)
+                    t_rev = cur['total_revenue_yuan']
+                    if t_rev is None or cur == prev:
                         continue
                     counted_sids.add(sid)
                     old_t_rev = prev['total_revenue_yuan']
                     if old_t_rev is None:
                         add_cnt += 1
                         add_total += float(t_rev)
-                        add_gift += float(entry.get('gift_revenue_yuan') or 0.0)
-                        add_sc += float(entry.get('sc_revenue_yuan') or 0.0)
-                        add_guard += float(entry.get('guard_revenue_yuan') or 0.0)
-                        add_guard_gov_rev += float(entry.get('guard_governor_revenue_yuan') or 0.0)
-                        add_guard_adm_rev += float(entry.get('guard_admiral_revenue_yuan') or 0.0)
-                        add_guard_cap_rev += float(entry.get('guard_captain_revenue_yuan') or 0.0)
+                        add_gift += float(cur['gift_revenue_yuan'] or 0.0)
+                        add_sc += float(cur['sc_revenue_yuan'] or 0.0)
+                        add_guard += float(cur['guard_revenue_yuan'] or 0.0)
+                        add_guard_gov_rev += float(cur['guard_governor_revenue_yuan'] or 0.0)
+                        add_guard_adm_rev += float(cur['guard_admiral_revenue_yuan'] or 0.0)
+                        add_guard_cap_rev += float(cur['guard_captain_revenue_yuan'] or 0.0)
                     else:
                         add_total += float(t_rev) - float(old_t_rev)
-                        add_gift += float(entry.get('gift_revenue_yuan') or 0.0) - float(
+                        add_gift += float(cur['gift_revenue_yuan'] or 0.0) - float(
                             prev['gift_revenue_yuan'] or 0.0
                         )
-                        add_sc += float(entry.get('sc_revenue_yuan') or 0.0) - float(
+                        add_sc += float(cur['sc_revenue_yuan'] or 0.0) - float(
                             prev['sc_revenue_yuan'] or 0.0
                         )
-                        add_guard += float(entry.get('guard_revenue_yuan') or 0.0) - float(
+                        add_guard += float(cur['guard_revenue_yuan'] or 0.0) - float(
                             prev['guard_revenue_yuan'] or 0.0
                         )
-                        add_guard_gov_rev += float(
-                            entry.get('guard_governor_revenue_yuan') or 0.0
-                        ) - float(prev['guard_governor_revenue_yuan'] or 0.0)
-                        add_guard_adm_rev += float(
-                            entry.get('guard_admiral_revenue_yuan') or 0.0
-                        ) - float(prev['guard_admiral_revenue_yuan'] or 0.0)
-                        add_guard_cap_rev += float(
-                            entry.get('guard_captain_revenue_yuan') or 0.0
-                        ) - float(prev['guard_captain_revenue_yuan'] or 0.0)
-                    add_guard_gov_cnt += (
-                        int(entry.get('guard_governor_count') or 0) - prev['guard_governor_count']
-                    )
-                    add_guard_adm_cnt += (
-                        int(entry.get('guard_admiral_count') or 0) - prev['guard_admiral_count']
-                    )
-                    add_guard_cap_cnt += (
-                        int(entry.get('guard_captain_count') or 0) - prev['guard_captain_count']
-                    )
-                    add_guard_months += (
-                        int(entry.get('guard_months') or 0) - prev['guard_months']
-                    )
-                    if bool(entry.get('guard_has_annual', False)):
+                        add_guard_gov_rev += float(cur['guard_governor_revenue_yuan'] or 0.0) - float(
+                            prev['guard_governor_revenue_yuan'] or 0.0
+                        )
+                        add_guard_adm_rev += float(cur['guard_admiral_revenue_yuan'] or 0.0) - float(
+                            prev['guard_admiral_revenue_yuan'] or 0.0
+                        )
+                        add_guard_cap_rev += float(cur['guard_captain_revenue_yuan'] or 0.0) - float(
+                            prev['guard_captain_revenue_yuan'] or 0.0
+                        )
+                    add_guard_gov_cnt += cur['guard_governor_count'] - prev['guard_governor_count']
+                    add_guard_adm_cnt += cur['guard_admiral_count'] - prev['guard_admiral_count']
+                    add_guard_cap_cnt += cur['guard_captain_count'] - prev['guard_captain_count']
+                    add_guard_months += cur['guard_months'] - prev['guard_months']
+                    if cur['guard_has_annual']:
                         any_guard_annual = True
-                    add_guard_gov_months += (
-                        int(entry.get('guard_governor_months') or 0) - prev['guard_governor_months']
-                    )
-                    add_guard_adm_months += (
-                        int(entry.get('guard_admiral_months') or 0) - prev['guard_admiral_months']
-                    )
-                    add_guard_cap_months += (
-                        int(entry.get('guard_captain_months') or 0) - prev['guard_captain_months']
-                    )
-                    if bool(entry.get('guard_governor_has_annual', False)):
+                    add_guard_gov_months += cur['guard_governor_months'] - prev['guard_governor_months']
+                    add_guard_adm_months += cur['guard_admiral_months'] - prev['guard_admiral_months']
+                    add_guard_cap_months += cur['guard_captain_months'] - prev['guard_captain_months']
+                    if cur['guard_governor_has_annual']:
                         any_guard_gov_annual = True
-                    if bool(entry.get('guard_admiral_has_annual', False)):
+                    if cur['guard_admiral_has_annual']:
                         any_guard_adm_annual = True
-                    if bool(entry.get('guard_captain_has_annual', False)):
+                    if cur['guard_captain_has_annual']:
                         any_guard_cap_annual = True
                     add_guard_gov_annual_cnt += (
-                        int(entry.get('guard_governor_annual_count') or 0)
-                        - prev['guard_governor_annual_count']
+                        cur['guard_governor_annual_count'] - prev['guard_governor_annual_count']
                     )
                     add_guard_adm_annual_cnt += (
-                        int(entry.get('guard_admiral_annual_count') or 0)
-                        - prev['guard_admiral_annual_count']
+                        cur['guard_admiral_annual_count'] - prev['guard_admiral_annual_count']
                     )
                     add_guard_cap_annual_cnt += (
-                        int(entry.get('guard_captain_annual_count') or 0)
-                        - prev['guard_captain_annual_count']
+                        cur['guard_captain_annual_count'] - prev['guard_captain_annual_count']
                     )
                 if counted_sids:
                     summary['total_revenue_yuan'] = round(
@@ -2302,6 +2659,8 @@ class HistoryStore:
         offset: int = 0,
         include_danmaku_stats: bool = True,
         live_meta: Optional[Mapping[str, Any]] = None,
+        status: Optional[str] = None,
+        q: Optional[str] = None,
     ) -> Dict[str, Any]:
         backfill: List[Dict[str, Any]] = []
         conn = self._open_connection(readonly=True)
@@ -2316,6 +2675,8 @@ class HistoryStore:
                 live_meta=live_meta,
                 backfill_out=backfill,
                 archive_dir=self.danmaku_archive_dir,
+                status=status,
+                q=q,
             )
         finally:
             conn.close()

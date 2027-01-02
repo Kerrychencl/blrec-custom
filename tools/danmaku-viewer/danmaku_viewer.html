@@ -452,27 +452,41 @@
   function fmtTime(sec) {
     const v = parseFloat(sec);
     if (Number.isNaN(v)) return String(sec || '');
-    const a = Math.max(0, v);
-    const h = String(Math.floor(a / 3600)).padStart(2, '0');
-    const m = String(Math.floor((a / 60) % 60)).padStart(2, '0');
-    const s = (a % 60).toFixed(3).padStart(6, '0');
-    return `${h}:${m}:${s}`;
+    const ms = Math.round(Math.max(0, v) * 1000);
+    const h = String(Math.floor(ms / 3600000)).padStart(2, '0');
+    const m = String(Math.floor(ms / 60000) % 60).padStart(2, '0');
+    const s = String(Math.floor(ms / 1000) % 60).padStart(2, '0');
+    const rem = String(ms % 1000).padStart(3, '0');
+    return `${h}:${m}:${s}.${rem}`;
   }
 
-  function fmtScPrice(raw, isBlrec) {
+  function fmtYuan(v) {
+    const rounded = Math.round(v * 100) / 100;
+    return `${rounded} 元`;
+  }
+
+  function fmtScPrice(raw, duration) {
     const n = Number(raw);
     if (!Number.isFinite(n)) return String(raw || '');
-    if (isBlrec && n >= 1000 && n % 100 === 0) {
+    if (n >= 10000 && n % 1000 === 0) {
+      return `${n / 1000} 元`;
+    }
+    const dur = Number(duration);
+    if (Number.isFinite(dur) && dur > 0 && dur <= 30 && n >= 1000 && n % 100 === 0) {
       return `${n / 1000} 元`;
     }
     return `${n} 元`;
   }
 
-  function fmtGuardPrice(raw) {
+  function fmtGuardPrice(raw, count) {
     if (raw === '' || raw == null) return '-';
     const n = Number(raw);
     if (!Number.isFinite(n)) return String(raw);
-    return n >= 1000 ? `${n / 1000} 元` : `${n} 元`;
+    if (n <= 0) return '-';
+    const c = Math.max(1, parseInt(count, 10) || 1);
+    const unit = n / 1000;
+    const total = unit * c;
+    return c > 1 ? `${fmtYuan(total)} (單價 ${fmtYuan(unit)})` : fmtYuan(total);
   }
 
   let state = {
@@ -557,8 +571,8 @@
         const uid = node.getAttribute('uid') || '';
         const text = node.textContent || '';
         const ts = node.getAttribute('ts') || '';
-        const price = fmtScPrice(node.getAttribute('price'), isBlrec);
         const duration = node.getAttribute('time') || '';
+        const price = fmtScPrice(node.getAttribute('price'), duration);
         data.sc.push({
           user,
           uid,
@@ -574,7 +588,7 @@
         const uid = node.getAttribute('uid') || '';
         const level = node.getAttribute('level') || '';
         const count = node.getAttribute('count') || '';
-        const price = fmtGuardPrice(node.getAttribute('price'));
+        const price = fmtGuardPrice(node.getAttribute('price'), count);
         const ts = node.getAttribute('ts') || '';
         data.guard.push({
           user,
@@ -592,12 +606,37 @@
         const giftname = node.getAttribute('giftname') || '';
         const giftcount = node.getAttribute('giftcount') || '';
         const rawPrice = node.getAttribute('price') || '';
-        const cointype = node.getAttribute('cointype') || '';
+        const cointype = (node.getAttribute('cointype') || '').trim().toLowerCase();
+        const redPocket = (node.getAttribute('red_pocket') || '').trim().toLowerCase();
+        const gnTrim = giftname.trim();
+        const rpKeywords = ['人气红包', '人氣紅包', '电池红包', '電池紅包', '舰长红包', '艦長紅包', '大航海红包', '大航海紅包', '航海红包', '航海紅包'];
+        const isRedPocket =
+          redPocket === '1' ||
+          redPocket === 'true' ||
+          redPocket === 'yes' ||
+          gnTrim === '红包' ||
+          gnTrim === '紅包' ||
+          rpKeywords.some(k => gnTrim.includes(k)) ||
+          (user.trim() === '哔哩哔哩直播' && (gnTrim.includes('红包') || gnTrim.includes('紅包')));
+        const isSilver = cointype.includes('silver') || cointype.includes('sliver') || cointype.includes('银') || cointype.includes('銀');
         const priceNum = Number(rawPrice);
-        const price =
-          Number.isFinite(priceNum) && priceNum > 0 && (cointype === '金瓜子' || cointype === 'gold')
-            ? `${(priceNum / 1000).toFixed(priceNum % 1000 === 0 ? 0 : 1)} 元`
-            : rawPrice;
+        const countNum = Math.max(1, parseInt(giftcount, 10) || 1);
+        let price;
+        if (isRedPocket) {
+          if (!isSilver && Number.isFinite(priceNum) && priceNum > 0) {
+            price = `紅包 ${fmtYuan((priceNum * countNum) / 1000)}（不計入流水）`;
+          } else {
+            price = '紅包（不計入流水）';
+          }
+        } else if (isSilver) {
+          price = '免費（銀瓜子）';
+        } else if (!Number.isFinite(priceNum) || priceNum <= 0) {
+          price = '免費';
+        } else {
+          const unit = priceNum / 1000;
+          const total = unit * countNum;
+          price = countNum > 1 ? `${fmtYuan(total)} (單價 ${fmtYuan(unit)})` : fmtYuan(total);
+        }
         const ts = node.getAttribute('ts') || '';
         data.gift.push({
           user,

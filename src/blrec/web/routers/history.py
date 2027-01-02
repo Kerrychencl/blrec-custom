@@ -71,6 +71,8 @@ async def get_streamer_history(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     include_danmaku_stats: bool = Query(True),
+    status: Optional[str] = Query(None),
+    q: Optional[str] = Query(None),
 ) -> Dict[str, Any]:
     return await asyncio.to_thread(
         app.get_streamer_history,
@@ -79,6 +81,8 @@ async def get_streamer_history(
         limit=limit,
         offset=offset,
         include_danmaku_stats=include_danmaku_stats,
+        status=status,
+        q=q,
     )
 
 

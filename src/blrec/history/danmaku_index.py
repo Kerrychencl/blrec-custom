@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import html
 import math
 import os
@@ -21,7 +22,11 @@ __all__ = (
     'DanmakuMatchItem',
     'archive_session_danmaku_xmls',
     'clear_danmaku_cache',
+    'dedup_xml_paths_by_content',
+    'discover_live_temp_danmaku_xmls',
     'discover_session_danmaku_xmls',
+    'is_red_pocket_gift_name',
+    'normalize_guard_level',
     'search_danmaku_xml_audience',
     'summarize_danmaku_xml',
     'summarize_danmaku_xmls',
@@ -31,6 +36,9 @@ _MAX_CACHE_ENTRIES: Final[int] = 512
 
 _XML_INVALID_CHARS: Final = re.compile(
     r'[^\x09\x0A\x0D\x20-\uD7FF\uE000-\uFFFD\U00010000-\U0010FFFF]'
+)
+_LIVE_TEMP_XML_RE: Final = re.compile(
+    r'^tmp_live_(\d+)_([0-9a-fA-F]+)_seg(\d+)\.xml$', re.IGNORECASE
 )
 
 _GUARD_LEVEL_NAMES: Final[Dict[str, str]] = {
@@ -103,11 +111,13 @@ class DanmakuMatchItem:
 _CacheKey = Tuple[str, int, int]
 _cache_lock = threading.Lock()
 _summary_cache: 'OrderedDict[_CacheKey, Optional[DanmakuFileSummary]]' = OrderedDict()
+_hash_cache: 'OrderedDict[_CacheKey, Optional[str]]' = OrderedDict()
 
 
 def clear_danmaku_cache() -> None:
     with _cache_lock:
         _summary_cache.clear()
+        _hash_cache.clear()
 
 
 def _cache_get(key: _CacheKey) -> Tuple[bool, Optional[DanmakuFileSummary]]:
@@ -179,6 +189,73 @@ def _discover_archived_danmaku_xmls(
     return [path for _, path in matched]
 
 
+def discover_live_temp_danmaku_xmls(
+    archive_dir: str,
+    room_id: int,
+    *,
+    live_start_time: Optional[float] = None,
+    started_at: Optional[float] = None,
+) -> List[str]:
+    """Discover in-progress `tmp_live_<ts>_<token>_seg<N>.xml` files for an ongoing session."""
+    room_dir = os.path.join(os.path.abspath(archive_dir), str(int(room_id)))
+    try:
+        entries = os.listdir(room_dir)
+    except OSError:
+        return []
+
+    parsed: List[Tuple[int, str, int, float, str]] = []
+    for name in entries:
+        m = _LIVE_TEMP_XML_RE.match(name)
+        if not m:
+            continue
+        full_path = os.path.join(room_dir, name)
+        try:
+            st = os.stat(full_path)
+            if not os.path.isfile(full_path) or st.st_size <= 0:
+                continue
+        except OSError:
+            continue
+        parsed.append(
+            (int(m.group(1)), m.group(2).lower(), int(m.group(3)), float(st.st_mtime), os.path.abspath(full_path))
+        )
+
+    if not parsed:
+        return []
+
+    live_ts = int(live_start_time) if live_start_time and float(live_start_time) > 0 else 0
+    if live_ts > 0:
+        exact = [item for item in parsed if abs(item[0] - live_ts) <= 5]
+        if not exact:
+            return []
+        exact.sort(key=lambda item: (item[0], item[1], item[2]))
+        return [item[4] for item in exact]
+
+    start_ts = float(started_at) if started_at and float(started_at) > 0 else 0.0
+    if start_ts <= 0.0:
+        return []
+
+    recent = [
+        item
+        for item in parsed
+        if item[0] >= int(start_ts) - 120 and item[3] >= start_ts - 5.0
+    ]
+    if not recent:
+        return []
+
+    groups: Dict[Tuple[int, str], List[Tuple[int, str, int, float, str]]] = {}
+    for item in recent:
+        groups.setdefault((item[0], item[1]), []).append(item)
+    best_group = max(
+        groups.values(),
+        key=lambda grp: (grp[0][0], max(x[3] for x in grp)),
+    )
+    best_group.sort(key=lambda item: item[2])
+    return [item[4] for item in best_group]
+
+
+_discover_live_temp_danmaku_xmls = discover_live_temp_danmaku_xmls
+
+
 def _gzip_isize(path: str) -> Optional[int]:
     try:
         with open(path, 'rb') as fp:
@@ -207,6 +284,64 @@ def _archive_is_up_to_date(src_path: str, target_path: str) -> bool:
     return archived_isize == (src_stat.st_size & 0xFFFFFFFF)
 
 
+def _xml_content_sha256(path: str) -> Optional[str]:
+    """Compute stat-cached SHA-256 of uncompressed XML bytes (supports .xml and .xml.gz)."""
+    cache_key = _stat_cache_key(path)
+    if cache_key is not None:
+        with _cache_lock:
+            if cache_key in _hash_cache:
+                _hash_cache.move_to_end(cache_key)
+                return _hash_cache[cache_key]
+
+    h = hashlib.sha256()
+    digest: Optional[str] = None
+    try:
+        opener = gzip.open if path.lower().endswith('.gz') else open
+        with opener(path, 'rb') as fp:
+            while True:
+                chunk = fp.read(65536)
+                if not chunk:
+                    break
+                h.update(chunk)
+        digest = h.hexdigest()
+    except OSError:
+        digest = None
+
+    if cache_key is not None:
+        with _cache_lock:
+            _hash_cache[cache_key] = digest
+            _hash_cache.move_to_end(cache_key)
+            while len(_hash_cache) > _MAX_CACHE_ENTRIES:
+                _hash_cache.popitem(last=False)
+    return digest
+
+
+def dedup_xml_paths_by_content(xml_paths: Sequence[str]) -> List[str]:
+    """Deduplicate XML / XML.GZ paths by normalized path and uncompressed SHA-256 content."""
+    if len(xml_paths) <= 1:
+        return list(xml_paths)
+    seen_paths: Set[str] = set()
+    seen_hashes: Set[str] = set()
+    unique_paths: List[str] = []
+    for path in xml_paths:
+        if not path or not isinstance(path, str):
+            continue
+        try:
+            norm_key = os.path.normcase(os.path.abspath(path))
+        except (OSError, ValueError):
+            norm_key = path
+        if norm_key in seen_paths:
+            continue
+        seen_paths.add(norm_key)
+        digest = _xml_content_sha256(path)
+        if digest is not None:
+            if digest in seen_hashes:
+                continue
+            seen_hashes.add(digest)
+        unique_paths.append(path)
+    return unique_paths
+
+
 def archive_session_danmaku_xmls(
     xml_paths: Sequence[str],
     *,
@@ -214,18 +349,21 @@ def archive_session_danmaku_xmls(
     room_id: int,
     session_id: int,
     force: bool = False,
+    preserve_existing: bool = False,
 ) -> List[str]:
     """Store gzip-compressed copies of session danmaku XMLs in `<archive_dir>/<room_id>/`.
 
-    Files are written atomically via a temporary file + `os.replace`. Existing archives
-    are preserved without rewriting only when up-to-date with the source `.xml` (same
-    uncompressed size and not older than the source), unless `force=True`.
+    Files are written atomically via a temporary file + `os.replace`. Duplicate source
+    files with identical content are deduplicated before archiving. When `preserve_existing=True`,
+    existing archived segments are kept intact and only distinct new sources are appended with
+    incrementing indices. Otherwise, when `force=True`, any stale higher-indexed
+    `session_<id>_<idx>.xml.gz` files whose content duplicates an archived segment are removed
+    without deleting distinct historical segments.
     """
     if not archive_dir or not xml_paths:
         return []
 
-    seen: Set[str] = set()
-    valid_sources: List[str] = []
+    raw_candidates: List[str] = []
     for raw_path in xml_paths:
         if not raw_path or not isinstance(raw_path, str):
             continue
@@ -234,38 +372,84 @@ def archive_session_danmaku_xmls(
             continue
         try:
             abs_path = os.path.abspath(raw_path)
-            norm_key = os.path.normcase(abs_path)
+            if os.path.isfile(abs_path) and os.path.getsize(abs_path) > 0:
+                raw_candidates.append(abs_path)
         except (OSError, ValueError):
             continue
-        if norm_key in seen:
-            continue
-        seen.add(norm_key)
-        try:
-            if os.path.isfile(abs_path) and os.path.getsize(abs_path) > 0:
-                valid_sources.append(abs_path)
-        except OSError:
-            continue
 
+    valid_sources = dedup_xml_paths_by_content(raw_candidates)
     if not valid_sources:
         return []
 
     sid = int(session_id)
+    room_dir = os.path.join(os.path.abspath(archive_dir), str(int(room_id)))
+
+    if preserve_existing:
+        existing_archived = _discover_archived_danmaku_xmls(archive_dir, int(room_id), sid)
+        existing_hashes: Set[str] = set()
+        prefix = f'session_{sid}_'
+        suffix = '.xml.gz'
+        max_idx = -1
+        for arch_path in existing_archived:
+            arch_hash = _xml_content_sha256(arch_path)
+            if arch_hash is not None:
+                existing_hashes.add(arch_hash)
+            name = os.path.basename(arch_path)
+            if name.startswith(prefix) and name.lower().endswith(suffix):
+                mid = name[len(prefix) : len(name) - len(suffix)]
+                if mid.isdigit():
+                    max_idx = max(max_idx, int(mid))
+        next_idx = max_idx + 1
+
+        try:
+            os.makedirs(room_dir, exist_ok=True)
+        except OSError:
+            return existing_archived
+
+        newly_written: List[str] = []
+        for src_path in valid_sources:
+            src_hash = _xml_content_sha256(src_path)
+            if src_hash is not None and src_hash in existing_hashes:
+                continue
+            target_path = os.path.join(room_dir, f'session_{sid}_{next_idx}.xml.gz')
+            tmp_path = f'{target_path}.{os.getpid()}.{threading.get_ident()}.tmp'
+            try:
+                with open(src_path, 'rb') as src_fp, gzip.open(
+                    tmp_path, 'wb', compresslevel=6
+                ) as dst_fp:
+                    shutil.copyfileobj(src_fp, dst_fp, length=65536)
+                os.replace(tmp_path, target_path)
+                newly_written.append(os.path.abspath(target_path))
+                next_idx += 1
+                if src_hash is not None:
+                    existing_hashes.add(src_hash)
+            except OSError:
+                with suppress(OSError):
+                    os.remove(tmp_path)
+                continue
+        return existing_archived + newly_written
+
     if not force:
         existing_archived = _discover_archived_danmaku_xmls(archive_dir, int(room_id), sid)
         if len(existing_archived) > len(valid_sources):
             return existing_archived
 
-    room_dir = os.path.join(os.path.abspath(archive_dir), str(int(room_id)))
     try:
         os.makedirs(room_dir, exist_ok=True)
     except OSError:
         return []
 
     archived: List[str] = []
+    written_indices: Set[int] = set()
+    written_hashes: Set[str] = set()
     for idx, src_path in enumerate(valid_sources):
         target_path = os.path.join(room_dir, f'session_{sid}_{idx}.xml.gz')
+        src_hash = _xml_content_sha256(src_path)
         if not force and _archive_is_up_to_date(src_path, target_path):
             archived.append(os.path.abspath(target_path))
+            written_indices.add(idx)
+            if src_hash is not None:
+                written_hashes.add(src_hash)
             continue
 
         tmp_path = f'{target_path}.{os.getpid()}.{threading.get_ident()}.tmp'
@@ -276,10 +460,28 @@ def archive_session_danmaku_xmls(
                 shutil.copyfileobj(src_fp, dst_fp, length=65536)
             os.replace(tmp_path, target_path)
             archived.append(os.path.abspath(target_path))
+            written_indices.add(idx)
+            if src_hash is not None:
+                written_hashes.add(src_hash)
         except OSError:
             with suppress(OSError):
                 os.remove(tmp_path)
             continue
+
+    if force and archived and written_hashes:
+        prefix = f'session_{sid}_'
+        suffix = '.xml.gz'
+        with suppress(OSError):
+            for name in os.listdir(room_dir):
+                if not (name.startswith(prefix) and name.endswith(suffix)):
+                    continue
+                idx_str = name[len(prefix):-len(suffix)]
+                if idx_str.isdigit() and int(idx_str) not in written_indices:
+                    stale_path = os.path.join(room_dir, name)
+                    stale_hash = _xml_content_sha256(stale_path)
+                    if stale_hash is not None and stale_hash in written_hashes:
+                        with suppress(OSError):
+                            os.remove(stale_path)
     return archived
 
 
@@ -289,6 +491,9 @@ def discover_session_danmaku_xmls(
     archive_dir: Optional[str] = None,
     room_id: Optional[int] = None,
     session_id: Optional[int] = None,
+    include_live_temp: bool = False,
+    live_start_time: Optional[float] = None,
+    started_at: Optional[float] = None,
 ) -> List[str]:
     """Discover existing .xml danmaku files for a session from its file rows.
 
@@ -338,12 +543,27 @@ def discover_session_danmaku_xmls(
                 existing.append(abs_path)
         except OSError:
             continue
+    if include_live_temp and archive_dir and room_id is not None:
+        live_temp = _discover_live_temp_danmaku_xmls(
+            archive_dir,
+            int(room_id),
+            live_start_time=live_start_time,
+            started_at=started_at,
+        )
+        for path in live_temp:
+            try:
+                norm_key = os.path.normcase(os.path.abspath(path))
+            except (OSError, ValueError):
+                continue
+            if norm_key not in seen:
+                seen.add(norm_key)
+                existing.append(path)
     archived: List[str] = []
     if archive_dir and room_id is not None and session_id is not None:
         archived = _discover_archived_danmaku_xmls(archive_dir, int(room_id), int(session_id))
     if existing:
-        if len(archived) > len(existing):
-            return archived
+        if archived and (include_live_temp or len(archived) > len(existing)):
+            return dedup_xml_paths_by_content([*archived, *existing])
         return existing
     return archived
 
@@ -415,34 +635,42 @@ def _is_silver_coin(cointype: str) -> bool:
     return bool(ct) and ('silver' in ct or 'sliver' in ct or '银' in ct or '銀' in ct)
 
 
-def _is_red_pocket_gift(elem: etree._Element) -> bool:
-    rp_attr = (elem.get('red_pocket') or '').strip().lower()
-    if rp_attr in ('1', 'true', 'yes'):
+def is_red_pocket_gift_name(gift_name: str, user: str = '') -> bool:
+    name = str(gift_name or '').strip()
+    if name in ('红包', '紅包'):
         return True
-    giftname = (elem.get('giftname') or '').strip()
-    if giftname in ('红包', '紅包'):
+    if any(kw in name for kw in _RED_POCKET_KEYWORDS):
         return True
-    if any(kw in giftname for kw in _RED_POCKET_KEYWORDS):
-        return True
-    user = (elem.get('user') or '').strip()
-    if user == '哔哩哔哩直播' and ('红包' in giftname or '紅包' in giftname):
+    if str(user or '').strip() == '哔哩哔哩直播' and ('红包' in name or '紅包' in name):
         return True
     return False
 
 
-def _normalize_guard_level(level: str, role_or_name: str = '') -> str:
-    lvl = str(level or '').strip()
+def _is_red_pocket_gift(elem: etree._Element) -> bool:
+    rp_attr = (elem.get('red_pocket') or '').strip().lower()
+    if rp_attr in ('1', 'true', 'yes'):
+        return True
+    return is_red_pocket_gift_name(
+        elem.get('giftname') or '',
+        elem.get('user') or '',
+    )
+
+
+def normalize_guard_level(level: Any, role_or_name: str = '') -> str:
+    lvl = str(level if level is not None else '').strip()
     if lvl in ('1', '2', '3'):
         return lvl
-    if not lvl:
-        text = str(role_or_name or '').strip()
-        if '总督' in text or '總督' in text:
-            return '1'
-        if '提督' in text:
-            return '2'
-        if '舰长' in text or '艦長' in text:
-            return '3'
+    text = str(role_or_name or '').strip()
+    if '总督' in text or '總督' in text:
+        return '1'
+    if '提督' in text:
+        return '2'
+    if '舰长' in text or '艦長' in text:
+        return '3'
     return ''
+
+
+_normalize_guard_level = normalize_guard_level
 
 
 def _guard_event_months(count: int, unit: str = '') -> int:
@@ -469,10 +697,15 @@ def _format_guard_extra(level: str, yuan: float) -> str:
     return ' · '.join(extra_parts)
 
 
-def _normalize_sc_yuan(raw_price: float) -> float:
-    # Legacy XML tools occasionally wrote SC price in gold seeds (e.g. 30000 = ¥30).
-    # Bilibili SC cap is ¥2000, so >= 10000 multiples of 1000 are unambiguously gold seeds.
+def _normalize_sc_yuan(raw_price: float, duration_sec: float = 0.0) -> float:
+    # Legacy XML tools occasionally wrote SC price in gold seeds (e.g. 30000 = ¥30, 2000 for 5s = ¥2).
+    # Bilibili SC cap is ¥2000:
+    # - >= 10000 multiples of 1000 are unambiguously gold seeds.
+    # - Short small-SCs (<= 30s, typically 5s for ¥2) with price >= 1000 (multiple of 100) are also gold seeds,
+    #   whereas >= 3600s SCs with price 1000/2000 are genuine ¥1000/¥2000 SCs.
     if raw_price >= 10000.0 and raw_price % 1000.0 == 0.0:
+        return raw_price / 1000.0
+    if 0.0 < duration_sec <= 30.0 and raw_price >= 1000.0 and raw_price % 100.0 == 0.0:
         return raw_price / 1000.0
     return raw_price
 
@@ -508,8 +741,9 @@ def _extract_event(elem: etree._Element) -> Optional[Tuple[str, float, str, str,
         extra_parts: List[str] = []
         if price:
             price_val = _safe_float(price, -1.0)
+            sc_dur = _safe_float(sc_time, 0.0)
             if price_val >= 0:
-                extra_parts.append(_format_yuan(_normalize_sc_yuan(price_val)))
+                extra_parts.append(_format_yuan(_normalize_sc_yuan(price_val, sc_dur)))
             else:
                 extra_parts.append(f'¥{price}')
         if sc_time:
@@ -664,7 +898,10 @@ def _parse_file_for_summary_and_matches(
             danmu_count += 1
         elif kind == 'sc':
             sc_count += 1
-            sc_price = _normalize_sc_yuan(_safe_float(child.get('price'), 0.0))
+            sc_price = _normalize_sc_yuan(
+                _safe_float(child.get('price'), 0.0),
+                _safe_float(child.get('time'), 0.0),
+            )
             if sc_price > 0:
                 sc_revenue_yuan += sc_price
         elif kind == 'guard':
@@ -933,7 +1170,7 @@ def summarize_danmaku_xmls(
     user_names_map: Dict[str, str] = {}
     all_user_names: Set[str] = set()
 
-    for path in xml_paths:
+    for path in dedup_xml_paths_by_content(xml_paths):
         summary = summarize_danmaku_xml(path)
         if summary is None:
             continue

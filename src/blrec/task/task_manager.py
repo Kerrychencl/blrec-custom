@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, Iterable, Iterator, Optional
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Optional
 
 import aiohttp
 import attr
@@ -54,7 +54,57 @@ class RecordTaskManager:
         self.space_reclaimer = space_reclaimer
         self.postprocess_queue_store = postprocess_queue_store
         self._danmaku_archive_dir: Optional[str] = danmaku_archive_dir
+        self._on_skip_state_changed: Optional[Callable[[int, Optional[Dict[str, Any]]], None]] = None
+        self._on_restored_danmaku_only: Optional[Callable[[int, List[str]], None]] = None
+        self._initial_skip_states: Dict[int, Dict[str, Any]] = {}
         self._tasks: Dict[int, RecordTask] = {}
+
+    @property
+    def on_skip_state_changed(
+        self,
+    ) -> Optional[Callable[[int, Optional[Dict[str, Any]]], None]]:
+        return self._on_skip_state_changed
+
+    @on_skip_state_changed.setter
+    def on_skip_state_changed(
+        self,
+        value: Optional[Callable[[int, Optional[Dict[str, Any]]], None]],
+    ) -> None:
+        self._on_skip_state_changed = value
+        for task in self._tasks.values():
+            task.on_skip_state_changed = value
+
+    @property
+    def on_restored_danmaku_only(
+        self,
+    ) -> Optional[Callable[[int, List[str]], None]]:
+        return self._on_restored_danmaku_only
+
+    @on_restored_danmaku_only.setter
+    def on_restored_danmaku_only(
+        self,
+        value: Optional[Callable[[int, List[str]], None]],
+    ) -> None:
+        self._on_restored_danmaku_only = value
+        for task in self._tasks.values():
+            task.on_restored_danmaku_only = value
+
+    def set_initial_skip_states(self, states: Dict[int, Dict[str, Any]]) -> None:
+        self._initial_skip_states = {
+            int(rid): dict(info) for rid, info in (states or {}).items()
+        }
+        for rid, info in list(self._initial_skip_states.items()):
+            task = self._tasks.get(rid)
+            if task is not None and not task.recorder_enabled:
+                task.restore_skip_state(
+                    live_start_time=int(info.get('live_start_time') or 0),
+                    auto_resume_on_title_change=bool(
+                        info.get('auto_resume_on_title_change', True)
+                    ),
+                    skipped_title=str(info.get('skipped_title') or ''),
+                    delete_files=bool(info.get('delete_files', True)),
+                )
+                self._initial_skip_states.pop(rid, None)
 
     @property
     def danmaku_archive_dir(self) -> Optional[str]:
@@ -107,6 +157,8 @@ class RecordTaskManager:
             space_reclaimer=self.space_reclaimer,
             postprocess_queue_store=self.postprocess_queue_store,
             danmaku_archive_dir=self._danmaku_archive_dir,
+            on_skip_state_changed=self._on_skip_state_changed,
+            on_restored_danmaku_only=self._on_restored_danmaku_only,
         )
         self._tasks[settings.room_id] = task
         try:
@@ -117,6 +169,16 @@ class RecordTaskManager:
                 settings.room_id, settings.header, restart_danmaku_client=False
             )
             await task.setup()
+            pending_skip = self._initial_skip_states.pop(int(settings.room_id), None)
+            if pending_skip is not None:
+                task.restore_skip_state(
+                    live_start_time=int(pending_skip.get('live_start_time') or 0),
+                    auto_resume_on_title_change=bool(
+                        pending_skip.get('auto_resume_on_title_change', True)
+                    ),
+                    skipped_title=str(pending_skip.get('skipped_title') or ''),
+                    delete_files=bool(pending_skip.get('delete_files', True)),
+                )
             self._settings_manager.apply_task_output_settings(settings.room_id, settings.output)
             self._settings_manager.apply_task_danmaku_settings(settings.room_id, settings.danmaku)
             self._settings_manager.apply_task_recorder_settings(settings.room_id, settings.recorder)

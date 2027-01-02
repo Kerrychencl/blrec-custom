@@ -20,6 +20,7 @@ __all__ = (
     '_downsample_metric_rows',
     '_file_row_to_dict',
     '_parse_float_env',
+    '_parse_title_history',
     '_session_row_to_dict',
     '_summarize_postprocess_files',
     '_truncate_text',
@@ -151,6 +152,15 @@ CREATE TABLE IF NOT EXISTS offline_revenue_events (
 );
 CREATE INDEX IF NOT EXISTS idx_offline_rev_room_ts
     ON offline_revenue_events (room_id, event_ts DESC);
+
+CREATE TABLE IF NOT EXISTS room_skip_states (
+    room_id INTEGER PRIMARY KEY,
+    live_start_time REAL NOT NULL,
+    auto_resume_on_title_change INTEGER NOT NULL DEFAULT 1,
+    skipped_title TEXT NOT NULL DEFAULT '',
+    delete_files INTEGER NOT NULL DEFAULT 1,
+    updated_at REAL NOT NULL
+);
 """
 
 

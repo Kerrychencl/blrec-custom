@@ -131,6 +131,8 @@ class Recorder(
         title_filter_patterns: str = '',
         prefer_origin_stream: bool = True,
         danmaku_archive_dir: Optional[str] = None,
+        on_skip_state_changed: Optional[Callable[[int, Optional[Dict[str, Any]]], None]] = None,
+        on_restored_danmaku_only: Optional[Callable[[int, List[str]], None]] = None,
     ) -> None:
         super().__init__()
         self._logger_context = {'room_id': live.room_id}
@@ -140,12 +142,15 @@ class Recorder(
         self._danmaku_client = danmaku_client
         self._live_monitor = live_monitor
         self.save_raw_danmaku = save_raw_danmaku
+        self.on_skip_state_changed = on_skip_state_changed
+        self.on_restored_danmaku_only = on_restored_danmaku_only
         self._recording: bool = False
         self._stream_available: bool = False
         self._skipping_current_live: bool = False
         self._skipped_live_start_time: Optional[int] = None
         self._skip_auto_resume_on_title_change: bool = False
         self._skipped_title: str = ''
+        self._skip_delete_files: bool = True
         self._last_live_start_time: int = int(getattr(getattr(live, 'room_info', None), 'live_start_time', 0) or 0)
         self._suppressing_skip_events: bool = False
         self._danmaku_archive_dir: Optional[str] = str(danmaku_archive_dir) if danmaku_archive_dir else None
@@ -366,12 +371,95 @@ class Recorder(
 
         self._origin_keepalive_task = asyncio.create_task(_keepalive_loop())
 
+    def _notify_skip_state_changed(self, state: Optional[Dict[str, Any]]) -> None:
+        cb = self.on_skip_state_changed
+        if callable(cb):
+            try:
+                cb(int(self._live.room_id), state)
+            except Exception as exc:
+                self._logger.warning(f'on_skip_state_changed callback failed: {repr(exc)}')
+
+    def restore_skip_state(
+        self,
+        *,
+        live_start_time: int,
+        auto_resume_on_title_change: bool = True,
+        skipped_title: str = '',
+        delete_files: bool = True,
+    ) -> None:
+        live_start = int(live_start_time or 0)
+        if live_start <= 0:
+            return
+        self._skipping_current_live = True
+        self._skipped_live_start_time = live_start
+        self._skip_auto_resume_on_title_change = bool(auto_resume_on_title_change)
+        self._skipped_title = str(skipped_title or '').strip()
+        self._skip_delete_files = bool(delete_files)
+        self._logger.info(
+            f'Restored persisted skip_current_live state '
+            f'(live_start_time={live_start}, '
+            f'auto_resume_on_title_change={self._skip_auto_resume_on_title_change})'
+        )
+
     def _clear_skip_state(self) -> None:
+        was_skipping = self._skipping_current_live or self._skipped_live_start_time is not None
         self._stop_origin_keepalive()
         self._skipping_current_live = False
         self._skipped_live_start_time = None
         self._skip_auto_resume_on_title_change = False
         self._skipped_title = ''
+        self._skip_delete_files = True
+        if was_skipping:
+            self._notify_skip_state_changed(None)
+
+    async def _start_internal_danmaku_collection(
+        self,
+        live_start: int,
+        *,
+        preserve_external_xmls: Optional[List[str]] = None,
+    ) -> List[str]:
+        if self._danmaku_receiver.stopped:
+            self._danmaku_receiver.start()
+        self._danmaku_dumper.set_live_start_time(live_start)
+        room_archive_dir = os.path.join(self.danmaku_archive_dir, str(self._live.room_id))
+        os.makedirs(room_archive_dir, exist_ok=True)
+        if not self._internal_session_token:
+            self._internal_session_token = (
+                f'live_{live_start or int(time.time())}_{uuid.uuid4().hex[:8]}'
+            )
+            self._internal_seg_index = 0
+
+        if preserve_external_xmls:
+            copied_sources: Set[str] = set()
+            for xml_path in preserve_external_xmls:
+                if not xml_path or not xml_path.lower().endswith('.xml'):
+                    continue
+                norm_key = os.path.normcase(os.path.abspath(xml_path))
+                if norm_key in copied_sources:
+                    continue
+                copied_sources.add(norm_key)
+                try:
+                    if os.path.isfile(xml_path) and os.path.getsize(xml_path) > 0:
+                        seg_path = os.path.join(
+                            room_archive_dir,
+                            f'tmp_{self._internal_session_token}_seg{self._internal_seg_index}.xml',
+                        )
+                        self._internal_seg_index += 1
+                        shutil.copy2(xml_path, seg_path)
+                        self._danmaku_dumper.register_internal_file(seg_path)
+                except OSError as exc:
+                    self._logger.warning(
+                        f"Failed to preserve external danmaku '{xml_path}' to internal archive: {repr(exc)}"
+                    )
+
+        next_path = os.path.join(
+            room_archive_dir,
+            f'tmp_{self._internal_session_token}_seg{self._internal_seg_index}.xml',
+        )
+        self._internal_seg_index += 1
+        await self._danmaku_dumper.start_internal_dump(next_path, int(time.time()))
+        self._danmaku_only_active = True
+        return self._danmaku_dumper.get_internal_files()
 
     def _maybe_clear_skip_for_new_live(self, live: Live, *, live_began: bool = False) -> bool:
         if not self._skipping_current_live:
@@ -461,8 +549,18 @@ class Recorder(
 
         if self._skipping_current_live and not self._recording:
             self._skip_auto_resume_on_title_change = bool(auto_resume_on_title_change)
+            self._skip_delete_files = bool(delete_files)
             if not self._skipped_title:
                 self._skipped_title = str(self._live.room_info.title or '').strip()
+            if self._skipped_live_start_time:
+                self._notify_skip_state_changed(
+                    {
+                        'live_start_time': float(self._skipped_live_start_time),
+                        'auto_resume_on_title_change': self._skip_auto_resume_on_title_change,
+                        'skipped_title': self._skipped_title,
+                        'delete_files': self._skip_delete_files,
+                    }
+                )
             return {
                 'skipping_current_live': True,
                 'skipped_live_start_time': self._skipped_live_start_time,
@@ -482,6 +580,7 @@ class Recorder(
         self._skipped_live_start_time = live_start if live_start > 0 else None
         self._skip_auto_resume_on_title_change = bool(auto_resume_on_title_change)
         self._skipped_title = str(self._live.room_info.title or '').strip()
+        self._skip_delete_files = bool(delete_files)
         self._logger.info(
             f'Skipping current live (live_start_time={self._skipped_live_start_time}, '
             f'delete_files={delete_files}, auto_resume_on_title_change={self._skip_auto_resume_on_title_change})'
@@ -525,47 +624,10 @@ class Recorder(
                 if p not in cover_files:
                     cover_files.append(p)
 
-        if self._danmaku_receiver.stopped:
-            self._danmaku_receiver.start()
-        self._danmaku_dumper.set_live_start_time(live_start)
-        room_archive_dir = os.path.join(self.danmaku_archive_dir, str(self._live.room_id))
-        os.makedirs(room_archive_dir, exist_ok=True)
-        if not self._internal_session_token:
-            self._internal_session_token = (
-                f'live_{live_start or int(time.time())}_{uuid.uuid4().hex[:8]}'
-            )
-            self._internal_seg_index = 0
-
-        if delete_files:
-            copied_sources: Set[str] = set()
-            for xml_path in danmaku_files:
-                if not xml_path or not xml_path.lower().endswith('.xml'):
-                    continue
-                norm_key = os.path.normcase(os.path.abspath(xml_path))
-                if norm_key in copied_sources:
-                    continue
-                copied_sources.add(norm_key)
-                try:
-                    if os.path.isfile(xml_path) and os.path.getsize(xml_path) > 0:
-                        seg_path = os.path.join(
-                            room_archive_dir,
-                            f'tmp_{self._internal_session_token}_seg{self._internal_seg_index}.xml',
-                        )
-                        self._internal_seg_index += 1
-                        shutil.copy2(xml_path, seg_path)
-                        self._danmaku_dumper.register_internal_file(seg_path)
-                except OSError as exc:
-                    self._logger.warning(
-                        f"Failed to preserve external danmaku '{xml_path}' to internal archive: {repr(exc)}"
-                    )
-
-        next_path = os.path.join(
-            room_archive_dir,
-            f'tmp_{self._internal_session_token}_seg{self._internal_seg_index}.xml',
+        await self._start_internal_danmaku_collection(
+            live_start,
+            preserve_external_xmls=danmaku_files if delete_files else None,
         )
-        self._internal_seg_index += 1
-        await self._danmaku_dumper.start_internal_dump(next_path, int(time.time()))
-        self._danmaku_only_active = True
 
         self._stream_recorder.clear_files()
         self._danmaku_dumper.clear_files()
@@ -594,6 +656,16 @@ class Recorder(
 
         if live_start > 0:
             self._start_origin_keepalive(live_start)
+
+        if self._skipped_live_start_time:
+            self._notify_skip_state_changed(
+                {
+                    'live_start_time': float(self._skipped_live_start_time),
+                    'auto_resume_on_title_change': self._skip_auto_resume_on_title_change,
+                    'skipped_title': self._skipped_title,
+                    'delete_files': self._skip_delete_files,
+                }
+            )
 
         return {
             'skipping_current_live': self._skipping_current_live,
@@ -771,6 +843,15 @@ class Recorder(
                             f'still matched filter pattern ({matched!r}); keeping skip'
                         )
                         self._skipped_title = new_title
+                        if self._skipped_live_start_time:
+                            self._notify_skip_state_changed(
+                                {
+                                    'live_start_time': float(self._skipped_live_start_time),
+                                    'auto_resume_on_title_change': self._skip_auto_resume_on_title_change,
+                                    'skipped_title': self._skipped_title,
+                                    'delete_files': self._skip_delete_files,
+                                }
+                            )
             return
         if not self.stopped and self._live.is_living() and not self._skipping_current_live:
             matched = self._match_title(room_info.title)
@@ -847,8 +928,63 @@ class Recorder(
         self._logger.debug('Started recorder')
         self._print_live_info()
         if self._live.is_living():
-            if self._skipping_current_live and not self._maybe_clear_skip_for_new_live(self._live):
-                self._logger.info('Skipping current live; waiting for next live session')
+            keep_skip = (
+                self._skipping_current_live
+                and not self._maybe_clear_skip_for_new_live(self._live)
+            )
+            if keep_skip and self._skip_auto_resume_on_title_change and self._skipped_title:
+                current_title = str(self._live.room_info.title or '').strip()
+                if current_title and current_title != self._skipped_title:
+                    matched = self._match_title(current_title)
+                    if matched is None:
+                        self._logger.info(
+                            f'Title changed during downtime while skipping '
+                            f'({self._skipped_title!r} -> {current_title!r}); auto-resuming recording'
+                        )
+                        self._clear_skip_state()
+                        keep_skip = False
+                    else:
+                        self._logger.info(
+                            f'Title changed during downtime while skipping '
+                            f'({self._skipped_title!r} -> {current_title!r}), '
+                            f'still matched filter pattern ({matched!r}); keeping skip'
+                        )
+                        self._skipped_title = current_title
+                        live_start_for_notify = (
+                            self._skipped_live_start_time
+                            or int(self._live.room_info.live_start_time or 0)
+                        )
+                        if live_start_for_notify:
+                            self._notify_skip_state_changed(
+                                {
+                                    'live_start_time': float(live_start_for_notify),
+                                    'auto_resume_on_title_change': self._skip_auto_resume_on_title_change,
+                                    'skipped_title': self._skipped_title,
+                                    'delete_files': self._skip_delete_files,
+                                }
+                            )
+            if keep_skip:
+                live_start = int(self._live.room_info.live_start_time or 0)
+                if live_start > 0:
+                    self._last_live_start_time = live_start
+                if not self._skipped_title:
+                    self._skipped_title = str(self._live.room_info.title or '').strip()
+                self._logger.info(
+                    'Skipping current live (restored/active skip state); '
+                    'starting internal danmaku-only collection without video recording'
+                )
+                if not self._danmaku_only_active:
+                    internal_files = await self._start_internal_danmaku_collection(live_start)
+                else:
+                    internal_files = self._danmaku_dumper.get_internal_files()
+                if live_start > 0:
+                    self._start_origin_keepalive(live_start)
+                cb = self.on_restored_danmaku_only
+                if callable(cb):
+                    try:
+                        cb(int(self._live.room_id), list(internal_files))
+                    except Exception as exc:
+                        self._logger.warning(f'on_restored_danmaku_only callback failed: {repr(exc)}')
             else:
                 if self._danmaku_only_active:
                     await self._finish_danmaku_only_session()
@@ -864,6 +1000,9 @@ class Recorder(
                     self._stream_available = True
                     await self._start_recording()
         else:
+            if self._skipping_current_live:
+                self._logger.info('Live is not active on startup; clearing stale skip_current_live state')
+                self._clear_skip_state()
             self._clear_title_filter_state()
             self._print_waiting_message()
 

@@ -25,7 +25,10 @@ from ..event import (
 from ..event.typing import Event
 from ..utils.url import is_transcoded_stream_url
 from .danmaku_index import (
+    _discover_archived_danmaku_xmls,
     archive_session_danmaku_xmls,
+    dedup_xml_paths_by_content,
+    discover_live_temp_danmaku_xmls,
     discover_session_danmaku_xmls,
     summarize_danmaku_xmls,
 )
@@ -199,6 +202,10 @@ class HistoryService:
             with suppress(asyncio.CancelledError):
                 await self._sampler_task
             self._sampler_task = None
+        try:
+            await asyncio.to_thread(self.wait_danmaku_stats, 10.0)
+        except Exception as exc:
+            logger.warning(f'Waiting for background danmaku stats failed during stop: {repr(exc)}')
         self._store.flush(timeout=5.0)
         self._store.close(timeout=5.0)
 
@@ -322,6 +329,7 @@ class HistoryService:
         is_transcoded: bool = False,
         stream_format: str = '',
         live_start_time: float = 0.0,
+        status: str = 'recording',
     ) -> _ActiveSessionState:
         ts = float(now) if now is not None else time.time()
         existing = self._active_sessions.pop(room_id, None)
@@ -351,6 +359,104 @@ class HistoryService:
                 is_transcoded=existing.is_transcoded,
                 stream_format=existing.stream_format,
             )
+        elif live_start_time > 0:
+            prev: Optional[Dict[str, Any]] = None
+            with suppress(Exception):
+                prev = self._store.find_reusable_session(
+                    room_id, live_start_time, now=ts
+                )
+            if prev is not None:
+                prev_files: Dict[str, int] = {}
+                for f in prev.get('files') or ():
+                    src_path = str(f.get('source_path') or '')
+                    if src_path:
+                        prev_files[normalize_source_key(src_path)] = max(
+                            0, int(f.get('file_size') or 0)
+                        )
+                prev_started_at = float(prev['started_at'])
+                prev_title_history = list(prev.get('title_history') or ())
+                eff_user_name = user_name or str(prev.get('user_name') or '')
+                eff_title = title or str(prev.get('title') or '')
+                eff_area_name = area_name or str(prev.get('area_name') or '')
+                eff_qn = max(0, int(quality_number or 0)) or max(
+                    0, int(prev.get('quality_number') or 0)
+                )
+                eff_transcoded = bool(is_transcoded) or bool(prev.get('is_transcoded'))
+                eff_fmt = str(stream_format or '') or str(prev.get('stream_format') or '')
+                eff_total_size = max(
+                    int(prev.get('total_size') or 0), sum(prev_files.values())
+                )
+                eff_live_start = float(prev.get('live_start_time') or live_start_time)
+
+                is_dm_only = False
+                skip_kept = False
+                if status == 'danmaku_only' and not prev_files:
+                    is_dm_only = True
+                    video_paused_total_sec = 0.0
+                    video_paused_at: Optional[float] = prev_started_at
+                elif status == 'danmaku_only' and prev_files:
+                    skip_kept = True
+                    prev_dur = max(0.0, float(prev.get('duration_sec') or 0.0))
+                    video_paused_total_sec = max(
+                        0.0, (ts - prev_started_at) - prev_dur
+                    )
+                    video_paused_at = ts
+                else:
+                    if prev.get('status') == 'danmaku_only' and not prev_files:
+                        video_paused_total_sec = max(0.0, ts - prev_started_at)
+                        video_paused_at = None
+                    else:
+                        prev_dur = max(0.0, float(prev.get('duration_sec') or 0.0))
+                        video_paused_total_sec = max(
+                            0.0, (ts - prev_started_at) - prev_dur
+                        )
+                        video_paused_at = None
+
+                state = _ActiveSessionState(
+                    session_id=int(prev['id']),
+                    room_id=room_id,
+                    user_name=eff_user_name,
+                    title=eff_title,
+                    area_name=eff_area_name,
+                    started_at=prev_started_at,
+                    last_heartbeat_at=ts,
+                    total_size=eff_total_size,
+                    reconnect_count=max(0, int(prev.get('reconnect_count') or 0)),
+                    stall_restart_count=max(0, int(prev.get('stall_restart_count') or 0)),
+                    lost_segments=max(0, int(prev.get('lost_segments') or 0)),
+                    lost_duration_sec=max(0.0, float(prev.get('lost_duration_sec') or 0.0)),
+                    files=prev_files,
+                    title_history=prev_title_history,
+                    quality_number=eff_qn,
+                    is_transcoded=eff_transcoded,
+                    stream_format=eff_fmt,
+                    live_start_time=eff_live_start,
+                    danmaku_only=is_dm_only,
+                    skip_kept_files=skip_kept,
+                    video_paused_at=video_paused_at,
+                    video_paused_total_sec=video_paused_total_sec,
+                )
+                if title:
+                    self._record_title_entry(state, title, ts)
+                reopen_status = 'danmaku_only' if is_dm_only else 'recording'
+                self._store.reopen_session(
+                    state.session_id,
+                    status=reopen_status,
+                    last_heartbeat_at=ts,
+                    user_name=state.user_name,
+                    title=state.title,
+                    area_name=state.area_name,
+                    title_history=list(state.title_history),
+                    quality_number=state.quality_number,
+                    is_transcoded=state.is_transcoded,
+                    stream_format=state.stream_format,
+                    mark_resumed_from_skip=(
+                        reopen_status == 'recording'
+                        and prev.get('status') == 'danmaku_only'
+                    ),
+                )
+                self._active_sessions[room_id] = state
+                return state
 
         init_history = [{'ts': ts, 'title': title.strip()}] if str(title or '').strip() else []
         qn = max(0, int(quality_number or 0))
@@ -368,6 +474,7 @@ class HistoryService:
             stream_format=fmt,
             live_start_time=live_start_time,
         )
+        is_dm_only = status == 'danmaku_only'
         state = _ActiveSessionState(
             session_id=session_id,
             room_id=room_id,
@@ -381,7 +488,11 @@ class HistoryService:
             is_transcoded=transcoded,
             stream_format=fmt,
             live_start_time=live_start_time,
+            danmaku_only=is_dm_only,
+            video_paused_at=ts if is_dm_only else None,
         )
+        if is_dm_only:
+            self._store.update_session_status(session_id, 'danmaku_only', reset_size=True)
         self._active_sessions[room_id] = state
         return state
 
@@ -396,6 +507,7 @@ class HistoryService:
         quality_number: int = 0,
         is_transcoded: bool = False,
         stream_format: str = '',
+        status: str = 'recording',
     ) -> _ActiveSessionState:
         state = self._active_sessions.get(room_id)
         if state is not None:
@@ -415,6 +527,7 @@ class HistoryService:
             is_transcoded=is_transcoded,
             stream_format=stream_format,
             live_start_time=live_start,
+            status=status,
         )
 
     @staticmethod
@@ -446,6 +559,7 @@ class HistoryService:
         *,
         internal_xml_paths: Optional[List[str]] = None,
         cleanup_internal_xmls: bool = False,
+        live_start_time: float = 0.0,
     ) -> threading.Thread:
         thread = threading.Thread(
             target=self._persist_session_danmaku_stats,
@@ -453,6 +567,7 @@ class HistoryService:
             kwargs={
                 'internal_xml_paths': list(internal_xml_paths or ()),
                 'cleanup_internal_xmls': cleanup_internal_xmls,
+                'live_start_time': float(live_start_time or 0.0),
             },
             daemon=True,
             name=f'HistoryDanmakuStats-{session_id}',
@@ -503,9 +618,19 @@ class HistoryService:
         *,
         internal_xml_paths: Optional[List[str]] = None,
         cleanup_internal_xmls: bool = False,
+        live_start_time: float = 0.0,
     ) -> None:
         try:
-            dedup_internal = self._merge_unique_paths(internal_xml_paths)
+            discovered_live_temps: List[str] = []
+            if room_id is not None and float(live_start_time or 0.0) > 0.0:
+                discovered_live_temps = discover_live_temp_danmaku_xmls(
+                    self._store.danmaku_archive_dir,
+                    int(room_id),
+                    live_start_time=float(live_start_time),
+                )
+            dedup_internal = self._merge_unique_paths(
+                internal_xml_paths, discovered_live_temps
+            )
             internal_existing: List[str] = []
             internal_non_empty: List[str] = []
             for p in dedup_internal:
@@ -517,6 +642,20 @@ class HistoryService:
                     with suppress(OSError):
                         if os.path.getsize(abs_p) > 0:
                             internal_non_empty.append(abs_p)
+            if len(internal_existing) > 1:
+                def _internal_mtime_key(pair: Any) -> Any:
+                    idx, xml_p = pair
+                    try:
+                        return (os.path.getmtime(xml_p), idx)
+                    except OSError:
+                        return (float('inf'), idx)
+
+                internal_existing = [
+                    xml_p
+                    for _, xml_p in sorted(
+                        enumerate(internal_existing), key=_internal_mtime_key
+                    )
+                ]
 
             file_rows = [{'source_path': p, 'result_path': ''} for p in file_paths if p]
             if internal_existing:
@@ -544,14 +683,20 @@ class HistoryService:
                     session_id=session_id,
                 )
 
+            existing_archived: List[str] = []
+            if room_id is not None:
+                existing_archived = _discover_archived_danmaku_xmls(
+                    self._store.danmaku_archive_dir, int(room_id), session_id
+                )
+
             archived_paths: List[str] = []
-            raw_non_empty_count = 0
+            raw_non_empty: List[str] = []
             if xml_paths and room_id is not None:
                 raw_xmls = [p for p in xml_paths if p.lower().endswith('.xml')]
                 for p in raw_xmls:
                     with suppress(OSError):
                         if os.path.isfile(p) and os.path.getsize(p) > 0:
-                            raw_non_empty_count += 1
+                            raw_non_empty.append(p)
                 if raw_xmls:
                     archived_paths = archive_session_danmaku_xmls(
                         raw_xmls,
@@ -559,8 +704,10 @@ class HistoryService:
                         room_id=room_id,
                         session_id=session_id,
                         force=True,
+                        preserve_existing=True,
                     )
-            agg, readable = summarize_danmaku_xmls(xml_paths)
+            summary_paths = dedup_xml_paths_by_content([*existing_archived, *xml_paths])
+            agg, readable = summarize_danmaku_xmls(summary_paths)
             if agg is not None and readable > 0:
                 interacting: Optional[int] = len(agg.unique_user_keys)
                 danmu_count = agg.danmu_count
@@ -647,7 +794,13 @@ class HistoryService:
                     guard_captain_revenue_yuan=guard_cap_rev_val,
                 )
             if cleanup_internal_xmls and internal_existing:
-                archive_ok = (len(archived_paths) >= raw_non_empty_count) if raw_non_empty_count > 0 else True
+                if raw_non_empty:
+                    expected_count = len(
+                        dedup_xml_paths_by_content([*existing_archived, *raw_non_empty])
+                    )
+                    archive_ok = len(archived_paths) >= expected_count
+                else:
+                    archive_ok = True
                 if archive_ok:
                     for tmp_xml in internal_existing:
                         with suppress(OSError):
@@ -669,10 +822,13 @@ class HistoryService:
                 now = time.time()
                 with self._state_lock:
                     existing = self._active_sessions.get(room_id)
-                    same_resumed_session = existing is not None and (
+                    was_actually_skipped = existing is not None and (
                         existing.resumed_from_skip
                         or existing.danmaku_only
                         or existing.skip_kept_files
+                    )
+                    same_resumed_session = existing is not None and (
+                        was_actually_skipped
                         or (
                             live_start > 0
                             and existing.live_start_time > 0
@@ -708,7 +864,7 @@ class HistoryService:
                         self._store.update_session_status(
                             existing.session_id,
                             'recording',
-                            mark_resumed_from_skip=True,
+                            mark_resumed_from_skip=was_actually_skipped,
                         )
                     else:
                         self._start_active_session_locked(
@@ -850,6 +1006,7 @@ class HistoryService:
                     room_id,
                     internal_xml_paths=merged_internal,
                     cleanup_internal_xmls=True,
+                    live_start_time=state.live_start_time,
                 )
             elif isinstance(event, (RecordingFinishedEvent, RecordingCancelledEvent)):
                 room_info = event.data.room_info
@@ -920,7 +1077,9 @@ class HistoryService:
                     danmu_total,
                     room_id,
                     internal_xml_paths=merged_internal,
-                    cleanup_internal_xmls=bool(merged_internal),
+                    cleanup_internal_xmls=bool(merged_internal)
+                    or (final_status == 'finished' and state.live_start_time > 0),
+                    live_start_time=state.live_start_time,
                 )
             elif isinstance(event, OfflineRevenueEvent):
                 data = event.data
@@ -990,7 +1149,7 @@ class HistoryService:
         rid = int(room_id)
         now = time.time()
         with self._state_lock:
-            state = self._ensure_active_session_locked(rid)
+            state = self._ensure_active_session_locked(rid, status='danmaku_only')
             for path in deleted_video_paths or ():
                 if path:
                     state.files.pop(normalize_source_key(path), None)
@@ -1020,6 +1179,17 @@ class HistoryService:
         if became_danmaku_only:
             self._store.update_session_status(session_id, 'danmaku_only', reset_size=True)
         return session_id
+
+    def attach_restored_danmaku_only_session(
+        self,
+        room_id: int,
+        internal_danmaku_files: Optional[List[str]] = None,
+    ) -> Optional[int]:
+        return self.mark_session_danmaku_only(
+            room_id,
+            deleted_video_paths=None,
+            internal_danmaku_files=internal_danmaku_files,
+        )
 
     def resume_skipped_session(self, room_id: int) -> Optional[int]:
         if not self._enabled:
@@ -1336,6 +1506,8 @@ class HistoryService:
         offset: int = 0,
         include_danmaku_stats: bool = True,
         live_meta: Optional[Mapping[str, Any]] = None,
+        status: Optional[str] = None,
+        q: Optional[str] = None,
     ) -> Dict[str, Any]:
         return self._store.get_streamer_history(
             room_id,
@@ -1344,6 +1516,8 @@ class HistoryService:
             offset=offset,
             include_danmaku_stats=include_danmaku_stats,
             live_meta=live_meta,
+            status=status,
+            q=q,
         )
 
     def search_streamer_audience(

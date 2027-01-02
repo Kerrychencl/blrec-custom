@@ -2189,5 +2189,183 @@ class TestDanmakuArchiveAndPeriodRevenueSummary(unittest.TestCase):
                 store.close()
 
 
+class TestScDurationUnitsSilverGiftAndArchiveDedup(unittest.TestCase):
+    def setUp(self) -> None:
+        _get_mods().danmaku_index.clear_danmaku_cache()
+
+    def tearDown(self) -> None:
+        _get_mods().danmaku_index.clear_danmaku_cache()
+
+    def test_sc_price_normalization_uses_duration_and_silver_lantern_is_free(self) -> None:
+        di = _get_mods().danmaku_index
+
+        # Genuine ¥1000 (3600s) and ¥2000 (7200s) SCs must NOT be divided by 1000
+        self.assertAlmostEqual(di._normalize_sc_yuan(1000.0, 3600.0), 1000.0, places=2)
+        self.assertAlmostEqual(di._normalize_sc_yuan(2000.0, 7200.0), 2000.0, places=2)
+        # Legacy gold-seed small SC (2000 for 5s = ¥2) and normal SC (30000 for 60s = ¥30)
+        self.assertAlmostEqual(di._normalize_sc_yuan(2000.0, 5.0), 2.0, places=2)
+        self.assertAlmostEqual(di._normalize_sc_yuan(30000.0, 60.0), 30.0, places=2)
+
+        xml_content = """<?xml version="1.0" encoding="UTF-8"?>
+<i>
+  <sc ts="10.0" uid="101" user="大佬A" price="1000" time="3600">一千元醒目留言</sc>
+  <sc ts="20.0" uid="102" user="大佬B" price="2000" time="7200">兩千元醒目留言</sc>
+  <sc ts="30.0" uid="103" user="舊版鋼鏰" price="2000" time="5">兩元小SC</sc>
+  <sc ts="40.0" uid="104" user="舊版SC" price="30000" time="60">三十元舊SC</sc>
+  <gift ts="50.0" uid="201" user="銀燈牌" giftname="粉丝团灯牌" giftcount="3" cointype="银瓜子" price="1000" />
+  <gift ts="51.0" uid="202" user="金燈牌" giftname="粉丝团灯牌" giftcount="2" cointype="金瓜子" price="100" />
+</i>
+"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            xml_path = os.path.join(tmpdir, 'units.xml')
+            with open(xml_path, 'wt', encoding='utf-8') as fh:
+                fh.write(xml_content)
+
+            summary = di.summarize_danmaku_xml(xml_path)
+            self.assertIsNotNone(summary)
+            self.assertEqual(summary.sc_count, 4)
+            self.assertAlmostEqual(summary.sc_revenue_yuan, 3032.0, places=2)
+            # Only gold lantern (2 * 100 / 1000 = 0.2) counts; silver 1000 is free
+            self.assertAlmostEqual(summary.gift_revenue_yuan, 0.2, places=2)
+            self.assertAlmostEqual(summary.total_revenue_yuan, 3032.2, places=2)
+
+            m_small = di.search_danmaku_xml_audience(xml_path, '舊版鋼鏰')
+            self.assertEqual(len(m_small), 1)
+            self.assertEqual(m_small[0].extra, '¥2 · 5s')
+
+            m_big = di.search_danmaku_xml_audience(xml_path, '大佬A')
+            self.assertEqual(len(m_big), 1)
+            self.assertEqual(m_big[0].extra, '¥1000 · 3600s')
+
+            m_silver = di.search_danmaku_xml_audience(xml_path, '銀燈牌')
+            self.assertEqual(len(m_silver), 1)
+            self.assertEqual(m_silver[0].extra, '免費')
+
+        # Embedded XML XSLT style must inspect coin type so silver 1000 is not shown as ¥1
+        style = _get_mods().DanmakuWriter._XML_STYLE
+        self.assertIn('data-coin', style)
+        self.assertIn('data-rp', style)
+        self.assertIn('免費（銀瓜子）', style)
+
+    def test_archive_and_summarize_dedup_identical_content_and_prune_stale_segments(self) -> None:
+        import shutil
+        di = _get_mods().danmaku_index
+        xml_a = """<?xml version="1.0" encoding="UTF-8"?>
+<i>
+  <d p="1.0,1,25,16777215,1700000001000,0,10,1" uid="10" user="A">第一段</d>
+  <sc ts="5.0" uid="11" user="SC1" price="1000" time="3600">一千元</sc>
+</i>
+"""
+        xml_b = """<?xml version="1.0" encoding="UTF-8"?>
+<i>
+  <d p="2.0,1,25,16777215,1700000002000,0,12,2" uid="12" user="B">第二段</d>
+  <sc ts="6.0" uid="13" user="SC2" price="50" time="120">五十元</sc>
+</i>
+"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            p1 = os.path.join(tmpdir, 'seg_a.xml')
+            p1_copy = os.path.join(tmpdir, 'seg_a_dup.xml')
+            p2 = os.path.join(tmpdir, 'seg_b.xml')
+            arch_dir = os.path.join(tmpdir, 'archive')
+
+            for p, content in ((p1, xml_a), (p1_copy, xml_a), (p2, xml_b)):
+                with open(p, 'wt', encoding='utf-8') as fh:
+                    fh.write(content)
+
+            # 1. Archiving duplicate sources must only write 2 distinct .xml.gz files
+            archived = di.archive_session_danmaku_xmls(
+                [p1, p1_copy, p2],
+                archive_dir=arch_dir,
+                room_id=999,
+                session_id=42,
+                force=True,
+            )
+            self.assertEqual(len(archived), 2)
+
+            # 2. Simulate stale leftover session_42_2.xml.gz duplicating seg 0 on disk
+            room_arch = os.path.join(arch_dir, '999')
+            stale_dup = os.path.join(room_arch, 'session_42_2.xml.gz')
+            shutil.copy2(archived[0], stale_dup)
+
+            # summarize_danmaku_xmls must deduplicate identical .xml.gz content on read
+            agg, readable = di.summarize_danmaku_xmls([archived[0], archived[1], stale_dup])
+            self.assertIsNotNone(agg)
+            self.assertEqual(readable, 2)
+            self.assertEqual(agg.danmu_count, 2)
+            self.assertEqual(agg.sc_count, 2)
+            self.assertAlmostEqual(agg.sc_revenue_yuan, 1050.0, places=2)
+
+            # 3. force=True re-archiving with 1 source must prune stale duplicate session_42_2
+            #    while preserving distinct historical segment session_42_1 (no data loss)
+            archived2 = di.archive_session_danmaku_xmls(
+                [p1],
+                archive_dir=arch_dir,
+                room_id=999,
+                session_id=42,
+                force=True,
+            )
+            self.assertEqual(len(archived2), 1)
+            remaining = sorted(os.listdir(room_arch))
+            self.assertEqual(remaining, ['session_42_0.xml.gz', 'session_42_1.xml.gz'])
+
+            # 4. Audience search must also deduplicate identical archive files
+            db_path = os.path.join(tmpdir, 'history.db')
+            store = _get_mods().HistoryStore(db_path, flush_window_sec=0.05)
+            try:
+                now_ts = time.time() - 60.0
+                sid = store.start_session(
+                    room_id=999,
+                    user_name='測試主播',
+                    title='重複檔觀眾反查',
+                    started_at=now_ts,
+                )
+                store.finish_session(sid, status='finished', ended_at=now_ts + 60.0, duration_sec=60.0)
+                self.assertTrue(store.flush(timeout=5.0))
+
+                # Place 2 identical .xml.gz archives for this session
+                s_arch_dir = os.path.join(store.danmaku_archive_dir, '999')
+                os.makedirs(s_arch_dir, exist_ok=True)
+                shutil.copy2(archived[0], os.path.join(s_arch_dir, f'session_{sid}_0.xml.gz'))
+                shutil.copy2(archived[0], os.path.join(s_arch_dir, f'session_{sid}_1.xml.gz'))
+
+                aud = store.search_streamer_audience(999, query='SC1')
+                self.assertEqual(aud['total_messages'], 1)
+                self.assertEqual(len(aud['sessions'][0]['messages']), 1)
+
+                # 5. HistoryService._persist_session_danmaku_stats must still clean up
+                #    temp internal XMLs when duplicate content reduces archived count
+                sid2 = store.start_session(
+                    room_id=999,
+                    user_name='測試主播',
+                    title='暫存去重清理',
+                    started_at=now_ts + 120.0,
+                )
+                store.finish_session(sid2, status='danmaku_only', ended_at=now_ts + 180.0, duration_sec=60.0)
+                self.assertTrue(store.flush(timeout=5.0))
+
+                tmp_int_1 = os.path.join(s_arch_dir, 'tmp_live_1_seg0.xml')
+                tmp_int_2 = os.path.join(s_arch_dir, 'tmp_live_1_seg1.xml')
+                with open(tmp_int_1, 'wt', encoding='utf-8') as fh:
+                    fh.write(xml_a)
+                with open(tmp_int_2, 'wt', encoding='utf-8') as fh:
+                    fh.write(xml_a)
+
+                svc = _get_mods().HistoryService(store, task_manager=None, enabled=True)
+                svc._persist_session_danmaku_stats(
+                    sid2,
+                    [],
+                    room_id=999,
+                    internal_xml_paths=[tmp_int_1, tmp_int_2],
+                    cleanup_internal_xmls=True,
+                )
+                self.assertTrue(store.flush(timeout=5.0))
+                self.assertFalse(os.path.exists(tmp_int_1))
+                self.assertFalse(os.path.exists(tmp_int_2))
+                self.assertTrue(os.path.isfile(os.path.join(s_arch_dir, f'session_{sid2}_0.xml.gz')))
+                self.assertFalse(os.path.exists(os.path.join(s_arch_dir, f'session_{sid2}_1.xml.gz')))
+            finally:
+                store.close()
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
