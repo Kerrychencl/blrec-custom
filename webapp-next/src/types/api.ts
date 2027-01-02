@@ -747,12 +747,14 @@ export interface StreamerHistorySummary {
   recording_count: number;
   danmaku_only_count?: number;
   total_duration_sec: number;
+  total_live_duration_sec?: number;
   total_bytes: number;
   total_danmu: number;
   avg_interacting_users: number | null;
   total_unique_interacting_users: number | null;
   sessions_with_danmaku_xml: number;
   active_days_365: number;
+  live_days_365?: number;
   total_revenue_yuan?: number;
   gift_revenue_yuan?: number;
   sc_revenue_yuan?: number;
@@ -784,23 +786,11 @@ export interface StreamerHistorySummary {
   offline_gift_revenue_yuan?: number;
 }
 
-export interface OfflineRevenueEvent {
-  id: number;
-  event_ts: number;
-  kind: 'guard' | 'sc' | 'gift';
-  uid: string;
-  sender_name: string;
-  title: string;
-  guard_level: number;
-  guard_months: number;
-  count: number;
-  revenue_yuan: number;
-}
-
 export interface StreamerCalendarDay {
   date: string;
   session_count: number;
   duration_sec: number;
+  live_duration_sec?: number;
   danmu_count: number;
   danmaku_only_count?: number;
   danmaku_only_duration_sec?: number;
@@ -827,7 +817,6 @@ export interface StreamerHistoryResponse {
   summary: StreamerHistorySummary;
   calendar: StreamerCalendarDay[];
   sessions: StreamerHistorySession[];
-  offline_revenue_events?: OfflineRevenueEvent[];
   total: number;
   limit: number;
   offset: number;

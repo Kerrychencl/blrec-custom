@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -28,6 +28,10 @@ import type {
 } from '../../types/api';
 import { Modal } from '../Modal';
 import { normalizePathKey, stripPathQuotes } from './historyHelpers';
+import {
+  getBackgroundJobStatusStyle,
+  useBackgroundJobPolling,
+} from './useBackgroundJobPolling';
 
 const STORAGE_SCAN_DIR = 'blrec_manual_merge_scan_dir';
 
@@ -36,19 +40,6 @@ interface ManualMergeModalProps {
   onClose: () => void;
   initialPaths?: string[];
   onJobCompleted?: () => void;
-}
-
-function getMergeJobStatusStyle(status: ManualMergeJob['status']) {
-  switch (status) {
-    case 'completed':
-      return { label: '已完成', bg: 'var(--ok-soft)', color: 'var(--ok)' };
-    case 'running':
-      return { label: '合併中', bg: 'var(--warn-soft)', color: 'var(--warn)' };
-    case 'queued':
-      return { label: '排隊中', bg: 'var(--accent-soft)', color: 'var(--accent)' };
-    case 'failed':
-      return { label: '失敗', bg: 'var(--danger-soft)', color: 'var(--danger)' };
-  }
 }
 
 export function ManualMergeModal({
@@ -85,59 +76,14 @@ export function ManualMergeModal({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
 
-  const [jobs, setJobs] = useState<ManualMergeJob[]>([]);
-  const [jobsLoading, setJobsLoading] = useState(false);
-
-  const prevJobStatusRef = useRef<Map<string, ManualMergeJob['status']>>(new Map());
-  const onJobCompletedRef = useRef(onJobCompleted);
-  const notifyRef = useRef(notify);
-  onJobCompletedRef.current = onJobCompleted;
-  notifyRef.current = notify;
-
-  const loadJobs = useCallback(async (silent = false) => {
-    if (!silent) setJobsLoading(true);
-    try {
-      const res = await api.getManualMergeJobs();
-      const nextJobs = res.items ?? [];
-
-      let anyCompleted = false;
-      const prevMap = prevJobStatusRef.current;
-      if (prevMap.size > 0) {
-        for (const job of nextJobs) {
-          const prevStatus = prevMap.get(job.job_id);
-          if (prevStatus && (prevStatus === 'queued' || prevStatus === 'running')) {
-            if (job.status === 'completed') {
-              anyCompleted = true;
-              notifyRef.current(
-                `合併完成：${basename(job.output_path)}`,
-                'success'
-              );
-            } else if (job.status === 'failed') {
-              notifyRef.current(
-                `合併失敗：${job.error || '未知錯誤'}`,
-                'error'
-              );
-            }
-          }
-        }
-      }
-
-      const nextMap = new Map<string, ManualMergeJob['status']>();
-      for (const job of nextJobs) {
-        nextMap.set(job.job_id, job.status);
-      }
-      prevJobStatusRef.current = nextMap;
-      setJobs(nextJobs);
-
-      if (anyCompleted) {
-        onJobCompletedRef.current?.();
-      }
-    } catch {
-      // keep existing jobs on transient polling error
-    } finally {
-      if (!silent) setJobsLoading(false);
-    }
-  }, []);
+  const { jobs, jobsLoading, loadJobs, trackSubmittedJob } =
+    useBackgroundJobPolling<ManualMergeJob>({
+      open,
+      fetchJobs: async () => (await api.getManualMergeJobs()).items ?? [],
+      formatCompletedMessage: (job) => `合併完成：${basename(job.output_path)}`,
+      formatFailedMessage: (job) => `合併失敗：${job.error || '未知錯誤'}`,
+      onAnyCompleted: onJobCompleted,
+    });
 
   const runProbe = useCallback(
     async (paths: string[], outDir: string, outName: string) => {
@@ -169,11 +115,9 @@ export function ManualMergeModal({
 
   useEffect(() => {
     if (!open) return;
-    prevJobStatusRef.current = new Map();
     setScanError('');
     setProbeError('');
     setSubmitError('');
-    void loadJobs(false);
 
     if (initialPaths && initialPaths.length > 0) {
       const cleaned = initialPaths
@@ -194,21 +138,7 @@ export function ManualMergeModal({
       setProbeError('');
       setSubmitError('');
     }
-  }, [open, initialPaths, loadJobs, runProbe]);
-
-  const hasActiveJobs = jobs.some(
-    (j) => j.status === 'queued' || j.status === 'running'
-  );
-
-  useEffect(() => {
-    if (!open || !hasActiveJobs) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void loadJobs(true);
-      }
-    }, 1200);
-    return () => window.clearInterval(timer);
-  }, [open, hasActiveJobs, loadJobs]);
+  }, [open, initialPaths, runProbe]);
 
   const handleScan = async () => {
     const cleaned = stripPathQuotes(scanDir);
@@ -314,8 +244,7 @@ export function ManualMergeModal({
         merge_danmaku: mergeDanmaku,
         overwrite,
       });
-      prevJobStatusRef.current.set(job.job_id, job.status);
-      setJobs((prev) => [job, ...prev.filter((j) => j.job_id !== job.job_id)]);
+      trackSubmittedJob(job);
       notify(`已建立無損合併任務：${basename(job.output_path)}`, 'info');
     } catch (err) {
       const msg = err instanceof Error ? err.message : '建立合併任務失敗';
@@ -1002,7 +931,7 @@ export function ManualMergeModal({
               }}
             >
               {jobs.map((job) => {
-                const st = getMergeJobStatusStyle(job.status);
+                const st = getBackgroundJobStatusStyle(job.status, '合併中');
                 const pct = Math.max(
                   0,
                   Math.min(100, Math.round((job.progress || 0) * 100))

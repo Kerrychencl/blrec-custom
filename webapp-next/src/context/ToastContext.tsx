@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, AlertTriangle, XCircle, Info, X } from 'lucide-react';
 
 export type ToastKind = 'success' | 'error' | 'warning' | 'info';
@@ -18,17 +18,47 @@ let nextId = 1;
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
+  const timersRef = useRef<Map<number, number>>(new Map());
 
   const dismiss = useCallback((id: number) => {
+    const timerId = timersRef.current.get(id);
+    if (timerId !== undefined) {
+      window.clearTimeout(timerId);
+      timersRef.current.delete(id);
+    }
     setItems((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
   const notify = useCallback((message: string, kind: ToastKind = 'info') => {
     const id = nextId++;
-    setItems((prev) => [...prev.slice(-4), { id, kind, message }]);
-    window.setTimeout(() => {
+    setItems((prev) => {
+      const next = [...prev, { id, kind, message }];
+      if (next.length > 5) {
+        const evicted = next.slice(0, next.length - 5);
+        for (const old of evicted) {
+          const oldTimer = timersRef.current.get(old.id);
+          if (oldTimer !== undefined) {
+            window.clearTimeout(oldTimer);
+            timersRef.current.delete(old.id);
+          }
+        }
+        return next.slice(-5);
+      }
+      return next;
+    });
+    const timerId = window.setTimeout(() => {
+      timersRef.current.delete(id);
       setItems((prev) => prev.filter((item) => item.id !== id));
     }, kind === 'error' ? 5500 : 3500);
+    timersRef.current.set(id, timerId);
+  }, []);
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+      timers.clear();
+    };
   }, []);
 
   return (

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { FileVideo, Layers } from 'lucide-react';
 import { api } from '../api/client';
@@ -61,6 +61,10 @@ export function HistoryPage() {
     undefined
   );
 
+  const sessionsReqSeqRef = useRef(0);
+  const metricsReqSeqRef = useRef(0);
+  const detailReqSeqRef = useRef(0);
+
   // Redirect legacy /history?room=<roomId> directly to the unified streamer history page
   useEffect(() => {
     if (legacyRoomId > 0) {
@@ -70,6 +74,7 @@ export function HistoryPage() {
 
   const loadSessions = useCallback(async () => {
     if (legacyRoomId > 0) return;
+    const seq = ++sessionsReqSeqRef.current;
     setSessionsLoading(true);
     try {
       const res = await api.getHistorySessions({
@@ -78,16 +83,21 @@ export function HistoryPage() {
         limit: PAGE_SIZE,
         offset: page * PAGE_SIZE,
       });
+      if (seq !== sessionsReqSeqRef.current) return;
       setSessionsData(res);
     } catch (err) {
+      if (seq !== sessionsReqSeqRef.current) return;
       notify(err instanceof Error ? err.message : '載入錄製歷史失敗', 'error');
     } finally {
-      setSessionsLoading(false);
+      if (seq === sessionsReqSeqRef.current) {
+        setSessionsLoading(false);
+      }
     }
   }, [legacyRoomId, statusFilter, daysFilter, page, notify]);
 
   const loadMetrics = useCallback(async () => {
     if (legacyRoomId > 0) return;
+    const seq = ++metricsReqSeqRef.current;
     setMetricsLoading(true);
     try {
       const res = await api.getHistoryMetrics({
@@ -95,24 +105,33 @@ export function HistoryPage() {
         hours: rangeHours,
         max_points: 240,
       });
+      if (seq !== metricsReqSeqRef.current) return;
       setMetricsData(res);
     } catch (err) {
+      if (seq !== metricsReqSeqRef.current) return;
       notify(err instanceof Error ? err.message : '載入速率趨勢失敗', 'error');
     } finally {
-      setMetricsLoading(false);
+      if (seq === metricsReqSeqRef.current) {
+        setMetricsLoading(false);
+      }
     }
   }, [legacyRoomId, rangeHours, notify]);
 
   const loadSessionDetail = useCallback(
     async (sessionId: number) => {
+      const seq = ++detailReqSeqRef.current;
       setDetailLoading(true);
       try {
         const detail = await api.getHistorySessionDetail(sessionId, 240);
+        if (seq !== detailReqSeqRef.current) return;
         setSessionDetail(detail);
       } catch (err) {
+        if (seq !== detailReqSeqRef.current) return;
         notify(err instanceof Error ? err.message : '載入場次明細失敗', 'error');
       } finally {
-        setDetailLoading(false);
+        if (seq === detailReqSeqRef.current) {
+          setDetailLoading(false);
+        }
       }
     },
     [notify]
@@ -168,6 +187,8 @@ export function HistoryPage() {
   };
 
   const handleBackToOverview = () => {
+    detailReqSeqRef.current += 1;
+    setDetailLoading(false);
     setSelectedSessionId(null);
     setSessionDetail(null);
   };

@@ -738,7 +738,7 @@ export function AboutPage() {
                   </div>
                 </div>
 
-                {updateStatus.release_url && (
+                {updateStatus.release_url && /^https?:\/\//i.test(updateStatus.release_url) && (
                   <a
                     href={updateStatus.release_url}
                     target="_blank"

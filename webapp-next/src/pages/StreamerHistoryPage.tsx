@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
-  Coins,
   ExternalLink,
   FileVideo,
   Layers,
@@ -27,10 +26,10 @@ import { StreamerCalendarHeatmap } from '../components/history/StreamerCalendarH
 import { StreamerSessionsList } from '../components/history/StreamerSessionsList';
 import { useLiveMonitor } from '../context/LiveMonitorContext';
 import { useToast } from '../context/ToastContext';
-import { basename, formatBytes, formatLiveStatus, formatTimestamp } from '../lib/format';
+import { basename, formatBytes, formatLiveStatus } from '../lib/format';
 import type {
   HistoryRoomOption,
-  OfflineRevenueEvent,
+  HistorySessionStatus,
   PostprocessFailedItem,
   StreamerHistoryResponse,
 } from '../types/api';
@@ -72,8 +71,20 @@ export function StreamerHistoryPage() {
   );
 
   const [daysFilter, setDaysFilter] = useState<number | undefined>(30);
-  const [page, setPage] = useState(0);
-  const [activeTab, setActiveTab] = useState<'sessions' | 'audience' | 'offline'>('sessions');
+  const [roomQueryState, setRoomQueryState] = useState<{
+    roomId: number;
+    page: number;
+    statusFilter: '' | HistorySessionStatus;
+    searchQuery: string;
+    debouncedQuery: string;
+  }>({
+    roomId,
+    page: 0,
+    statusFilter: '',
+    searchQuery: '',
+    debouncedQuery: '',
+  });
+  const [activeTab, setActiveTab] = useState<'sessions' | 'audience'>('sessions');
   const [data, setData] = useState<StreamerHistoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -86,11 +97,43 @@ export function StreamerHistoryPage() {
     undefined
   );
 
-  // Reset pagination when roomId changes
+  const historyReqSeqRef = useRef(0);
+  const failedReqSeqRef = useRef(0);
+
+  const isSameRoom = roomQueryState.roomId === roomId;
+  const page = isSameRoom ? roomQueryState.page : 0;
+  const statusFilter = isSameRoom ? roomQueryState.statusFilter : '';
+  const searchQuery = isSameRoom ? roomQueryState.searchQuery : '';
+  const debouncedQuery = isSameRoom ? roomQueryState.debouncedQuery : '';
+
+  // Sync per-room pagination and filters when roomId changes
   useEffect(() => {
-    setPage(0);
+    setRoomQueryState({
+      roomId,
+      page: 0,
+      statusFilter: '',
+      searchQuery: '',
+      debouncedQuery: '',
+    });
     setActiveTab('sessions');
   }, [roomId]);
+
+  // Debounce title search query before sending backend request
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed === debouncedQuery) return;
+    const timer = window.setTimeout(() => {
+      setRoomQueryState((prev) => {
+        if (prev.roomId !== roomId) return prev;
+        return {
+          ...prev,
+          debouncedQuery: trimmed,
+          page: 0,
+        };
+      });
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, debouncedQuery, roomId]);
 
   // Load known history rooms once for the unified streamer switcher dropdown
   useEffect(() => {
@@ -109,9 +152,14 @@ export function StreamerHistoryPage() {
   }, []);
 
   const loadFailedPostprocess = useCallback(async () => {
-    if (roomId <= 0) return;
+    const seq = ++failedReqSeqRef.current;
+    if (roomId <= 0) {
+      setFailedItems([]);
+      return;
+    }
     try {
       const res = await api.getFailedPostprocessTasks(roomId);
+      if (seq !== failedReqSeqRef.current) return;
       setFailedItems(res);
     } catch {
       // ignore transient error
@@ -119,6 +167,7 @@ export function StreamerHistoryPage() {
   }, [roomId]);
 
   const loadStreamerHistory = useCallback(async () => {
+    const seq = ++historyReqSeqRef.current;
     if (roomId <= 0) {
       setLoading(false);
       setError('無效的房間編號');
@@ -129,19 +178,25 @@ export function StreamerHistoryPage() {
     try {
       const res = await api.getStreamerHistory(roomId, {
         days: daysFilter,
+        status: statusFilter || undefined,
+        q: debouncedQuery || undefined,
         limit: STREAMER_PAGE_SIZE,
         offset: page * STREAMER_PAGE_SIZE,
         include_danmaku_stats: true,
       });
+      if (seq !== historyReqSeqRef.current) return;
       setData(res);
     } catch (err) {
+      if (seq !== historyReqSeqRef.current) return;
       const msg = err instanceof Error ? err.message : '載入主播歷史紀錄失敗';
       setError(msg);
       notify(msg, 'error');
     } finally {
-      setLoading(false);
+      if (seq === historyReqSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [roomId, daysFilter, page, notify]);
+  }, [roomId, daysFilter, statusFilter, debouncedQuery, page, notify]);
 
   useEffect(() => {
     void loadStreamerHistory();
@@ -200,9 +255,37 @@ export function StreamerHistoryPage() {
     }));
   }, [tasks, historyRooms, roomId, data?.user_name]);
 
+  const handlePageChange = (nextPage: number) => {
+    setRoomQueryState((prev) => ({
+      ...(prev.roomId === roomId
+        ? prev
+        : { roomId, page: 0, statusFilter: '', searchQuery: '', debouncedQuery: '' }),
+      page: nextPage,
+    }));
+  };
+
+  const handleStatusFilterChange = (nextStatus: '' | HistorySessionStatus) => {
+    setRoomQueryState((prev) => ({
+      ...(prev.roomId === roomId
+        ? prev
+        : { roomId, page: 0, statusFilter: '', searchQuery: '', debouncedQuery: '' }),
+      statusFilter: nextStatus,
+      page: 0,
+    }));
+  };
+
+  const handleSearchQueryChange = (nextQuery: string) => {
+    setRoomQueryState((prev) => ({
+      ...(prev.roomId === roomId
+        ? prev
+        : { roomId, page: 0, statusFilter: '', searchQuery: '', debouncedQuery: '' }),
+      searchQuery: nextQuery,
+    }));
+  };
+
   const handleDaysChange = (nextDays: number | undefined) => {
     setDaysFilter(nextDays);
-    setPage(0);
+    handlePageChange(0);
   };
 
   const handleRefreshAll = () => {
@@ -265,8 +348,7 @@ export function StreamerHistoryPage() {
     guard_revenue_yuan: 0,
     revenue_session_count: 0,
   };
-  const offlineEvents: OfflineRevenueEvent[] = data?.offline_revenue_events ?? [];
-  const offlineEventCount = summary.offline_event_count ?? offlineEvents.length;
+  const offlineEventCount = summary.offline_event_count ?? 0;
   const revenueSessionCount = summary.revenue_session_count ?? 0;
   const hasRevenueData =
     (revenueSessionCount > 0 || offlineEventCount > 0) &&
@@ -563,7 +645,7 @@ export function StreamerHistoryPage() {
           </div>
         </div>
 
-        {/* KPI 2: 累計錄製時長 */}
+        {/* KPI 2: 累計錄製時長（附主播實際開播總時長對照） */}
         <div
           className="min-w-0 rounded-lg border p-3.5"
           style={{
@@ -581,7 +663,18 @@ export function StreamerHistoryPage() {
           >
             {formatHoursMinutes(summary.total_duration_sec)}
           </div>
-          <div className="font-mono-num mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
+          <div
+            className="font-mono-num mt-1 text-xs"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            主播開播總時長{' '}
+            {formatHoursMinutes(summary.total_live_duration_sec ?? summary.total_duration_sec)}
+          </div>
+          <div
+            className="font-mono-num mt-0.5 text-xs"
+            style={{ color: 'var(--text-muted)' }}
+            title={`近 1 年主播共開播 ${summary.live_days_365 ?? summary.active_days_365} 天（其中實際錄製 ${summary.active_days_365} 天）`}
+          >
             近 1 年活躍錄製 {summary.active_days_365} 天
           </div>
         </div>
@@ -646,14 +739,29 @@ export function StreamerHistoryPage() {
             boxShadow: 'var(--shadow-card)',
           }}
         >
-          <div className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
-            區間預估總流水
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="text-xs font-medium whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
+              區間預估總流水
+            </div>
+            {revenueSessionCount > 0 && (
+              <span
+                className="font-mono-num shrink-0 text-[11px] whitespace-nowrap"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                計入 {revenueSessionCount.toLocaleString()} 場
+              </span>
+            )}
           </div>
           <div
             className="font-mono-num mt-1 text-lg font-bold sm:text-xl"
             style={{
               color: hasRevenueData ? 'var(--text-primary)' : 'var(--text-muted)',
             }}
+            title={
+              offlineEventCount > 0
+                ? `含未開播流水 ${formatRmb(summary.offline_revenue_yuan ?? 0)}（${offlineEventCount.toLocaleString()} 筆）`
+                : undefined
+            }
           >
             {hasRevenueData ? formatRmb(summary.total_revenue_yuan) : '—'}
           </div>
@@ -693,24 +801,8 @@ export function StreamerHistoryPage() {
                           />
                         ))}
                     </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                        <span
-                          className="inline-block h-1.5 w-1.5 rounded-full"
-                          style={{ background: 'var(--ok)' }}
-                        />
-                        禮 {formatRmb(summary.gift_revenue_yuan ?? 0)}
-                      </span>
-                      <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                        <span
-                          className="inline-block h-1.5 w-1.5 rounded-full"
-                          style={{ background: 'var(--accent)' }}
-                        />
-                        SC {formatRmb(summary.sc_revenue_yuan ?? 0)}
-                      </span>
-                    </div>
                     {activeGuardTiers.length > 0 ? (
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                         <span
                           className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
                           style={{ background: 'var(--live)' }}
@@ -726,7 +818,7 @@ export function StreamerHistoryPage() {
                       </div>
                     ) : (summary.guard_revenue_yuan ?? 0) > 0 ? (
                       <div
-                        className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
+                        className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
                         title={
                           guardMultiMonth
                             ? `${guardMultiMonth.label} · ${guardMultiMonth.tooltip}`
@@ -740,14 +832,23 @@ export function StreamerHistoryPage() {
                         <span>上艦 {formatRmb(summary.guard_revenue_yuan ?? 0)}</span>
                       </div>
                     ) : null}
-                    <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      計入 {revenueSessionCount.toLocaleString()} 場
-                      {offlineEventCount > 0 && (
-                        <>
-                          {' · '}含未開播流水 {formatRmb(summary.offline_revenue_yuan ?? 0)}（
-                          {offlineEventCount.toLocaleString()} 筆）
-                        </>
-                      )}
+                    <div
+                      className={`${activeGuardTiers.length > 0 || (summary.guard_revenue_yuan ?? 0) > 0 ? 'mt-0.5' : 'mt-1.5'} flex flex-wrap items-center gap-x-2 gap-y-0.5`}
+                    >
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                        <span
+                          className="inline-block h-1.5 w-1.5 rounded-full"
+                          style={{ background: 'var(--accent)' }}
+                        />
+                        SC {formatRmb(summary.sc_revenue_yuan ?? 0)}
+                      </span>
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                        <span
+                          className="inline-block h-1.5 w-1.5 rounded-full"
+                          style={{ background: 'var(--ok)' }}
+                        />
+                        禮 {formatRmb(summary.gift_revenue_yuan ?? 0)}
+                      </span>
                     </div>
                   </>
                 );
@@ -759,15 +860,12 @@ export function StreamerHistoryPage() {
         </div>
       </section>
 
-      {/* Level 2: 52-Week Recording Calendar Heatmap (Hover tooltip ONLY) */}
-      <StreamerCalendarHeatmap
-        calendar={data?.calendar ?? []}
-        activeDays365={summary.active_days_365}
-      />
+      {/* Level 2: Monthly Live Calendar & 12-Month Linked Rail */}
+      <StreamerCalendarHeatmap calendar={data?.calendar ?? []} />
 
-      {/* Level 2b + Level 3: Primary Sessions Tab, Audience Lookup Tab & Offline Revenue Tab */}
+      {/* Level 2b + Level 3: Primary Sessions Tab & Audience Lookup Tab */}
       <section
-        aria-label="錄播場次、觀眾反查與離線流水"
+        aria-label="錄播場次與觀眾反查"
         className="rounded-lg border p-4"
         style={{
           background: 'var(--bg-surface)',
@@ -816,29 +914,6 @@ export function StreamerHistoryPage() {
             <UserSearch aria-hidden="true" className="h-4 w-4" />
             觀眾反查
           </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'offline'}
-            onClick={() => setActiveTab('offline')}
-            className="-mb-px inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3.5 py-2 text-sm font-semibold transition-colors sm:min-h-0"
-            style={{
-              borderBottomColor: activeTab === 'offline' ? 'var(--accent-strong)' : 'transparent',
-              color: activeTab === 'offline' ? 'var(--text-primary)' : 'var(--text-secondary)',
-            }}
-          >
-            <Coins aria-hidden="true" className="h-4 w-4" />
-            離線流水
-            {offlineEventCount > 0 && (
-              <span
-                className="font-mono-num rounded-full px-1.5 py-0.5 text-[11px]"
-                style={{ background: 'var(--info-soft)', color: 'var(--info)' }}
-              >
-                {offlineEventCount.toLocaleString()}
-              </span>
-            )}
-          </button>
         </div>
 
         {activeTab === 'sessions' ? (
@@ -849,7 +924,11 @@ export function StreamerHistoryPage() {
             page={page}
             pageSize={STREAMER_PAGE_SIZE}
             loading={loading}
-            onPageChange={setPage}
+            statusFilter={statusFilter}
+            onStatusFilterChange={handleStatusFilterChange}
+            searchQuery={searchQuery}
+            onSearchQueryChange={handleSearchQueryChange}
+            onPageChange={handlePageChange}
             failedByFileKey={failedByFileKey}
             retryingKeys={retryingKeys}
             onRetryFile={handleRetryFile}
@@ -858,113 +937,8 @@ export function StreamerHistoryPage() {
               setManualMergeOpen(true);
             }}
           />
-        ) : activeTab === 'audience' ? (
-          <StreamerAudiencePanel key={roomId} roomId={roomId} streamerName={displayName} />
         ) : (
-          <div className="space-y-3">
-            {offlineEvents.length === 0 ? (
-              <div
-                className="rounded-lg border px-4 py-8 text-center text-xs leading-relaxed"
-                style={{
-                  background: 'var(--bg-subtle)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-muted)',
-                }}
-              >
-                <p className="m-0 font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  此時間區間內無未開播離線流水紀錄
-                </p>
-                <p className="mt-1 mb-0">
-                  主播未開播期間（含開播前暖場或下播後）若監控連線收到上艦、SC 或付費禮物，將自動記錄於此並納入上方總流水統計。
-                </p>
-              </div>
-            ) : (
-              <div
-                className="overflow-hidden rounded-lg border"
-                style={{ borderColor: 'var(--border-subtle)' }}
-              >
-                <ul
-                  className="m-0 divide-y p-0 list-none"
-                  style={{ borderColor: 'var(--border-subtle)' }}
-                >
-                  {offlineEvents.map((ev) => {
-                    const badge =
-                      ev.kind === 'guard'
-                        ? ev.guard_level === 1
-                          ? { label: '總督', bg: 'var(--danger-soft)', color: 'var(--danger)' }
-                          : ev.guard_level === 2
-                            ? { label: '提督', bg: 'var(--warn-soft)', color: 'var(--warn)' }
-                            : { label: '艦長', bg: 'var(--live-soft)', color: 'var(--live)' }
-                        : ev.kind === 'sc'
-                          ? { label: 'SC', bg: 'var(--info-soft)', color: 'var(--info)' }
-                          : { label: '禮物', bg: 'var(--bg-subtle)', color: 'var(--text-secondary)' };
-
-                    const detailParts: string[] = [];
-                    if (ev.title) detailParts.push(ev.title);
-                    if (ev.kind === 'guard' && ev.guard_months > 0) {
-                      detailParts.push(`${ev.guard_months} 個月`);
-                    }
-                    if (ev.kind !== 'guard' && ev.count > 1) {
-                      detailParts.push(`× ${ev.count}`);
-                    }
-
-                    return (
-                      <li
-                        key={ev.id}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
-                        style={{ borderColor: 'var(--border-subtle)' }}
-                      >
-                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1">
-                          <span
-                            className="font-mono-num shrink-0"
-                            style={{ color: 'var(--text-muted)' }}
-                          >
-                            {formatTimestamp(ev.event_ts)}
-                          </span>
-                          <span
-                            className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold"
-                            style={{ background: badge.bg, color: badge.color }}
-                          >
-                            {badge.label}
-                          </span>
-                          <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                            {ev.sender_name || '匿名'}
-                          </span>
-                          {ev.uid && (
-                            <a
-                              href={`https://space.bilibili.com/${ev.uid}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="font-mono-num inline-flex items-center gap-0.5 no-underline hover:underline"
-                              style={{ color: 'var(--accent)' }}
-                              title="前往 Bilibili 個人空間"
-                            >
-                              ({ev.uid})
-                              <ExternalLink aria-hidden="true" className="h-3 w-3" />
-                            </a>
-                          )}
-                          {detailParts.length > 0 && (
-                            <span
-                              className="min-w-0 break-words"
-                              style={{ color: 'var(--text-secondary)' }}
-                            >
-                              {detailParts.join(' · ')}
-                            </span>
-                          )}
-                        </div>
-                        <span
-                          className="font-mono-num shrink-0 font-semibold"
-                          style={{ color: 'var(--text-primary)' }}
-                        >
-                          {formatRmb(ev.revenue_yuan)}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            )}
-          </div>
+          <StreamerAudiencePanel key={roomId} roomId={roomId} streamerName={displayName} />
         )}
       </section>
 

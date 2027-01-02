@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
@@ -8,6 +8,7 @@ import {
   Layers,
   Loader2,
   MessageSquareText,
+  PenLine,
   RotateCcw,
   Search,
   Users,
@@ -31,6 +32,7 @@ import type {
   StreamerHistorySession,
 } from '../../types/api';
 import {
+  formatCompactAmount,
   formatGuardCountDetail,
   formatGuardCountSummary,
   formatRevenueBreakdown,
@@ -54,6 +56,10 @@ interface StreamerSessionsListProps {
   page: number;
   pageSize: number;
   loading: boolean;
+  statusFilter: '' | HistorySessionStatus;
+  onStatusFilterChange: (nextStatus: '' | HistorySessionStatus) => void;
+  searchQuery: string;
+  onSearchQueryChange: (nextQuery: string) => void;
   onPageChange: (nextPage: number) => void;
   failedByFileKey: Map<string, PostprocessFailedItem>;
   retryingKeys: Set<string>;
@@ -78,15 +84,6 @@ function formatWallTime(epochSeconds: number): string {
 const SESSION_ROW_GRID_CLASS =
   'xl:grid-cols-[128px_minmax(0,1fr)_88px_112px_188px_208px_24px] xl:gap-4';
 
-function formatCompactAmount(yuan: number): string {
-  if (!Number.isFinite(yuan) || yuan <= 0) return '0';
-  const rounded = Math.round(yuan * 100) / 100;
-  if (rounded >= 100) {
-    return Math.round(rounded).toLocaleString('en-US', { maximumFractionDigits: 0 });
-  }
-  return rounded.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-}
-
 function inferFileKind(path: string): { kind: 'video' | 'danmaku' | 'cover'; label: string } {
   const lower = path.toLowerCase();
   if (lower.endsWith('.xml') || lower.endsWith('.jsonl') || lower.endsWith('.ass')) {
@@ -109,14 +106,16 @@ export function StreamerSessionsList({
   page,
   pageSize,
   loading,
+  statusFilter,
+  onStatusFilterChange,
+  searchQuery,
+  onSearchQueryChange,
   onPageChange,
   failedByFileKey,
   retryingKeys,
   onRetryFile,
   onMergeSessionFiles,
 }: StreamerSessionsListProps) {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'' | HistorySessionStatus>('');
   const [expandedIds, setExpandedIds] = useState<Set<number>>(() => new Set());
   const [detailCache, setDetailCache] = useState<Record<number, HistorySessionDetail>>({});
   const [loadingDetails, setLoadingDetails] = useState<Set<number>>(() => new Set());
@@ -171,27 +170,10 @@ export function StreamerSessionsList({
     }
   };
 
-  const filteredSessions = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return sessions.filter((s) => {
-      if (statusFilter) {
-        if (statusFilter === 'interrupted') {
-          if (!s.is_interrupted && s.status !== 'interrupted') return false;
-        } else if (s.status !== statusFilter) {
-          return false;
-        }
-      }
-      if (!q) return true;
-      const allTitles = [s.title, ...(s.title_history ?? []).map((t) => t.title)]
-        .join('\n')
-        .toLowerCase();
-      return allTitles.includes(q);
-    });
-  }, [sessions, searchQuery, statusFilter]);
-
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const rangeStart = total === 0 ? 0 : page * pageSize + 1;
   const rangeEnd = Math.min(total, (page + 1) * pageSize);
+  const hasActiveFilter = Boolean(searchQuery.trim() || statusFilter);
 
   return (
     <div className="space-y-3">
@@ -207,8 +189,8 @@ export function StreamerSessionsList({
             <input
               type="search"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜尋本頁標題（含中途改過的標題）..."
+              onChange={(e) => onSearchQueryChange(e.target.value)}
+              placeholder="搜尋場次標題（含中途改過的標題）..."
               aria-label="搜尋場次標題"
               className="min-h-[38px] w-full max-w-full rounded-md border pr-2.5 pl-8 text-xs sm:h-8 sm:min-h-0 sm:w-64"
               style={{
@@ -235,7 +217,7 @@ export function StreamerSessionsList({
                 <button
                   key={opt.value || 'all'}
                   type="button"
-                  onClick={() => setStatusFilter(opt.value)}
+                  onClick={() => onStatusFilterChange(opt.value)}
                   className="h-7 rounded px-2 text-xs font-medium transition-colors"
                   style={{
                     background: active
@@ -258,7 +240,7 @@ export function StreamerSessionsList({
         </div>
 
         <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-          顯示 {filteredSessions.length} / {sessions.length} 場（點擊任一場次展開詳情）
+          本頁 {sessions.length} 場 / 共 {total} 場（點擊任一場次展開詳情）
         </span>
       </div>
 
@@ -271,14 +253,14 @@ export function StreamerSessionsList({
           <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
           正在載入場次清單...
         </div>
-      ) : filteredSessions.length === 0 ? (
+      ) : sessions.length === 0 ? (
         <div
           className="rounded-lg border py-12 text-center text-sm"
           style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
         >
-          {sessions.length === 0
-            ? '此時間範圍內尚無錄播場次紀錄。'
-            : '沒有符合搜尋或篩選條件的場次。'}
+          {hasActiveFilter
+            ? '沒有符合搜尋或篩選條件的場次。'
+            : '此時間範圍內尚無錄播場次紀錄。'}
         </div>
       ) : (
         <div className="space-y-2">
@@ -297,7 +279,7 @@ export function StreamerSessionsList({
             <div />
           </div>
 
-          {filteredSessions.map((session) => {
+          {sessions.map((session) => {
             const isOpen = expandedIds.has(session.id);
             const detail = detailCache[session.id];
             const isDetailLoading = loadingDetails.has(session.id);
@@ -433,14 +415,15 @@ export function StreamerSessionsList({
 
                       {titleChanges > 0 && (
                         <span
-                          className="rounded border px-1.5 py-0.5 text-[11px] font-medium"
+                          className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium"
                           style={{
-                            background: 'var(--bg-subtle)',
-                            borderColor: 'var(--border-subtle)',
-                            color: 'var(--text-secondary)',
+                            background: 'var(--tag-title-soft)',
+                            borderColor: 'var(--tag-title-border)',
+                            color: 'var(--tag-title)',
                           }}
                           title={titleHistory.map((t) => t.title).join(' → ')}
                         >
+                          <PenLine aria-hidden="true" className="h-3 w-3 shrink-0" />
                           改過 {titleChanges} 次標題
                         </span>
                       )}

@@ -44,7 +44,6 @@ interface LiveMonitorContextValue {
   refreshAlerts: () => Promise<void>;
   markAllAlertsRead: () => void;
   clearAllAlerts: () => void;
-  clearExceptionAlerts: () => void;
 }
 
 const SEEN_ALERTS_KEY = 'blrec_seen_alerts_v1';
@@ -111,6 +110,8 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
   const mountedRef = useRef(true);
   const tasksInFlightRef = useRef(false);
+  const appStatusInFlightRef = useRef(false);
+  const alertsInFlightRef = useRef(false);
   const resetTaskPollRef = useRef<(() => void) | null>(null);
   const authBlockedKeyRef = useRef<string | null>(null);
   const wsReconnectHandlersRef = useRef<Set<() => void>>(new Set());
@@ -163,6 +164,8 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
   }, [markAuthBlocked, triggerWsReconnect]);
 
   const refreshAppStatus = useCallback(async () => {
+    if (appStatusInFlightRef.current) return;
+    appStatusInFlightRef.current = true;
     const attemptedKey = getStoredApiKey();
     try {
       const status = await api.getAppStatus();
@@ -173,10 +176,14 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
         markAuthBlocked(attemptedKey);
       }
       // handled by tasks poll connectivity state
+    } finally {
+      appStatusInFlightRef.current = false;
     }
   }, [markAuthBlocked]);
 
   const refreshAlerts = useCallback(async () => {
+    if (alertsInFlightRef.current) return;
+    alertsInFlightRef.current = true;
     const attemptedKey = getStoredApiKey();
     try {
       const res = await api.getLogAlerts(15);
@@ -204,6 +211,8 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
         markAuthBlocked(attemptedKey);
       }
       // keep existing alerts on transient failure
+    } finally {
+      alertsInFlightRef.current = false;
     }
   }, [markAuthBlocked]);
 
@@ -455,10 +464,6 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
     };
   }, [isAuthBlocked, markAuthBlocked]);
 
-  const clearExceptionAlerts = useCallback(() => {
-    setWsExceptions([]);
-  }, []);
-
   const alerts = useMemo(() => {
     return [...wsExceptions, ...logAlerts]
       .filter((a) => !dismissedAlertIds.has(a.id))
@@ -562,7 +567,6 @@ export function LiveMonitorProvider({ children }: { children: ReactNode }) {
         refreshAlerts,
         markAllAlertsRead,
         clearAllAlerts,
-        clearExceptionAlerts,
       }}
     >
       {children}

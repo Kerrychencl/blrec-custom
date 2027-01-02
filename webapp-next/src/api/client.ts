@@ -68,19 +68,6 @@ export function getStoredApiKey(): string {
   }
 }
 
-export function setStoredApiKey(apiKey: string): void {
-  try {
-    if (apiKey) {
-      localStorage.setItem(API_KEY_STORAGE_KEY, apiKey);
-    } else {
-      localStorage.removeItem(API_KEY_STORAGE_KEY);
-    }
-  } catch {
-    // ignore storage errors
-  }
-  window.dispatchEvent(new CustomEvent(API_KEY_CHANGED_EVENT));
-}
-
 export function resolveWsUrl(path: string): string {
   const url = new URL(resolveApiUrl(path));
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -141,7 +128,6 @@ export const api = {
   exitApp: () => request<void>('/api/v1/app/exit', { method: 'POST' }),
 
   /* Update */
-  getLatestVersion: () => request<string>('/api/v1/update/version/latest'),
   getUpdateStatus: () => request<UpdateStatus>('/api/v1/update/status'),
   checkUpdate: () => request<UpdateStatus>('/api/v1/update/check', { method: 'POST' }),
   applyUpdate: (mode: 'now' | 'on_idle') =>
@@ -187,7 +173,6 @@ export const api = {
   getTaskVideos: (roomId: number) => request<VideoFileDetail[]>(`/api/v1/tasks/${roomId}/videos`),
   getTaskDanmakus: (roomId: number) => request<DanmakuFileDetail[]>(`/api/v1/tasks/${roomId}/danmakus`),
 
-  updateAllTaskInfos: () => request<ResponseMessage>('/api/v1/tasks/info', { method: 'POST' }),
   updateTaskInfo: (roomId: number) => request<ResponseMessage>(`/api/v1/tasks/${roomId}/info`, { method: 'POST' }),
 
   addTask: (roomId: number) =>
@@ -403,6 +388,8 @@ export const api = {
     roomId: number,
     params?: {
       days?: number;
+      status?: string;
+      q?: string;
       limit?: number;
       offset?: number;
       include_danmaku_stats?: boolean;
@@ -410,6 +397,8 @@ export const api = {
   ) => {
     const qs = new URLSearchParams();
     if (params?.days != null && params.days > 0) qs.set('days', String(params.days));
+    if (params?.status) qs.set('status', params.status);
+    if (params?.q) qs.set('q', params.q);
     if (params?.limit != null) qs.set('limit', String(params.limit));
     if (params?.offset != null) qs.set('offset', String(params.offset));
     if (params?.include_danmaku_stats != null) {

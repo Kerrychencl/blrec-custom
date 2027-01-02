@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Clock, FileSearch, FolderSearch, Loader2, Play, Scale } from 'lucide-react';
 import { api } from '../api/client';
+import { stripPathQuotes } from '../components/history/historyHelpers';
 import { ComparisonResultCard, getEndReasonBadge } from '../components/inspector/ComparisonResultCard';
 import { Modal } from '../components/Modal';
 import { useToast } from '../context/ToastContext';
@@ -20,14 +21,6 @@ const inputStyle = {
   borderColor: 'var(--border-strong)',
   color: 'var(--text-primary)',
 };
-
-function stripQuotes(raw: string): string {
-  const s = raw.trim();
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
-    return s.slice(1, -1).trim();
-  }
-  return s;
-}
 
 function formatClock(ts: number): string {
   const d = new Date(ts * 1000);
@@ -80,8 +73,8 @@ export function InspectorPage() {
   }, []);
 
   const handleScanPairs = async () => {
-    const lDir = stripQuotes(leftDir);
-    const rDir = stripQuotes(rightDir);
+    const lDir = stripPathQuotes(leftDir);
+    const rDir = stripPathQuotes(rightDir);
     if (!lDir) {
       notify('請先填入對照資料夾（來源 A）路徑', 'warning');
       return;
@@ -147,8 +140,8 @@ export function InspectorPage() {
   };
 
   const handleManualCompare = async () => {
-    const l = stripQuotes(leftFile);
-    const r = stripQuotes(rightFile);
+    const l = stripPathQuotes(leftFile);
+    const r = stripPathQuotes(rightFile);
     if (!l || !r) {
       notify('請填入兩支要對比的影片完整路徑', 'warning');
       return;

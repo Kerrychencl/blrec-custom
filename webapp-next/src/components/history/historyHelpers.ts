@@ -62,6 +62,15 @@ export function formatRmb(yuan: number | null | undefined): string {
   })}`;
 }
 
+export function formatCompactAmount(yuan: number): string {
+  if (!Number.isFinite(yuan) || yuan <= 0) return '0';
+  const rounded = Math.round(yuan * 100) / 100;
+  if (rounded >= 100) {
+    return Math.round(rounded).toLocaleString('en-US', { maximumFractionDigits: 0 });
+  }
+  return rounded.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+}
+
 export interface GuardTierFields {
   guard_count?: number | null;
   guard_revenue_yuan?: number | null;
@@ -332,12 +341,10 @@ export function getSortedRevenueSegments(
 ): RevenueSegment[] {
   const raw: RevenueSegment[] = [
     { key: 'guard', label: guardLabel, amount: Number(guard ?? 0), color: 'var(--live)' },
-    { key: 'gift', label: '禮', amount: Number(gift ?? 0), color: 'var(--ok)' },
     { key: 'sc', label: 'SC', amount: Number(sc ?? 0), color: 'var(--accent)' },
+    { key: 'gift', label: '禮', amount: Number(gift ?? 0), color: 'var(--ok)' },
   ];
-  return raw
-    .filter((item) => Number.isFinite(item.amount) && item.amount > 0)
-    .sort((a, b) => b.amount - a.amount);
+  return raw.filter((item) => Number.isFinite(item.amount) && item.amount > 0);
 }
 
 export function formatRevenueBreakdown(
