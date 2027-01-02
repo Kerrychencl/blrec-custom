@@ -58,9 +58,9 @@ export function SkipLiveStatusPill({
         : 'inline-flex min-h-[34px] max-w-full items-stretch overflow-hidden rounded-md border';
 
   const btnClass = isCompact
-    ? 'inline-flex shrink-0 items-center gap-1 whitespace-nowrap border-r px-2 text-[11px] font-semibold leading-none transition-colors hover:brightness-110 disabled:opacity-50'
+    ? 'inline-flex shrink-0 items-center gap-1 whitespace-nowrap border-r px-1.5 text-[11px] font-semibold leading-none transition-colors hover:brightness-110 disabled:opacity-50'
     : isTableDesktop
-      ? 'inline-flex shrink-0 items-center gap-1 whitespace-nowrap border-r px-2.5 text-[11px] font-semibold leading-none transition-colors hover:brightness-110 disabled:opacity-50'
+      ? 'inline-flex shrink-0 items-center gap-1 whitespace-nowrap border-r px-2 text-[11px] font-semibold leading-none transition-colors hover:brightness-110 disabled:opacity-50'
       : variant === 'table-mobile'
         ? 'inline-flex shrink-0 items-center gap-1 whitespace-nowrap border-r px-3 text-xs font-semibold leading-none transition-colors hover:brightness-110 disabled:opacity-50'
         : 'inline-flex shrink-0 items-center gap-1 whitespace-nowrap border-r px-2.5 text-xs font-semibold leading-none transition-colors hover:brightness-110 disabled:opacity-50';
@@ -70,12 +70,12 @@ export function SkipLiveStatusPill({
   if (isSkipping) {
     const label = isCompact
       ? autoResumeOnTitleChange
-        ? '改題／下次開播恢復'
-        : '下次開播自動恢復'
+        ? '改題/開播恢復'
+        : '下次開播恢復'
       : isTableDesktop
         ? autoResumeOnTitleChange
-          ? '改標題／下次開播恢復'
-          : '下次開播自動恢復'
+          ? '改題/開播恢復'
+          : '下次開播恢復'
         : variant === 'table-mobile'
           ? autoResumeOnTitleChange
             ? '改標題或下次開播／重推流自動恢復'
@@ -105,14 +105,14 @@ export function SkipLiveStatusPill({
           恢復錄製
         </button>
         {isCompact ? (
-          <span className="flex min-w-0 flex-1 items-center justify-center px-2.5 text-[11px] font-medium leading-none">
+          <span className="flex min-w-0 flex-1 items-center justify-center px-1.5 text-[11px] font-medium leading-none">
             <span className="truncate">{label}</span>
           </span>
         ) : (
           <span
             className={
               isTableDesktop
-                ? 'inline-flex items-center whitespace-nowrap px-2.5 text-[11px] font-medium leading-none'
+                ? 'inline-flex items-center whitespace-nowrap px-2 text-[11px] font-medium leading-none'
                 : 'inline-flex items-center px-3 text-[11px] font-medium leading-tight'
             }
           >

@@ -500,7 +500,7 @@ export function TaskTable({
                   )}
                 </td>
 
-                <td data-label="串流線路主機" className="max-w-[18rem]">
+                <td data-label="串流線路主機" className="max-w-[11rem]">
                   {st.stream_host ? (
                     <span
                       className="font-mono-num block truncate text-xs"
