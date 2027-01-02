@@ -185,8 +185,9 @@ input:disabled {
 
 /* Consistent select dropdown chevron with balanced right inset */
 select:not([multiple]):not([size]) {
-  appearance: none;
-  -webkit-appearance: none;
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
   background-image: var(--select-chevron) !important;
   background-repeat: no-repeat !important;
   background-position: right 12px center !important;
