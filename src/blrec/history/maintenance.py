@@ -35,7 +35,7 @@ def recover_on_conn(conn: sqlite3.Connection, reason: str) -> int:
             status = 'interrupted',
             is_interrupted = 1,
             ended_at = COALESCE(last_heartbeat_at, started_at),
-            duration_sec = MAX(0, COALESCE(last_heartbeat_at, started_at) - started_at),
+            duration_sec = CASE WHEN was_resumed_from_skip = 1 OR duration_sec > 0 THEN duration_sec ELSE MAX(0, COALESCE(last_heartbeat_at, started_at) - started_at) END,
             interrupted_reason = ?
         WHERE status = 'recording'
         """,

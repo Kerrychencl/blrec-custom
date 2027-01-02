@@ -645,6 +645,8 @@ class Application:
         limit: int = 100,
         offset: int = 0,
         include_danmaku_stats: bool = True,
+        status: Optional[str] = None,
+        q: Optional[str] = None,
     ) -> Dict[str, Any]:
         live_meta = self._get_live_streamer_meta(room_id)
         service = getattr(self, '_history_service', None)
@@ -685,6 +687,8 @@ class Application:
             offset=offset,
             include_danmaku_stats=include_danmaku_stats,
             live_meta=live_meta,
+            status=status,
+            q=q,
         )
 
     def search_streamer_audience(
@@ -849,6 +853,42 @@ class Application:
         self._history_store = HistoryStore(self._resolve_history_db_path())
         self._task_manager.danmaku_archive_dir = self._history_store.danmaku_archive_dir
         self._history_service = HistoryService(self._history_store, self._task_manager)
+
+        def _handle_skip_state_changed(
+            room_id: int, state: Optional[Dict[str, Any]]
+        ) -> None:
+            store = getattr(self, '_history_store', None)
+            if store is None:
+                return
+            if state is None:
+                store.clear_room_skip_state(room_id)
+            else:
+                store.save_room_skip_state(
+                    room_id,
+                    live_start_time=float(state.get('live_start_time') or 0.0),
+                    auto_resume_on_title_change=bool(
+                        state.get('auto_resume_on_title_change', True)
+                    ),
+                    skipped_title=str(state.get('skipped_title') or ''),
+                    delete_files=bool(state.get('delete_files', True)),
+                )
+
+        def _handle_restored_danmaku_only(
+            room_id: int, internal_files: List[str]
+        ) -> None:
+            service = getattr(self, '_history_service', None)
+            if service is None:
+                return
+            service.attach_restored_danmaku_only_session(
+                room_id, internal_danmaku_files=internal_files
+            )
+
+        self._task_manager.on_skip_state_changed = _handle_skip_state_changed
+        self._task_manager.on_restored_danmaku_only = _handle_restored_danmaku_only
+        with suppress(Exception):
+            self._task_manager.set_initial_skip_states(
+                self._history_store.load_all_room_skip_states()
+            )
         self._postprocess_queue_store.add_listener(
             self._history_service.on_postprocess_item_updated
         )
@@ -898,6 +938,8 @@ class Application:
         self._manual_remux_manager.stop()
         self._task_manager.space_reclaimer = None
         self._task_manager.postprocess_queue_store = None
+        self._task_manager.on_skip_state_changed = None
+        self._task_manager.on_restored_danmaku_only = None
         for attr_name in ('_space_reclaimer', '_space_monitor', '_webhook_emitter', '_exception_handler'):
             getattr(self, attr_name).disable()
             delattr(self, attr_name)

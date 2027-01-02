@@ -4,7 +4,7 @@ import asyncio
 import os
 from contextlib import suppress
 from pathlib import PurePath
-from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from loguru import logger
 
@@ -68,6 +68,8 @@ class RecordTask:
         space_reclaimer: Optional[SpaceReclaimer] = None,
         postprocess_queue_store: Optional[PostprocessQueueStore] = None,
         danmaku_archive_dir: Optional[str] = None,
+        on_skip_state_changed: Optional[Callable[[int, Optional[Dict[str, Any]]], None]] = None,
+        on_restored_danmaku_only: Optional[Callable[[int, List[str]], None]] = None,
     ) -> None:
         super().__init__()
         self._live = Live(room_id, user_agent, cookie)
@@ -83,6 +85,9 @@ class RecordTask:
         self._space_reclaimer = space_reclaimer
         self._postprocess_queue_store = postprocess_queue_store
         self._danmaku_archive_dir = danmaku_archive_dir
+        self._on_skip_state_changed = on_skip_state_changed
+        self._on_restored_danmaku_only = on_restored_danmaku_only
+        self._pending_skip_state: Optional[Dict[str, Any]] = None
         self._ready = False
         self._monitor_enabled: bool = False
         self._recorder_enabled: bool = False
@@ -241,6 +246,59 @@ class RecordTask:
         result['recorder_enabled'] = self.recorder_enabled
         return result
 
+    def restore_skip_state(
+        self,
+        *,
+        live_start_time: int,
+        auto_resume_on_title_change: bool = True,
+        skipped_title: str = '',
+        delete_files: bool = True,
+    ) -> None:
+        if hasattr(self, '_recorder'):
+            self._recorder.restore_skip_state(
+                live_start_time=live_start_time,
+                auto_resume_on_title_change=auto_resume_on_title_change,
+                skipped_title=skipped_title,
+                delete_files=delete_files,
+            )
+        else:
+            self._pending_skip_state = {
+                'live_start_time': int(live_start_time),
+                'auto_resume_on_title_change': bool(auto_resume_on_title_change),
+                'skipped_title': str(skipped_title or ''),
+                'delete_files': bool(delete_files),
+            }
+
+    @property
+    def on_skip_state_changed(
+        self,
+    ) -> Optional[Callable[[int, Optional[Dict[str, Any]]], None]]:
+        return self._on_skip_state_changed
+
+    @on_skip_state_changed.setter
+    def on_skip_state_changed(
+        self,
+        value: Optional[Callable[[int, Optional[Dict[str, Any]]], None]],
+    ) -> None:
+        self._on_skip_state_changed = value
+        if hasattr(self, '_recorder'):
+            self._recorder.on_skip_state_changed = value
+
+    @property
+    def on_restored_danmaku_only(
+        self,
+    ) -> Optional[Callable[[int, List[str]], None]]:
+        return self._on_restored_danmaku_only
+
+    @on_restored_danmaku_only.setter
+    def on_restored_danmaku_only(
+        self,
+        value: Optional[Callable[[int, List[str]], None]],
+    ) -> None:
+        self._on_restored_danmaku_only = value
+        if hasattr(self, '_recorder'):
+            self._recorder.on_restored_danmaku_only = value
+
     def get_health_snapshot(self) -> Dict[str, Any]:
         if hasattr(self, '_recorder'):
             return self._recorder.get_health_snapshot()
@@ -366,7 +424,12 @@ class RecordTask:
             self._path_template,
             convert_filename_to_tw=self._convert_filename_to_tw,
             danmaku_archive_dir=self._danmaku_archive_dir,
+            on_skip_state_changed=self._on_skip_state_changed,
+            on_restored_danmaku_only=self._on_restored_danmaku_only,
         )
+        if self._pending_skip_state is not None:
+            self._recorder.restore_skip_state(**self._pending_skip_state)
+            self._pending_skip_state = None
         self._recorder_event_submitter = RecorderEventSubmitter(self._recorder)
         self._postprocessor = Postprocessor(
             self._live,

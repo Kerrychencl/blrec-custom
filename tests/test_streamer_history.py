@@ -130,6 +130,8 @@ class _FakeAppFacade:
         limit: int = 100,
         offset: int = 0,
         include_danmaku_stats: bool = True,
+        status: Optional[str] = None,
+        q: Optional[str] = None,
     ) -> Dict[str, Any]:
         return self._service.get_streamer_history(
             room_id,
@@ -138,6 +140,8 @@ class _FakeAppFacade:
             offset=offset,
             include_danmaku_stats=include_danmaku_stats,
             live_meta=self._live_meta,
+            status=status,
+            q=q,
         )
 
     def search_streamer_audience(
@@ -1132,6 +1136,168 @@ class TestTranscodedQualityAndGhostCleanup(unittest.TestCase):
                 self.assertIs(after['summary']['guard_governor_has_annual'], True)
                 self.assertIs(after['summary']['guard_admiral_has_annual'], True)
                 self.assertIs(after['summary']['guard_captain_has_annual'], True)
+            finally:
+                store.close()
+
+    def test_live_duration_vs_recorded_duration_split(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = HistoryStore(str(Path(tmp) / 'history.db'))
+            try:
+                room_id = 972474
+                # Day 0: finished normally (2h recorded == 2h live)
+                d0 = _local_day_ts(0, hour=19)
+                sid0 = store.start_session(
+                    room_id=room_id, user_name='Farida', title='Normal', started_at=d0
+                )
+                store.finish_session(
+                    sid0, status='finished', ended_at=d0 + 7200, duration_sec=7200.0
+                )
+
+                # Day 1: cancelled mid-stream (recorded 3h, streamer stayed live 5h)
+                d1 = _local_day_ts(1, hour=19)
+                sid1 = store.start_session(
+                    room_id=room_id, user_name='Farida', title='StoppedEarly', started_at=d1
+                )
+                store.finish_session(
+                    sid1, status='cancelled', ended_at=d1 + 18000, duration_sec=10800.0
+                )
+
+                # Day 2: danmaku_only skipped whole stream (recorded 0h, streamer live 4h)
+                d2 = _local_day_ts(2, hour=19)
+                sid2 = store.start_session(
+                    room_id=room_id, user_name='Farida', title='Skipped', started_at=d2
+                )
+                store.finish_session(
+                    sid2, status='danmaku_only', ended_at=d2 + 14400, duration_sec=14400.0
+                )
+                store.flush()
+
+                res = store.get_streamer_history(room_id)
+                summary = res['summary']
+                # Recorded duration excludes danmaku_only and unrecorded tail: 2h + 3h = 5h
+                self.assertAlmostEqual(summary['total_duration_sec'], 18000.0, places=1)
+                # Live duration includes full broadcast span across all 3 days: 2h + 5h + 4h = 11h
+                self.assertAlmostEqual(summary['total_live_duration_sec'], 39600.0, places=1)
+                self.assertEqual(summary['active_days_365'], 2)
+                self.assertEqual(summary['live_days_365'], 3)
+
+                cal_by_date = {c['date']: c for c in res['calendar']}
+                d1_key = datetime.fromtimestamp(d1).date().isoformat()
+                d2_key = datetime.fromtimestamp(d2).date().isoformat()
+                self.assertAlmostEqual(cal_by_date[d1_key]['duration_sec'], 10800.0, places=1)
+                self.assertAlmostEqual(cal_by_date[d1_key]['live_duration_sec'], 18000.0, places=1)
+                self.assertAlmostEqual(cal_by_date[d2_key]['duration_sec'], 0.0, places=1)
+                self.assertAlmostEqual(cal_by_date[d2_key]['live_duration_sec'], 14400.0, places=1)
+            finally:
+                store.close()
+
+    def test_streamer_history_status_and_query_filter_across_pages(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = HistoryStore(str(Path(tmp) / 'history.db'))
+            try:
+                room_id = 998877
+                # Create 5 sessions across multiple pages (sorted newest-first)
+                t0 = _local_day_ts(4, hour=20)
+                sid_old_title = store.start_session(
+                    room_id=room_id,
+                    user_name='FilterHost',
+                    title='最終標題',
+                    started_at=t0,
+                    title_history=[
+                        {'ts': t0, 'title': '歷史舊標題 Alpha'},
+                        {'ts': t0 + 600, 'title': '最終標題'},
+                    ],
+                )
+                store.finish_session(sid_old_title, status='finished', ended_at=t0 + 3600, duration_sec=3600.0)
+
+                t1 = _local_day_ts(3, hour=20)
+                sid_interrupted_flag = store.start_session(
+                    room_id=room_id, user_name='FilterHost', title='異常中斷場', started_at=t1
+                )
+                store.finish_session(
+                    sid_interrupted_flag,
+                    status='finished',
+                    ended_at=t1 + 1800,
+                    duration_sec=1800.0,
+                )
+
+                t2 = _local_day_ts(2, hour=20)
+                sid_danmaku_only = store.start_session(
+                    room_id=room_id, user_name='FilterHost', title='純彈幕場', started_at=t2
+                )
+                store.finish_session(
+                    sid_danmaku_only, status='danmaku_only', ended_at=t2 + 1200, duration_sec=1200.0
+                )
+
+                t3 = _local_day_ts(1, hour=20)
+                sid_interrupted_status = store.start_session(
+                    room_id=room_id, user_name='FilterHost', title='崩潰中斷場', started_at=t3
+                )
+                store.finish_session(
+                    sid_interrupted_status, status='interrupted', ended_at=t3 + 900, duration_sec=900.0
+                )
+
+                t4 = _local_day_ts(0, hour=20)
+                sid_latest = store.start_session(
+                    room_id=room_id, user_name='FilterHost', title='最新正常場', started_at=t4
+                )
+                store.finish_session(sid_latest, status='finished', ended_at=t4 + 3600, duration_sec=3600.0)
+                store.flush()
+                import sqlite3
+                conn = sqlite3.connect(str(Path(tmp) / 'history.db'))
+                try:
+                    conn.execute(
+                        'UPDATE recording_sessions SET is_interrupted = 1 WHERE id = ?',
+                        (sid_interrupted_flag,),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+
+                # Baseline summary: 4 non-danmaku_only sessions (sid_danmaku_only excluded from total_sessions)
+                base = store.get_streamer_history(room_id, limit=2, offset=0)
+                self.assertEqual(base['summary']['total_sessions'], 4)
+                self.assertEqual(base['total'], 5)
+                self.assertEqual(len(base['sessions']), 2)
+
+                # status='interrupted' matches both status=='interrupted' and is_interrupted==True across pages
+                res_int = store.get_streamer_history(room_id, limit=2, offset=0, status='interrupted')
+                self.assertEqual(res_int['total'], 2)
+                self.assertEqual(
+                    [s['id'] for s in res_int['sessions']],
+                    [sid_interrupted_status, sid_interrupted_flag],
+                )
+                self.assertEqual(res_int['summary']['total_sessions'], 4)
+
+                # status='danmaku_only' finds the skipped session even though it's on page 2 unfiltered
+                res_dm = store.get_streamer_history(room_id, limit=2, offset=0, status='danmaku_only')
+                self.assertEqual(res_dm['total'], 1)
+                self.assertEqual([s['id'] for s in res_dm['sessions']], [sid_danmaku_only])
+                self.assertEqual(res_dm['summary']['total_sessions'], 4)
+
+                # q='歷史舊標題' matches title_history on the oldest session (page 3 unfiltered)
+                res_q = store.get_streamer_history(room_id, limit=2, offset=0, q='  歷史舊標題 alpha ')
+                self.assertEqual(res_q['total'], 1)
+                self.assertEqual([s['id'] for s in res_q['sessions']], [sid_old_title])
+                self.assertEqual(res_q['summary']['total_sessions'], 4)
+
+                # Verify FastAPI router passes status and q through end-to-end
+                router_mod = _load_history_router_module()
+                service = HistoryService(store, task_manager=None, enabled=True)
+                router_mod.app = _FakeAppFacade(service)
+                asgi_app = FastAPI()
+                asgi_app.include_router(router_mod.router)
+                code, payload = asyncio.run(
+                    _asgi_get(
+                        asgi_app,
+                        f'/api/v1/history/streamers/{room_id}',
+                        {'limit': 2, 'offset': 0, 'q': '歷史舊標題'},
+                    )
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(payload['total'], 1)
+                self.assertEqual([s['id'] for s in payload['sessions']], [sid_old_title])
+                self.assertEqual(payload['summary']['total_sessions'], 4)
             finally:
                 store.close()
 

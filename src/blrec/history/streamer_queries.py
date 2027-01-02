@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from dataclasses import dataclass, field
@@ -8,6 +9,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from .danmaku_index import (
     archive_session_danmaku_xmls,
+    dedup_xml_paths_by_content,
     discover_session_danmaku_xmls,
     search_danmaku_xml_audience,
     summarize_danmaku_xmls,
@@ -32,6 +34,24 @@ def _calendar_level(duration_sec: float, session_count: int = 1) -> int:
     if duration_sec < 14400.0:
         return 3
     return 4
+
+
+def _session_live_duration_sec(row: sqlite3.Row) -> float:
+    """Return full live broadcast duration (started_at -> ended_at/heartbeat),
+    always at least the recorded duration_sec. Captures unrecorded tails after
+    manual stop / skip-keep-files as well as danmaku_only skipped streams."""
+    rec_dur = max(0.0, float(row['duration_sec'] or 0.0))
+    started = float(row['started_at'] or 0.0)
+    ended_raw = row['ended_at']
+    hb_raw = row['last_heartbeat_at']
+    end_ts = (
+        float(ended_raw)
+        if ended_raw is not None
+        else (float(hb_raw) if hb_raw is not None else 0.0)
+    )
+    if started > 0.0 and end_ts > started:
+        return max(rec_dur, end_ts - started)
+    return rec_dur
 
 
 def _fetch_files_by_session(
@@ -90,6 +110,18 @@ class _SessionDanmakuStats:
     guard_captain_revenue_yuan: Optional[float] = None
 
 
+def _is_ongoing_session_row(row: sqlite3.Row) -> bool:
+    status_val = str(row['status'] or '')
+    if status_val == 'recording':
+        return True
+    if status_val == 'danmaku_only':
+        try:
+            return row['ended_at'] is None
+        except (IndexError, KeyError):
+            return False
+    return False
+
+
 def _summarize_session_xmls(
     file_rows: Sequence[sqlite3.Row],
     *,
@@ -97,12 +129,18 @@ def _summarize_session_xmls(
     room_id: Optional[int] = None,
     session_id: Optional[int] = None,
     allow_archive: bool = True,
+    include_live_temp: bool = False,
+    live_start_time: Optional[float] = None,
+    started_at: Optional[float] = None,
 ) -> _SessionDanmakuStats:
     xml_paths = discover_session_danmaku_xmls(
         file_rows,
         archive_dir=archive_dir,
         room_id=room_id,
         session_id=session_id,
+        include_live_temp=include_live_temp,
+        live_start_time=live_start_time,
+        started_at=started_at,
     )
     xml_count = len(xml_paths)
     if xml_count == 0:
@@ -174,6 +212,29 @@ def _stored_int(row: sqlite3.Row, col: str) -> int:
     return max(0, val) if val is not None else 0
 
 
+def _row_matches_query(row: sqlite3.Row, query_lower: str) -> bool:
+    title = str(row['title'] or '')
+    if query_lower in title.lower():
+        return True
+    raw_hist = row['title_history'] if 'title_history' in row.keys() else None
+    if raw_hist:
+        try:
+            items = json.loads(raw_hist) if isinstance(raw_hist, str) else raw_hist
+        except (TypeError, ValueError):
+            items = None
+        if isinstance(items, list):
+            for entry in items:
+                if isinstance(entry, dict):
+                    hist_title = str(entry.get('title') or '')
+                elif isinstance(entry, str):
+                    hist_title = entry
+                else:
+                    continue
+                if hist_title and query_lower in hist_title.lower():
+                    return True
+    return False
+
+
 def get_streamer_history(
     conn: sqlite3.Connection,
     room_id: int,
@@ -185,6 +246,8 @@ def get_streamer_history(
     live_meta: Optional[Mapping[str, Any]] = None,
     backfill_out: Optional[List[Dict[str, Any]]] = None,
     archive_dir: Optional[str] = None,
+    status: Optional[str] = None,
+    q: Optional[str] = None,
 ) -> Dict[str, Any]:
     safe_room_id = int(room_id)
     safe_limit = max(1, min(500, int(limit)))
@@ -278,14 +341,29 @@ def get_streamer_history(
         needed_ids = [int(r['id']) for r in filtered_rows]
         needed_ids.extend(int(r['id']) for r, _ in calendar_rows)
         files_by_session = _fetch_files_by_session(conn, needed_ids)
-        status_by_sid = {int(r['id']): str(r['status'] or '') for r in all_rows}
+        row_by_sid = {int(r['id']): r for r in all_rows}
         for sid in dict.fromkeys(needed_ids):
+            row = row_by_sid.get(sid)
+            is_ongoing = _is_ongoing_session_row(row) if row is not None else False
+            live_start_val = (
+                row['live_start_time']
+                if row is not None and 'live_start_time' in row.keys()
+                else None
+            )
+            started_val = (
+                row['started_at']
+                if row is not None and 'started_at' in row.keys()
+                else None
+            )
             session_xml_stats[sid] = _summarize_session_xmls(
                 files_by_session.get(sid, ()),
                 archive_dir=archive_dir,
                 room_id=safe_room_id,
                 session_id=sid,
-                allow_archive=(status_by_sid.get(sid, '') != 'recording'),
+                allow_archive=(not is_ongoing),
+                include_live_temp=is_ongoing,
+                live_start_time=live_start_val,
+                started_at=started_val,
             )
 
     backfilled_sids: Set[int] = set()
@@ -351,7 +429,7 @@ def get_streamer_history(
         sid = int(row['id'])
         xml_stats = session_xml_stats.get(sid) or _SessionDanmakuStats()
         if xml_stats.interacting_users is not None:
-            is_recording = str(row['status'] or '') == 'recording'
+            is_recording = _is_ongoing_session_row(row)
             eff_dm = max(xml_stats.danmu_count, stored_dm)
             eff_sc = max(xml_stats.sc_count, stored_sc)
             eff_guard = max(xml_stats.guard_count, stored_guard)
@@ -554,6 +632,7 @@ def get_streamer_history(
     recording_count = 0
     danmaku_only_count = 0
     total_duration_sec = 0.0
+    total_live_duration_sec = 0.0
     total_bytes = 0
     total_danmu = 0
     sessions_with_danmaku_xml = 0
@@ -587,6 +666,7 @@ def get_streamer_history(
     for r in filtered_rows:
         st = str(r['status'] or 'recording')
         is_interrupted = bool(r['is_interrupted'])
+        total_live_duration_sec += _session_live_duration_sec(r)
         if st == 'danmaku_only':
             danmaku_only_count += 1
         else:
@@ -733,12 +813,15 @@ def get_streamer_history(
                 'date': date_str,
                 'session_count': 0,
                 'duration_sec': 0.0,
+                'live_duration_sec': 0.0,
                 'danmu_count': 0,
                 'danmaku_only_count': 0,
                 'danmaku_only_duration_sec': 0.0,
             }
             cal_buckets[date_str] = bucket
         row_dur = max(0.0, float(r['duration_sec'] or 0.0))
+        row_live_dur = _session_live_duration_sec(r)
+        bucket['live_duration_sec'] += row_live_dur
         if is_danmaku_only:
             bucket['danmaku_only_count'] += 1
             bucket['danmaku_only_duration_sec'] += row_dur
@@ -752,6 +835,7 @@ def get_streamer_history(
     for date_str in sorted(cal_buckets.keys()):
         b = cal_buckets[date_str]
         dur = round(float(b['duration_sec']), 3)
+        live_dur = round(float(b['live_duration_sec']), 3)
         cnt = int(b['session_count'])
         skip_dur = round(float(b['danmaku_only_duration_sec']), 3)
         calendar.append(
@@ -759,6 +843,7 @@ def get_streamer_history(
                 'date': date_str,
                 'session_count': cnt,
                 'duration_sec': dur,
+                'live_duration_sec': live_dur,
                 'danmu_count': int(b['danmu_count']),
                 'danmaku_only_count': int(b['danmaku_only_count']),
                 'danmaku_only_duration_sec': skip_dur,
@@ -766,8 +851,24 @@ def get_streamer_history(
             }
         )
 
+    # Filter session list by optional status and query (does not affect summary or calendar)
+    list_rows = list(filtered_rows)
+    status_filter = (status or '').strip()
+    if status_filter and status_filter != 'all':
+        if status_filter == 'interrupted':
+            list_rows = [
+                r
+                for r in list_rows
+                if str(r['status'] or '') == 'interrupted' or bool(r['is_interrupted'])
+            ]
+        else:
+            list_rows = [r for r in list_rows if str(r['status'] or '') == status_filter]
+    query_filter = (q or '').strip().lower()
+    if query_filter:
+        list_rows = [r for r in list_rows if _row_matches_query(r, query_filter)]
+
     # Paginated sessions payload
-    page_rows = filtered_rows[safe_offset : safe_offset + safe_limit]
+    page_rows = list_rows[safe_offset : safe_offset + safe_limit]
     sessions: List[Dict[str, Any]] = []
     for r in page_rows:
         item = _session_row_to_dict(r)
@@ -817,6 +918,7 @@ def get_streamer_history(
             'recording_count': recording_count,
             'danmaku_only_count': danmaku_only_count,
             'total_duration_sec': round(total_duration_sec, 3),
+            'total_live_duration_sec': round(total_live_duration_sec, 3),
             'total_bytes': total_bytes,
             'total_danmu': total_danmu,
             'total_revenue_yuan': total_revenue_yuan_summary,
@@ -852,11 +954,14 @@ def get_streamer_history(
             'total_unique_interacting_users': total_unique_interacting_users,
             'sessions_with_danmaku_xml': sessions_with_danmaku_xml,
             'active_days_365': sum(1 for c in calendar if c['session_count'] > 0),
+            'live_days_365': sum(
+                1 for c in calendar if c['session_count'] > 0 or c['danmaku_only_count'] > 0
+            ),
         },
         'offline_revenue_events': offline_revenue_events,
         'calendar': calendar,
         'sessions': sessions,
-        'total': total_filtered,
+        'total': len(list_rows),
         'limit': safe_limit,
         'offset': safe_offset,
     }
@@ -889,7 +994,7 @@ def search_streamer_audience(
 
     session_rows = conn.execute(
         """
-        SELECT id, title, started_at, ended_at, duration_sec, status
+        SELECT id, title, started_at, ended_at, duration_sec, status, live_start_time
         FROM recording_sessions
         WHERE room_id = ?
         ORDER BY started_at DESC, id DESC
@@ -908,15 +1013,19 @@ def search_streamer_audience(
 
     for row in session_rows:
         sid = int(row['id'])
+        is_ongoing = _is_ongoing_session_row(row)
         xml_paths = discover_session_danmaku_xmls(
             files_by_session.get(sid, ()),
             archive_dir=archive_dir,
             room_id=safe_room_id,
             session_id=sid,
+            include_live_temp=is_ongoing,
+            live_start_time=row['live_start_time'] if 'live_start_time' in row.keys() else None,
+            started_at=row['started_at'] if 'started_at' in row.keys() else None,
         )
         if not xml_paths:
             continue
-        if archive_dir and str(row['status'] or '') != 'recording':
+        if archive_dir and not is_ongoing:
             raw_xmls = [p for p in xml_paths if p.lower().endswith('.xml')]
             if raw_xmls:
                 archive_session_danmaku_xmls(
@@ -927,7 +1036,7 @@ def search_streamer_audience(
                 )
 
         session_matches = []
-        for xml_path in xml_paths:
+        for xml_path in dedup_xml_paths_by_content(xml_paths):
             session_matches.extend(search_danmaku_xml_audience(xml_path, cleaned_query))
 
         if not session_matches:

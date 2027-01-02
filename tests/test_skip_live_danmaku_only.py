@@ -1368,6 +1368,101 @@ class TestSkipLiveDanmakuOnly(unittest.IsolatedAsyncioTestCase):
                     await recorder._stop_recording()
                 await service.stop()
 
+    async def test_ongoing_danmaku_only_live_revenue_updates_in_realtime(self) -> None:
+        """本場不錄進行中，全站歷史、單場詳情與主播個人歷史的總流水均應即時更新且不提前封存"""
+        from blrec.danmaku.io import DanmakuWriter
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            room_id = 10013
+            live_start = 1700013000
+            env = await self._build_pipeline(
+                tmpdir, room_id=room_id, live_start_time=live_start
+            )
+            store: HistoryStore = env['store']
+            service: HistoryService = env['service']
+            recorder: Recorder = env['recorder']
+            danmaku_client: _FakeDanmakuClient = env['danmaku_client']
+            live: _FakeLive = env['live']
+            try:
+                with patch.object(DanmakuWriter, '_FLUSH_INTERVAL_SEC', 0.0):
+                    res = await recorder.skip_current_live(delete_files=True)
+                    sid = service.mark_session_danmaku_only(
+                        room_id,
+                        deleted_video_paths=res['video_files'],
+                        internal_danmaku_files=res['internal_danmaku_files'],
+                    )
+                    self.assertIsNotNone(sid)
+                    assert sid is not None
+
+                    # Plant an unrelated older broadcast temp XML to verify isolation by live_start_time
+                    room_archive = Path(store.danmaku_archive_dir) / str(room_id)
+                    orphan_xml = room_archive / f'tmp_live_{live_start - 7200}_deadbeef_seg0.xml'
+                    orphan_xml.write_text(
+                        '<?xml version="1.0" encoding="utf-8"?><i>'
+                        '<sc ts="1.0" uid="999" user="舊場觀眾" price="500" time="300">舊場SC</sc>'
+                        '</i>',
+                        encoding='utf-8',
+                    )
+
+                    # Push live danmu + SC + gift while stream is still ongoing (not ended!)
+                    now = int(time.time())
+                    await danmaku_client.push(_danmu_packet(201, '即時觀眾甲', '加油', now))
+                    await danmaku_client.push(_sc_packet(201, '即時觀眾甲', 30, '支持本場', now + 1))
+                    await danmaku_client.push(_gift_packet(202, '即時觀眾乙', '小花花', 2, 1000, now + 2))
+                    await asyncio.sleep(0.15)
+                    store.flush(timeout=5.0)
+
+                    # 1) Global list_sessions shows live revenue on both item AND summary
+                    listed = store.list_sessions(room_id=room_id, limit=10)
+                    self.assertEqual(len(listed['items']), 1)
+                    self.assertEqual(listed['items'][0]['status'], 'danmaku_only')
+                    self.assertIsNone(listed['items'][0]['ended_at'])
+                    self.assertAlmostEqual(listed['items'][0]['total_revenue_yuan'], 32.0, places=2)
+                    self.assertAlmostEqual(listed['items'][0]['sc_revenue_yuan'], 30.0, places=2)
+                    self.assertAlmostEqual(listed['items'][0]['gift_revenue_yuan'], 2.0, places=2)
+                    self.assertAlmostEqual(listed['summary']['total_revenue_yuan'], 32.0, places=2)
+
+                    # 2) Single session detail shows live revenue
+                    detail = store.get_session_detail(sid)
+                    self.assertIsNotNone(detail)
+                    assert detail is not None
+                    self.assertAlmostEqual(detail['total_revenue_yuan'], 32.0, places=2)
+                    self.assertEqual(detail['interacting_users'], 2)
+
+                    # 3) Streamer history shows live revenue on both session AND summary, without premature .xml.gz
+                    sh = store.get_streamer_history(room_id)
+                    self.assertAlmostEqual(sh['sessions'][0]['total_revenue_yuan'], 32.0, places=2)
+                    self.assertAlmostEqual(sh['summary']['total_revenue_yuan'], 32.0, places=2)
+                    self.assertEqual(list(room_archive.glob(f'session_{sid}_*.xml.gz')), [])
+
+                    # 4) Live audience search works on ongoing danmaku_only session
+                    aud = store.search_streamer_audience(room_id, query='即時觀眾甲')
+                    self.assertEqual(aud['matched_session_count'], 1)
+                    self.assertGreaterEqual(aud['total_messages'], 2)
+
+                    # 5) Another SC arrives -> next query reflects updated ¥82.0 immediately
+                    await danmaku_client.push(_sc_packet(203, '即時觀眾丙', 50, '再來一筆', now + 3))
+                    await asyncio.sleep(0.15)
+
+                    listed2 = store.list_sessions(room_id=room_id, limit=10)
+                    self.assertAlmostEqual(listed2['items'][0]['total_revenue_yuan'], 82.0, places=2)
+                    self.assertAlmostEqual(listed2['summary']['total_revenue_yuan'], 82.0, places=2)
+                    # Page 2 (offset=1, ongoing item not on page) still includes live revenue in summary
+                    listed_page2 = store.list_sessions(room_id=room_id, limit=1, offset=1)
+                    self.assertEqual(listed_page2['items'], [])
+                    self.assertAlmostEqual(listed_page2['summary']['total_revenue_yuan'], 82.0, places=2)
+                    sh2 = store.get_streamer_history(room_id)
+                    self.assertAlmostEqual(sh2['sessions'][0]['total_revenue_yuan'], 82.0, places=2)
+                    self.assertAlmostEqual(sh2['summary']['total_revenue_yuan'], 82.0, places=2)
+            finally:
+                async def _fast_sleep(_sec: float) -> None:
+                    return None
+
+                with patch('blrec.core.recorder.asyncio.sleep', side_effect=_fast_sleep):
+                    await recorder.on_live_ended(live)  # type: ignore[arg-type]
+                service.wait_danmaku_stats(timeout=5.0)
+                await service.stop()
+
 
 if __name__ == '__main__':
     unittest.main()
