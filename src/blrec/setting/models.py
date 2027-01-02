@@ -307,7 +307,14 @@ class OutputSettings(OutputOptions):
 
     @validator('mpv_path')
     def _normalize_mpv_path(cls, value: str) -> str:
-        return (value or '').strip().strip('"').strip("'")
+        cleaned = (value or '').strip().strip('"').strip("'")
+        if cleaned:
+            base = os.path.basename(cleaned.replace('\\', '/')).lower()
+            if base not in {'mpv', 'mpv.exe', 'mpv.com'}:
+                raise ValueError(
+                    'mpv_path 僅允許指向 mpv 執行檔（mpv / mpv.exe / mpv.com）'
+                )
+        return cleaned
 
 
 class TaskOptions(BaseModel):

@@ -1298,12 +1298,21 @@ def move_files_to_recycle_bin(
     }
 
 
+_ALLOWED_MPV_BASENAMES = frozenset({'mpv', 'mpv.exe', 'mpv.com'})
+
+
+def _is_allowed_mpv_path(path: str) -> bool:
+    if not path:
+        return False
+    return os.path.basename(path.replace('\\', '/')).lower() in _ALLOWED_MPV_BASENAMES
+
+
 def find_mpv_binary(preferred_path: Optional[str] = None) -> Optional[str]:
     cfg_path = (preferred_path or '').strip().strip('"').strip("'")
-    if cfg_path and os.path.isfile(cfg_path):
+    if cfg_path and _is_allowed_mpv_path(cfg_path) and os.path.isfile(cfg_path):
         return cfg_path
     env_path = (os.environ.get('BLREC_MPV_PATH') or '').strip().strip('"').strip("'")
-    if env_path and os.path.isfile(env_path):
+    if env_path and _is_allowed_mpv_path(env_path) and os.path.isfile(env_path):
         return env_path
     found = shutil.which('mpv')
     if found:

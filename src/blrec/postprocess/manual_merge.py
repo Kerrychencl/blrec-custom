@@ -19,10 +19,12 @@ from lxml import etree
 
 from ..danmaku.io import DanmakuWriter
 from ..exception import ExistsError
+from ..inspector.comparator import _check_system_or_root_path
 from ..utils.job_object import assign_process_to_job
 from .helpers import clean_path as _clean_path
 from .helpers import norm_path_key as _norm_key
 from .helpers import scan_media_files
+from .manual_job_queue import ManualJobQueueManager
 
 __all__ = (
     'find_companion_danmaku',
@@ -298,6 +300,7 @@ def probe_merge_plan(
     seen_keys: set[str] = set()
     for p in cleaned_paths:
         abs_p = os.path.abspath(os.path.expanduser(p))
+        _check_system_or_root_path(abs_p, action_label='手動合併')
         if not os.path.exists(abs_p) or os.path.isdir(abs_p):
             raise ValueError(f"來源檔案不存在或為資料夾：'{p}'")
         key = _norm_key(abs_p)
@@ -305,6 +308,15 @@ def probe_merge_plan(
             raise ValueError(f"來源檔案清單包含重複路徑：'{p}'")
         seen_keys.add(key)
         abs_paths.append(abs_p)
+
+    cleaned_out_dir_check = _clean_path(output_dir)
+    if cleaned_out_dir_check:
+        _check_system_or_root_path(
+            os.path.abspath(os.path.expanduser(cleaned_out_dir_check)),
+            action_label='手動合併輸出',
+        )
+    else:
+        _check_system_or_root_path(os.path.dirname(abs_paths[0]), action_label='手動合併輸出')
 
     active_keys: set[str] = set()
     for raw_active in active_recording_paths or ():
@@ -630,42 +642,33 @@ class ManualMergeJob:
         }
 
 
-class ManualMergeManager:
+class ManualMergeManager(ManualJobQueueManager[ManualMergeJob]):
     """Manages on-demand lossless concat merge jobs with companion danmaku XML offset merging."""
 
     def __init__(
         self,
         active_recording_paths_provider: Optional[Callable[[], Iterable[str]]] = None,
     ) -> None:
+        super().__init__(
+            worker_name='blrec-manual-merge',
+            worker_label='manual merge',
+            max_job_history=_MAX_JOB_HISTORY,
+        )
         self._active_recording_paths_provider = active_recording_paths_provider
-        self._lock = threading.RLock()
-        self._jobs: Dict[str, ManualMergeJob] = {}
         self._job_segments: Dict[str, List[Tuple[Optional[str], float]]] = {}
-        self._queue: queue.Queue[Optional[str]] = queue.Queue()
-        self._worker_thread: Optional[threading.Thread] = None
         self._active_proc: Optional[subprocess.Popen[str]] = None
         self._active_temp_files: List[str] = []
-        self._stopped = False
 
-    def has_active_jobs(self) -> bool:
-        with self._lock:
-            return any(job.status in ('queued', 'running') for job in self._jobs.values())
+    def _capture_stop_state_locked(
+        self,
+    ) -> Tuple[Optional[subprocess.Popen[str]], List[str]]:
+        return (self._active_proc, list(self._active_temp_files))
 
-    def start(self) -> None:
-        with self._lock:
-            self._stopped = False
-            self._ensure_worker_locked()
-
-    def stop(self, timeout: float = 5.0) -> None:
-        with self._lock:
-            if self._stopped:
-                return
-            self._stopped = True
-            worker = self._worker_thread
-            self._worker_thread = None
-            active_proc = self._active_proc
-            temp_files = list(self._active_temp_files)
-
+    def _abort_active_work(
+        self,
+        stop_state: Tuple[Optional[subprocess.Popen[str]], List[str]],
+    ) -> None:
+        active_proc, _temp_files = stop_state
         if active_proc is not None and active_proc.poll() is None:
             with suppress(OSError):
                 active_proc.terminate()
@@ -677,37 +680,18 @@ class ManualMergeManager:
                 with suppress(OSError):
                     active_proc.wait(timeout=2.0)
 
-        if worker is not None and worker.is_alive():
-            self._queue.put(None)
-            worker.join(timeout=timeout)
-
+    def _cleanup_after_stop(
+        self,
+        stop_state: Tuple[Optional[subprocess.Popen[str]], List[str]],
+    ) -> None:
+        _active_proc, temp_files = stop_state
         for path in temp_files:
             with suppress(OSError):
                 if os.path.exists(path):
                     os.remove(path)
 
-    def _ensure_worker_locked(self) -> None:
-        if self._worker_thread is not None and self._worker_thread.is_alive():
-            return
-        self._worker_thread = threading.Thread(
-            target=self._worker_loop,
-            name='blrec-manual-merge',
-            daemon=True,
-        )
-        self._worker_thread.start()
-
-    def _prune_jobs_locked(self) -> None:
-        if len(self._jobs) <= _MAX_JOB_HISTORY:
-            return
-        removable = [
-            job_id
-            for job_id, job in self._jobs.items()
-            if job.status in ('completed', 'failed')
-        ]
-        excess = len(self._jobs) - _MAX_JOB_HISTORY
-        for job_id in removable[:excess]:
-            self._jobs.pop(job_id, None)
-            self._job_segments.pop(job_id, None)
+    def _on_job_pruned_locked(self, job_id: str) -> None:
+        self._job_segments.pop(job_id, None)
 
     def _get_active_recording_paths(self) -> List[str]:
         if self._active_recording_paths_provider is None:
@@ -773,6 +757,7 @@ class ManualMergeManager:
 
         out_dir = os.path.dirname(output_path)
         if out_dir:
+            _check_system_or_root_path(out_dir, action_label='手動合併輸出')
             try:
                 os.makedirs(out_dir, exist_ok=True)
             except OSError as exc:
@@ -825,33 +810,6 @@ class ManualMergeManager:
             self._queue.put(job_id)
             return job.to_dict()
 
-    def list_jobs(self) -> List[Dict[str, Any]]:
-        with self._lock:
-            jobs = sorted(self._jobs.values(), key=lambda j: j.created_at, reverse=True)
-            return [j.to_dict() for j in jobs]
-
-    def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
-        with self._lock:
-            job = self._jobs.get(job_id)
-            return job.to_dict() if job is not None else None
-
-    def _worker_loop(self) -> None:
-        while True:
-            job_id = self._queue.get()
-            if job_id is None:
-                self._queue.task_done()
-                break
-            try:
-                with self._lock:
-                    job = self._jobs.get(job_id)
-                    segments = list(self._job_segments.get(job_id, ()))
-                if job is not None:
-                    self._process_job(job, segments)
-            except Exception as exc:
-                logger.error(f'Unexpected error in manual merge worker for {job_id}: {repr(exc)}')
-            finally:
-                self._queue.task_done()
-
     @staticmethod
     def _escape_ffconcat_path(path: str) -> str:
         normalized = path.replace('\\', '/')
@@ -899,9 +857,11 @@ class ManualMergeManager:
     def _process_job(
         self,
         job: ManualMergeJob,
-        segments: List[Tuple[Optional[str], float]],
+        segments: Optional[List[Tuple[Optional[str], float]]] = None,
     ) -> None:
         with self._lock:
+            if segments is None:
+                segments = list(self._job_segments.get(job.job_id, ()))
             job.status = 'running'
             job.started_at = time.time()
             job.progress = 0.0

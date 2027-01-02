@@ -10,7 +10,11 @@ from blrec.exception import exception_callback
 from blrec.logging.context import async_task_with_logger_context
 
 from ..event.event_emitter import EventEmitter, EventListener
-from ..history.danmaku_index import _RED_POCKET_KEYWORDS, _guard_event_months
+from ..history.danmaku_index import (
+    _guard_event_months,
+    is_red_pocket_gift_name,
+    normalize_guard_level,
+)
 from ..utils.mixins import SwitchableMixin
 from .danmaku_client import DanmakuClient, DanmakuCommand, DanmakuListener
 from .helpers import extract_formats
@@ -118,31 +122,12 @@ class LiveMonitor(EventEmitter[LiveEventListener], DanmakuListener, SwitchableMi
 
     @staticmethod
     def _is_red_pocket_gift_name(gift_name: str, uname: str) -> bool:
-        name = str(gift_name or '').strip()
-        if name in ('红包', '紅包'):
-            return True
-        if any(kw in name for kw in _RED_POCKET_KEYWORDS):
-            return True
-        if str(uname or '').strip() == '哔哩哔哩直播' and ('红包' in name or '紅包' in name):
-            return True
-        return False
+        return is_red_pocket_gift_name(gift_name, uname)
 
     @staticmethod
     def _parse_guard_level(raw_level: Any, role_name: str = '') -> int:
-        try:
-            lvl = int(str(raw_level or '').strip())
-            if lvl in (1, 2, 3):
-                return lvl
-        except (TypeError, ValueError):
-            pass
-        text = str(role_name or '').strip()
-        if '总督' in text or '總督' in text:
-            return 1
-        if '提督' in text:
-            return 2
-        if '舰长' in text or '艦長' in text:
-            return 3
-        return 0
+        tier = normalize_guard_level(raw_level, role_name)
+        return int(tier) if tier else 0
 
     async def _handle_offline_revenue(self, cmd: str, danmu: Danmaku) -> None:
         import blrec.setting  # noqa: F401
