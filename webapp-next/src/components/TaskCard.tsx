@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
-import { Ban, ExternalLink, History, RotateCcw, Scissors, ScrollText } from 'lucide-react';
+import { Ban, ExternalLink, History, Scissors, ScrollText } from 'lucide-react';
+import { SkipLiveStatusPill } from './SkipLiveStatusPill';
 import { BiliImage } from './BiliImage';
 import { isTaskPostprocessing, PostprocessProgress } from './PostprocessProgress';
 import { TaskCardMenu } from './TaskCardMenu';
@@ -169,7 +170,7 @@ export function TaskCard({
           className="flex items-center justify-between gap-1.5 border-t pt-2.5"
           style={{ borderColor: isStopped ? 'var(--border-card-stopped)' : 'var(--border-subtle)' }}
         >
-          <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-hidden">
+          <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-hidden">
             <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
               <button
                 type="button"
@@ -191,73 +192,18 @@ export function TaskCard({
               </span>
             </div>
 
-            {isSkipping ? (
-              <div
-                className="inline-flex min-w-0 items-center gap-1 rounded-md border px-1 py-0.5 sm:h-6"
-                style={{
-                  background: 'var(--warn-soft)',
-                  borderColor: 'rgba(245, 158, 11, 0.32)',
-                  color: 'var(--warn)',
-                }}
-                title={
-                  st.skip_auto_resume_on_title_change
-                    ? '本場已跳過，改標題或下次開播／重推流自動恢復（點擊「恢復錄製」立即恢復）'
-                    : '本場已跳過，下次開播／重推流自動恢復（點擊「恢復錄製」立即恢復）'
-                }
-              >
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onResumeSkippedLive(task)}
-                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-semibold transition-colors hover:brightness-110 disabled:opacity-50"
-                  style={{
-                    background: 'rgba(245, 158, 11, 0.22)',
-                    color: 'var(--warn)',
-                  }}
-                >
-                  <RotateCcw aria-hidden="true" className="h-3 w-3" />
-                  恢復錄製
-                </button>
-                <span className="whitespace-nowrap pr-0.5 text-[11px] font-medium">
-                  {st.skip_auto_resume_on_title_change
-                    ? '改題/開播恢復'
-                    : '下次開播恢復'}
-                </span>
-              </div>
-            ) : isTitleFiltered ? (
-              <div
-                className="inline-flex min-w-0 items-center gap-1 rounded-md border px-1 py-0.5 sm:h-6"
-                style={{
-                  background: 'var(--warn-soft)',
-                  borderColor: 'rgba(245, 158, 11, 0.32)',
-                  color: 'var(--warn)',
-                }}
-                title={
-                  st.matched_title_filter
-                    ? `因標題規則跳過・改標題後自動開始（命中：${st.matched_title_filter}）`
-                    : '因標題規則跳過・改標題後自動開始'
-                }
-              >
-                {canSkipLive && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => onRequestSkipLive(task)}
-                    title="跳過本場直播並刪除已錄半成品，下次開播自動恢復"
-                    className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-semibold transition-colors hover:brightness-110 disabled:opacity-50"
-                    style={{
-                      background: 'rgba(239, 68, 68, 0.14)',
-                      color: 'var(--danger)',
-                    }}
-                  >
-                    <Ban aria-hidden="true" className="h-3 w-3" />
-                    本場不錄
-                  </button>
-                )}
-                <span className="whitespace-nowrap px-0.5 text-[11px] font-medium">
-                  標題規則跳過
-                </span>
-              </div>
+            {isSkipping || isTitleFiltered ? (
+              <SkipLiveStatusPill
+                isSkipping={isSkipping}
+                isTitleFiltered={isTitleFiltered}
+                canSkipLive={canSkipLive}
+                busy={busy}
+                autoResumeOnTitleChange={Boolean(st.skip_auto_resume_on_title_change)}
+                matchedTitleFilter={st.matched_title_filter}
+                variant="compact"
+                onResume={() => onResumeSkippedLive(task)}
+                onSkip={() => onRequestSkipLive(task)}
+              />
             ) : (
               canSkipLive && (
                 <button
@@ -492,73 +438,18 @@ export function TaskCard({
               </button>
             )}
 
-            {isSkipping ? (
-              <div
-                className="inline-flex flex-wrap items-center gap-1.5 rounded-md border px-1.5 py-1 sm:h-7 sm:py-0.5"
-                style={{
-                  background: 'var(--warn-soft)',
-                  borderColor: 'rgba(245, 158, 11, 0.32)',
-                  color: 'var(--warn)',
-                }}
-                title={
-                  st.skip_auto_resume_on_title_change
-                    ? '本場已跳過，改標題或下次開播／重推流自動恢復（點擊「恢復錄製」立即恢復）'
-                    : '本場已跳過，下次開播／重推流自動恢復（點擊「恢復錄製」立即恢復）'
-                }
-              >
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onResumeSkippedLive(task)}
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 text-xs font-semibold transition-colors hover:brightness-110 disabled:opacity-50"
-                  style={{
-                    background: 'rgba(245, 158, 11, 0.22)',
-                    color: 'var(--warn)',
-                  }}
-                >
-                  <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
-                  恢復錄製
-                </button>
-                <span className="pr-0.5 text-[11px] font-medium">
-                  {st.skip_auto_resume_on_title_change
-                    ? '改標題或下次開播自動恢復'
-                    : '下次開播自動恢復'}
-                </span>
-              </div>
-            ) : isTitleFiltered ? (
-              <div
-                className="inline-flex flex-wrap items-center gap-1.5 rounded-md border px-1.5 py-1 sm:h-7 sm:py-0.5"
-                style={{
-                  background: 'var(--warn-soft)',
-                  borderColor: 'rgba(245, 158, 11, 0.32)',
-                  color: 'var(--warn)',
-                }}
-                title={
-                  st.matched_title_filter
-                    ? `因標題規則跳過・改標題後自動開始（命中：${st.matched_title_filter}）`
-                    : '因標題規則跳過・改標題後自動開始'
-                }
-              >
-                {canSkipLive && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => onRequestSkipLive(task)}
-                    title="停止本場錄製並刪除半成品，下次開播自動恢復"
-                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 text-xs font-semibold transition-colors hover:brightness-110 disabled:opacity-50"
-                    style={{
-                      background: 'rgba(239, 68, 68, 0.14)',
-                      color: 'var(--danger)',
-                    }}
-                  >
-                    <Ban aria-hidden="true" className="h-3.5 w-3.5" />
-                    本場不錄
-                  </button>
-                )}
-                <span className="px-0.5 text-[11px] font-medium">
-                  因標題規則跳過・改標題後自動開始
-                </span>
-              </div>
+            {isSkipping || isTitleFiltered ? (
+              <SkipLiveStatusPill
+                isSkipping={isSkipping}
+                isTitleFiltered={isTitleFiltered}
+                canSkipLive={canSkipLive}
+                busy={busy}
+                autoResumeOnTitleChange={Boolean(st.skip_auto_resume_on_title_change)}
+                matchedTitleFilter={st.matched_title_filter}
+                variant="standard"
+                onResume={() => onResumeSkippedLive(task)}
+                onSkip={() => onRequestSkipLive(task)}
+              />
             ) : (
               canSkipLive && (
                 <button

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -15,7 +15,7 @@ import {
   Video,
   VideoOff,
 } from 'lucide-react';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import { BiliImage } from '../components/BiliImage';
 import { isTaskPostprocessing, PostprocessProgress } from '../components/PostprocessProgress';
 import { SkipLiveConfirmModal } from '../components/SkipLiveConfirmModal';
@@ -66,38 +66,60 @@ export function TaskDetailPage() {
   const [skipConfirmOpen, setSkipConfirmOpen] = useState(false);
   const [skipSubmitting, setSkipSubmitting] = useState(false);
 
+  const reqSeqRef = useRef(0);
+  const inFlightRef = useRef(false);
+
   const task = useMemo(
     () => tasks.find((t) => t.room_info.room_id === roomId) ?? fallbackTask,
     [tasks, fallbackTask, roomId]
   );
 
-  const loadDetails = useCallback(async () => {
-    if (!Number.isFinite(roomId) || roomId <= 0) {
-      setNotFound(true);
-      return;
-    }
-    try {
-      const [td, p, m, prof, vids, dms, logs] = await Promise.all([
-        api.getTaskData(roomId),
-        api.getTaskParam(roomId),
-        api.getTaskMetadata(roomId),
-        api.getTaskProfile(roomId),
-        api.getTaskVideos(roomId),
-        api.getTaskDanmakus(roomId),
-        api.getLogTail({ q: String(roomId), lines: 20 }).catch(() => ({ entries: [] as LogEntry[] })),
-      ]);
-      setFallbackTask(td);
-      setParam(p);
-      setMetadata(m);
-      setProfile(prof);
-      setVideos(vids);
-      setDanmakus(dms);
-      setRecentLogs(logs.entries.slice(-10));
-      setNotFound(false);
-    } catch {
-      setNotFound(true);
-    }
-  }, [roomId]);
+  const loadDetails = useCallback(
+    async (fromPoll = false) => {
+      if (!Number.isFinite(roomId) || roomId <= 0) {
+        reqSeqRef.current += 1;
+        setNotFound(true);
+        return;
+      }
+      if (fromPoll && inFlightRef.current) {
+        return;
+      }
+      const seq = ++reqSeqRef.current;
+      inFlightRef.current = true;
+      try {
+        const [td, p, m, prof, vids, dms, logs] = await Promise.all([
+          api.getTaskData(roomId),
+          api.getTaskParam(roomId),
+          api.getTaskMetadata(roomId),
+          api.getTaskProfile(roomId),
+          api.getTaskVideos(roomId),
+          api.getTaskDanmakus(roomId),
+          api.getLogTail({ q: String(roomId), lines: 20 }).catch(() => ({ entries: [] as LogEntry[] })),
+        ]);
+        if (seq !== reqSeqRef.current) return;
+        setFallbackTask(td);
+        setParam(p);
+        setMetadata(m);
+        setProfile(prof);
+        setVideos(vids);
+        setDanmakus(dms);
+        setRecentLogs(logs.entries.slice(-10));
+        setNotFound(false);
+      } catch (err) {
+        if (seq !== reqSeqRef.current) return;
+        if (err instanceof ApiError && err.status === 404) {
+          setNotFound(true);
+        } else if (!fromPoll) {
+          notify(err instanceof Error ? err.message : '載入房間詳細資料失敗', 'error');
+        }
+      } finally {
+        if (seq === reqSeqRef.current) {
+          inFlightRef.current = false;
+        }
+      }
+    },
+    [roomId, notify]
+  );
 
   const loadRoomOptions = useCallback(async () => {
     if (!Number.isFinite(roomId) || roomId <= 0) return;
@@ -110,14 +132,21 @@ export function TaskDetailPage() {
   }, [roomId]);
 
   useEffect(() => {
+    reqSeqRef.current += 1;
+    inFlightRef.current = false;
+    setFallbackTask(null);
+    setNotFound(false);
+  }, [roomId]);
+
+  useEffect(() => {
     void loadRoomOptions();
   }, [loadRoomOptions]);
 
   useEffect(() => {
-    void loadDetails();
+    void loadDetails(false);
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void loadDetails();
+        void loadDetails(true);
       }
     }, 4000);
     return () => window.clearInterval(timer);

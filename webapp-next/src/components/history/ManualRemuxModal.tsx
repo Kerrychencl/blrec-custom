@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   CheckCircle2,
   FileVideo,
@@ -14,6 +14,10 @@ import { basename, formatBytes, formatTimestamp } from '../../lib/format';
 import type { ManualRemuxJob, RemuxScanItem, RemuxScanResponse } from '../../types/api';
 import { Modal } from '../Modal';
 import { stripPathQuotes } from './historyHelpers';
+import {
+  getBackgroundJobStatusStyle,
+  useBackgroundJobPolling,
+} from './useBackgroundJobPolling';
 
 const STORAGE_SCAN_DIR = 'blrec_manual_remux_scan_dir';
 
@@ -21,19 +25,6 @@ interface ManualRemuxModalProps {
   open: boolean;
   onClose: () => void;
   onJobCompleted?: () => void;
-}
-
-function getJobStatusStyle(status: ManualRemuxJob['status']) {
-  switch (status) {
-    case 'completed':
-      return { label: '已完成', bg: 'var(--ok-soft)', color: 'var(--ok)' };
-    case 'running':
-      return { label: '轉檔中', bg: 'var(--warn-soft)', color: 'var(--warn)' };
-    case 'queued':
-      return { label: '排隊中', bg: 'var(--accent-soft)', color: 'var(--accent)' };
-    case 'failed':
-      return { label: '失敗', bg: 'var(--danger-soft)', color: 'var(--danger)' };
-  }
 }
 
 export function ManualRemuxModal({
@@ -62,53 +53,18 @@ export function ManualRemuxModal({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
 
-  const [jobs, setJobs] = useState<ManualRemuxJob[]>([]);
-  const [jobsLoading, setJobsLoading] = useState(false);
-
-  const prevJobStatusRef = useRef<Map<string, ManualRemuxJob['status']>>(new Map());
   const lastScanParamsRef = useRef<{ dir: string; recursive: boolean } | null>(null);
-  const onJobCompletedRef = useRef(onJobCompleted);
-  const notifyRef = useRef(notify);
-  onJobCompletedRef.current = onJobCompleted;
-  notifyRef.current = notify;
 
-  const loadJobs = useCallback(async (silent = false) => {
-    if (!silent) setJobsLoading(true);
-    try {
-      const res = await api.getManualRemuxJobs();
-      const nextJobs = res.items ?? [];
-
-      let anyCompleted = false;
-      const prevMap = prevJobStatusRef.current;
-      if (prevMap.size > 0) {
-        for (const job of nextJobs) {
-          const prevStatus = prevMap.get(job.job_id);
-          if (prevStatus && (prevStatus === 'queued' || prevStatus === 'running')) {
-            if (job.status === 'completed') {
-              anyCompleted = true;
-              notifyRef.current(
-                `轉封裝完成：${basename(job.output_path || job.source_path)}`,
-                'success'
-              );
-            } else if (job.status === 'failed') {
-              notifyRef.current(
-                `轉封裝失敗（${basename(job.source_path)}）：${job.error || '未知錯誤'}`,
-                'error'
-              );
-            }
-          }
-        }
-      }
-
-      const nextMap = new Map<string, ManualRemuxJob['status']>();
-      for (const job of nextJobs) {
-        nextMap.set(job.job_id, job.status);
-      }
-      prevJobStatusRef.current = nextMap;
-      setJobs(nextJobs);
-
-      if (anyCompleted) {
-        onJobCompletedRef.current?.();
+  const { jobs, jobsLoading, loadJobs, trackSubmittedJob } =
+    useBackgroundJobPolling<ManualRemuxJob>({
+      open,
+      fetchJobs: async () => (await api.getManualRemuxJobs()).items ?? [],
+      formatCompletedMessage: (job) =>
+        `轉封裝完成：${basename(job.output_path || job.source_path)}`,
+      formatFailedMessage: (job) =>
+        `轉封裝失敗（${basename(job.source_path)}）：${job.error || '未知錯誤'}`,
+      onAnyCompleted: () => {
+        onJobCompleted?.();
         const lastScan = lastScanParamsRef.current;
         if (lastScan) {
           void api
@@ -116,35 +72,14 @@ export function ManualRemuxModal({
             .then((refreshed) => setScanResult(refreshed))
             .catch(() => {});
         }
-      }
-    } catch {
-      // keep existing jobs on transient polling error
-    } finally {
-      if (!silent) setJobsLoading(false);
-    }
-  }, []);
+      },
+    });
 
   useEffect(() => {
     if (!open) return;
-    prevJobStatusRef.current = new Map();
     setScanError('');
     setSubmitError('');
-    void loadJobs(false);
-  }, [open, loadJobs]);
-
-  const hasActiveJobs = jobs.some(
-    (j) => j.status === 'queued' || j.status === 'running'
-  );
-
-  useEffect(() => {
-    if (!open || !hasActiveJobs) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void loadJobs(true);
-      }
-    }, 1200);
-    return () => window.clearInterval(timer);
-  }, [open, hasActiveJobs, loadJobs]);
+  }, [open]);
 
   const handleScan = async () => {
     const cleaned = stripPathQuotes(scanDir);
@@ -203,8 +138,7 @@ export function ManualRemuxModal({
         delete_source: deleteSource,
         overwrite,
       });
-      prevJobStatusRef.current.set(job.job_id, job.status);
-      setJobs((prev) => [job, ...prev.filter((j) => j.job_id !== job.job_id)]);
+      trackSubmittedJob(job);
       notify(`已開始轉封裝：${basename(job.source_path)}`, 'info');
     } catch (err) {
       const msg = err instanceof Error ? err.message : '啟動轉封裝失敗';
@@ -552,7 +486,7 @@ export function ManualRemuxModal({
               }}
             >
               {jobs.map((job) => {
-                const st = getJobStatusStyle(job.status);
+                const st = getBackgroundJobStatusStyle(job.status, '轉檔中');
                 const pct = Math.max(
                   0,
                   Math.min(100, Math.round((job.progress || 0) * 100))

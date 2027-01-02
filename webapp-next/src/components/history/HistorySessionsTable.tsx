@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   ExternalLink,
+  PenLine,
   RefreshCw,
   RotateCcw,
 } from 'lucide-react';
@@ -20,6 +21,7 @@ import type {
   PostprocessFailedItem,
 } from '../../types/api';
 import {
+  formatCompactAmount,
   formatRevenueBreakdown,
   formatRmb,
   getPostprocessBadge,
@@ -27,15 +29,6 @@ import {
   getSortedRevenueSegments,
   STATUS_OPTIONS,
 } from './historyHelpers';
-
-function formatCompactAmount(yuan: number): string {
-  if (!Number.isFinite(yuan) || yuan <= 0) return '0';
-  const rounded = Math.round(yuan * 100) / 100;
-  if (rounded >= 100) {
-    return Math.round(rounded).toLocaleString('en-US', { maximumFractionDigits: 0 });
-  }
-  return rounded.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-}
 
 interface HistorySessionsTableProps {
   statusFilter: '' | HistorySessionStatus;
@@ -324,10 +317,15 @@ export function HistorySessionsTable({
                           )}
                           {(item.title_history?.length ?? 0) > 1 && (
                             <span
-                              className="rounded px-1.5 py-0.5 text-[11px] font-medium"
-                              style={{ background: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+                              className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium"
+                              style={{
+                                background: 'var(--tag-title-soft)',
+                                borderColor: 'var(--tag-title-border)',
+                                color: 'var(--tag-title)',
+                              }}
                               title={item.title_history!.map((t) => t.title).join(' → ')}
                             >
+                              <PenLine aria-hidden="true" className="h-3 w-3 shrink-0" />
                               改過 {item.title_history!.length - 1} 次標題
                             </span>
                           )}
@@ -670,10 +668,15 @@ export function HistorySessionsTable({
                         )}
                         {(item.title_history?.length ?? 0) > 1 && (
                           <span
-                            className="rounded px-1.5 py-0.5 text-[11px] font-medium"
-                            style={{ background: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+                            className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium"
+                            style={{
+                              background: 'var(--tag-title-soft)',
+                              borderColor: 'var(--tag-title-border)',
+                              color: 'var(--tag-title)',
+                            }}
                             title={item.title_history!.map((t) => t.title).join(' → ')}
                           >
+                            <PenLine aria-hidden="true" className="h-3 w-3 shrink-0" />
                             改過 {item.title_history!.length - 1} 次標題
                           </span>
                         )}

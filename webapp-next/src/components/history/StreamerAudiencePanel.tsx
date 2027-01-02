@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Loader2, Search, UserSearch, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { formatDuration, formatTimestamp } from '../../lib/format';
@@ -51,8 +51,11 @@ export function StreamerAudiencePanel({ roomId, streamerName }: StreamerAudience
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<StreamerAudienceSearchResponse | null>(null);
 
+  const searchSeqRef = useRef(0);
+
   // Reset lookup state when navigating to a different streamer
   useEffect(() => {
+    searchSeqRef.current += 1;
     setQueryInput('');
     setSelectedUid(null);
     setLoading(false);
@@ -64,6 +67,7 @@ export function StreamerAudiencePanel({ roomId, streamerName }: StreamerAudience
     const q = rawQuery.trim();
     if (!q) return;
 
+    const seq = ++searchSeqRef.current;
     setLoading(true);
     setError(null);
     setSelectedUid(null);
@@ -72,12 +76,16 @@ export function StreamerAudiencePanel({ roomId, streamerName }: StreamerAudience
         q,
         limit_per_session: 20,
       });
+      if (seq !== searchSeqRef.current) return;
       setResult(data);
     } catch (err) {
+      if (seq !== searchSeqRef.current) return;
       setError(err instanceof Error ? err.message : '觀眾互動反查失敗');
       setResult(null);
     } finally {
-      setLoading(false);
+      if (seq === searchSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -87,6 +95,8 @@ export function StreamerAudiencePanel({ roomId, streamerName }: StreamerAudience
   };
 
   const handleClear = () => {
+    searchSeqRef.current += 1;
+    setLoading(false);
     setQueryInput('');
     setSelectedUid(null);
     setError(null);

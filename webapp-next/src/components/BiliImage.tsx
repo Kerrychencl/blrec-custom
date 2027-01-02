@@ -9,7 +9,8 @@ interface BiliImageProps {
 }
 
 export function BiliImage({ src, alt, kind, className = '' }: BiliImageProps) {
-  const [failed, setFailed] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const failed = Boolean(src && failedSrc === src);
 
   if (!src || failed) {
     return (
@@ -37,7 +38,7 @@ export function BiliImage({ src, alt, kind, className = '' }: BiliImageProps) {
       referrerPolicy="no-referrer"
       loading="lazy"
       decoding="async"
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(src ?? null)}
       className={className}
     />
   );

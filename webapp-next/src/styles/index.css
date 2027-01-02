@@ -3,6 +3,7 @@
 :root {
   color-scheme: light dark;
   --font-sans: "Inter", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei UI", system-ui, -apple-system, sans-serif;
+  --font-ui-crisp: "Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans TC", "PingFang TC", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", "Consolas", ui-monospace, SFMono-Regular, monospace;
 
   /* Neutral charcoal dark tokens (zero blue/indigo AI tint) */
@@ -32,20 +33,34 @@
   --warn-soft: rgba(245, 158, 11, 0.12);
   --info: #38bdf8;
   --info-soft: rgba(56, 189, 248, 0.14);
+  --tag-title: #c4b5fd;
+  --tag-title-soft: rgba(167, 139, 250, 0.14);
+  --tag-title-border: rgba(167, 139, 250, 0.3);
   --ok: #22c55e;
   --ok-soft: rgba(34, 197, 94, 0.12);
   --danger: #ef4444;
   --danger-soft: rgba(239, 68, 68, 0.12);
 
-  /* Recording calendar heatmap tokens (dark) */
-  --heat-0: #222226;
-  --heat-1: #0e4429;
-  --heat-2: #006d32;
-  --heat-3: #26a641;
-  --heat-4: #39d353;
+  /* Recording monthly calendar tokens (dark) */
+  --cal-panel: #141417;
+  --cal-cell-bg: #1b1b1f;
+  --cal-cell-border: rgba(255, 255, 255, 0.05);
+  --cal-rec-1: rgba(34, 197, 94, 0.08);
+  --cal-rec-2: rgba(34, 197, 94, 0.12);
+  --cal-rec-3: rgba(34, 197, 94, 0.16);
+  --cal-rec-4: rgba(34, 197, 94, 0.21);
+  --cal-rec-border: rgba(34, 197, 94, 0.28);
+  --cal-rec-text: #86efac;
+  --cal-rec-bar: #39d353;
+  --cal-skip-bg: rgba(56, 189, 248, 0.12);
+  --cal-skip-border: rgba(56, 189, 248, 0.32);
+  --cal-skip-text: #7dd3fc;
+  --cal-bar-idle: #27272d;
+  --cal-bar-active: rgba(34, 197, 94, 0.52);
 
   --scrollbar-thumb: #52525b;
   --scrollbar-track: #161618;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23b4b4bd' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --shadow-modal: 0 20px 50px rgba(0, 0, 0, 0.55);
 
   --mobile-nav-height: 3.75rem;
@@ -88,20 +103,34 @@
   --warn-soft: rgba(217, 119, 6, 0.1);
   --info: #0284c7;
   --info-soft: rgba(2, 132, 199, 0.10);
+  --tag-title: #6d28d9;
+  --tag-title-soft: rgba(124, 58, 237, 0.10);
+  --tag-title-border: rgba(124, 58, 237, 0.24);
   --ok: #16a34a;
   --ok-soft: rgba(22, 163, 74, 0.1);
   --danger: #dc2626;
   --danger-soft: rgba(220, 38, 38, 0.1);
 
-  /* Recording calendar heatmap tokens (light) */
-  --heat-0: #dde3eb;
-  --heat-1: #9be9a8;
-  --heat-2: #40c463;
-  --heat-3: #30a14e;
-  --heat-4: #216e39;
+  /* Recording monthly calendar tokens (light) */
+  --cal-panel: #f6f8fb;
+  --cal-cell-bg: #ffffff;
+  --cal-cell-border: rgba(15, 23, 42, 0.08);
+  --cal-rec-1: rgba(22, 163, 74, 0.08);
+  --cal-rec-2: rgba(22, 163, 74, 0.13);
+  --cal-rec-3: rgba(22, 163, 74, 0.18);
+  --cal-rec-4: rgba(22, 163, 74, 0.24);
+  --cal-rec-border: rgba(22, 163, 74, 0.34);
+  --cal-rec-text: #15803d;
+  --cal-rec-bar: #16a34a;
+  --cal-skip-bg: rgba(2, 132, 199, 0.10);
+  --cal-skip-border: rgba(2, 132, 199, 0.32);
+  --cal-skip-text: #0369a1;
+  --cal-bar-idle: #dde3eb;
+  --cal-bar-active: rgba(22, 163, 74, 0.48);
 
   --scrollbar-thumb: #a1a1aa;
   --scrollbar-track: #f1f1f3;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --shadow-modal: 0 18px 44px rgba(0, 0, 0, 0.18);
 }
 
@@ -154,9 +183,34 @@ input:disabled {
   cursor: not-allowed;
 }
 
+/* Consistent select dropdown chevron with balanced right inset */
+select:not([multiple]):not([size]) {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: var(--select-chevron) !important;
+  background-repeat: no-repeat !important;
+  background-position: right 12px center !important;
+  background-size: 16px 16px !important;
+  padding-right: 36px !important;
+}
+
 .font-mono-num {
-  font-family: var(--font-mono);
+  font-family: var(--font-ui-crisp);
   font-variant-numeric: tabular-nums;
+}
+
+/* Crisp Windows-native sans-serif for small secondary UI text (keeps logs/code monospace) */
+:is(.text-xs, .text-\[11px\], .text-\[10px\], .data-table thead th):not(
+  .blv-box,
+  .blv-box *,
+  .font-mono,
+  .font-mono *,
+  code,
+  code *,
+  pre,
+  pre *
+) {
+  font-family: var(--font-ui-crisp);
 }
 
 /* Accessible focus rings */

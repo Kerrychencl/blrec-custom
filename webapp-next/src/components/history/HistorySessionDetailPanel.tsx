@@ -345,24 +345,24 @@ export function HistorySessionDetailPanel({
                       className="font-mono-num flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
                       style={{ color: 'var(--text-secondary)' }}
                     >
-                      <span>
-                        禮物{' '}
-                        <strong style={{ color: 'var(--text-primary)' }}>
-                          {formatRmb(sessionDetail.gift_revenue_yuan ?? 0)}
-                        </strong>
-                      </span>
-                      <span>
-                        SC{' '}
-                        <strong style={{ color: 'var(--text-primary)' }}>
-                          {formatRmb(sessionDetail.sc_revenue_yuan ?? 0)}
-                        </strong>
-                      </span>
                       <GuardRevenueItems
                         tiers={activeGuardTiers}
                         multiMonth={guardMultiMonth}
                         guardRevenue={sessionDetail.guard_revenue_yuan}
                         boldAmount
                       />
+                      <span>
+                        SC{' '}
+                        <strong style={{ color: 'var(--text-primary)' }}>
+                          {formatRmb(sessionDetail.sc_revenue_yuan ?? 0)}
+                        </strong>
+                      </span>
+                      <span>
+                        禮物{' '}
+                        <strong style={{ color: 'var(--text-primary)' }}>
+                          {formatRmb(sessionDetail.gift_revenue_yuan ?? 0)}
+                        </strong>
+                      </span>
                     </div>
                   );
                 })()}
