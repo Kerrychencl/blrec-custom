@@ -26,8 +26,6 @@ __all__ = (
     'hostname_of',
     'directory_of',
     'swap_host',
-    'get_thread_session',
-    'close_thread_sessions',
 )
 
 KNOWN_FMP4_HOSTS: Tuple[str, ...] = (
@@ -96,9 +94,6 @@ class ThreadLocalSessionPool:
         return closed
 
 
-_default_session_pool = ThreadLocalSessionPool()
-
-
 def is_multi_cdn_enabled() -> bool:
     return os.environ.get('BLREC_MULTI_CDN', '1').strip().lower() not in ('0', 'false', 'off', 'no')
 
@@ -145,14 +140,6 @@ def is_fmp4_bilivideo_url(url: str) -> bool:
 def swap_host(url: str, host: str) -> str:
     p = urlsplit(url)
     return urlunsplit((p.scheme, host, p.path, p.query, p.fragment))
-
-
-def get_thread_session() -> requests.Session:
-    return _default_session_pool.get()
-
-
-def close_thread_sessions() -> int:
-    return _default_session_pool.close_all()
 
 
 @dataclass

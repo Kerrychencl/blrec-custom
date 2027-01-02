@@ -720,49 +720,70 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
     @async_task_with_logger_context
     async def _message_loop(self) -> None:
         while not self.stopped:
-            if self._pinned_host and self._ws is None:
-                current_token = ''
-                if self._token_provider is not None:
-                    with suppress(Exception):
-                        current_token = str(self._token_provider() or '')
-                if self._failed_auth_token is not None and current_token == self._failed_auth_token:
-                    await self._interruptible_sleep(60.0)
+            try:
+                if self._pinned_host and self._ws is None:
+                    current_token = ''
+                    if self._token_provider is not None:
+                        with suppress(Exception):
+                            current_token = str(self._token_provider() or '')
+                    if self._failed_auth_token is not None and current_token == self._failed_auth_token:
+                        await self._interruptible_sleep(60.0)
+                        continue
+                    delay = min(60.0, float(2 ** min(self._retry_count, 6))) if self._retry_count > 0 else 0.0
+                    if delay > 0.0:
+                        await self._interruptible_sleep(delay)
+                        if self.stopped:
+                            return
+                    if await self._connect_pinned():
+                        continue
+                    self._retry_count += 1
                     continue
-                delay = min(60.0, float(2 ** min(self._retry_count, 6))) if self._retry_count > 0 else 0.0
-                if delay > 0.0:
-                    await self._interruptible_sleep(delay)
+                if self._risk_control_until > 0.0:
+                    remaining = self._risk_control_until - time.monotonic()
+                    if remaining > 0.0:
+                        self._logger.debug(
+                            f'Waiting {remaining:.0f}s for -352 risk control cooldown in background...'
+                        )
+                        await self._interruptible_sleep(remaining)
+                        if self.stopped:
+                            return
+                    self._risk_control_until = 0.0
+                    if self._api_platform == 'web':
+                        with suppress(Exception):
+                            await self.webapi._update_wbi_key()
+                    await self._update_danmu_info(allow_cooldown=False)
                     if self.stopped:
                         return
-                if await self._connect_pinned():
-                    continue
-                self._retry_count += 1
-                continue
-            if self._risk_control_until > 0.0:
-                remaining = self._risk_control_until - time.monotonic()
-                if remaining > 0.0:
-                    self._logger.debug(
-                        f'Waiting {remaining:.0f}s for -352 risk control cooldown in background...'
-                    )
-                    await self._interruptible_sleep(remaining)
-                    if self.stopped:
-                        return
-                self._risk_control_until = 0.0
-                if self._api_platform == 'web':
-                    with suppress(Exception):
-                        await self.webapi._update_wbi_key()
-                await self._update_danmu_info(allow_cooldown=False)
+                    if self._risk_control_until > time.monotonic():
+                        continue
+                    if self._ws is None:
+                        try:
+                            await self.reconnect()
+                        except Exception as exc:
+                            await self._handle_receive_error(exc)
+                        continue
+                for msg in await self._receive():
+                    await self._emit('danmaku_received', msg)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
                 if self.stopped:
                     return
-                if self._risk_control_until > time.monotonic():
+                if self._pinned_host:
+                    self._logger.warning(
+                        f'Pinned danmaku message loop caught unexpected error, continuing: {repr(exc)}'
+                    )
+                    self._retry_count += 1
+                    await self._interruptible_sleep(min(60.0, float(2 ** min(self._retry_count, 6))))
                     continue
-                if self._ws is None:
-                    try:
-                        await self.reconnect()
-                    except Exception as exc:
-                        await self._handle_receive_error(exc)
-                    continue
-            for msg in await self._receive():
-                await self._emit('danmaku_received', msg)
+                backoff = min(60.0, float(max(5, self._retry_delay or 5)))
+                self._logger.warning(
+                    f'Danmaku message loop error ({repr(exc)}); resetting retry state and recovering in {backoff:.0f}s'
+                )
+                await self._interruptible_sleep(backoff)
+                if self.stopped:
+                    return
+                self._reset_retry()
 
     async def _receive(self) -> List[Dict[str, Any]]:
         self._reset_retry()

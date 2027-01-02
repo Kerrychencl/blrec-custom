@@ -645,7 +645,10 @@ class UpdateManager:
                 self._latest_version = latest_ver
                 self._release_name = str(release.get('name') or tag_name)
                 self._release_notes = str(release.get('body') or '')
-                self._release_url = str(release.get('html_url') or '') or None
+                raw_release_url = str(release.get('html_url') or '').strip()
+                self._release_url = (
+                    raw_release_url if _is_trusted_github_url(raw_release_url) else None
+                )
                 self._published_at = str(release.get('published_at') or '') or None
                 self._asset_name = asset_name
                 self._asset_size = asset_size
@@ -673,7 +676,13 @@ class UpdateManager:
                     and self._asset_download_url is not None
                     and self._state not in ('downloading', 'applying')
                 ):
-                    should_auto_schedule = True
+                    if self._expected_sha256 is not None:
+                        should_auto_schedule = True
+                    else:
+                        logger.warning(
+                            f'Skipping auto_update_on_idle for {latest_ver}: '
+                            'remote release did not provide a SHA256 checksum'
+                        )
             except asyncio.CancelledError:
                 if self._state == 'checking':
                     self._state = 'scheduled' if self._scheduled else 'idle'
@@ -710,6 +719,9 @@ class UpdateManager:
                     timeout=aiohttp.ClientTimeout(total=_DOWNLOAD_TIMEOUT_SEC),
                 ) as resp:
                     resp.raise_for_status()
+                    final_url = str(resp.url)
+                    if not _is_trusted_github_url(final_url):
+                        raise UpdateError(f'更新檔下載跳轉至不受信任的網域：{final_url}')
                     total = resp.content_length or self._asset_size or 0
                     with open(part_path, 'wb') as fh:
                         async for chunk in resp.content.iter_chunked(_DOWNLOAD_CHUNK_SIZE):

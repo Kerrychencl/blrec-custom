@@ -15,6 +15,7 @@ from loguru import logger
 from reactivex.scheduler import ThreadPoolScheduler
 
 from ..exception import ExistsError
+from ..inspector.comparator import _check_system_or_root_path
 from ..path import (
     extra_metadata_path,
     ffmpeg_metadata_path,
@@ -25,6 +26,7 @@ from .ffmpeg_metadata import make_metadata_file
 from .helpers import clean_path as _clean_path
 from .helpers import norm_path_key as _norm_key
 from .helpers import scan_media_files
+from .manual_job_queue import ManualJobQueueManager
 from .remux import RemuxingProgress, RemuxingResult, remux_video, summarize_remux_error
 
 if TYPE_CHECKING:
@@ -103,7 +105,7 @@ class ManualRemuxJob:
         }
 
 
-class ManualRemuxManager:
+class ManualRemuxManager(ManualJobQueueManager[ManualRemuxJob]):
     """Manages on-demand lossless remux jobs for .m4s and .flv files."""
 
     def __init__(
@@ -111,71 +113,41 @@ class ManualRemuxManager:
         history_store_provider: Optional[Callable[[], Optional[HistoryStore]]] = None,
         active_recording_paths_provider: Optional[Callable[[], Iterable[str]]] = None,
     ) -> None:
+        super().__init__(
+            worker_name='blrec-manual-remux',
+            worker_label='manual remux',
+            max_job_history=_MAX_JOB_HISTORY,
+        )
         self._history_store_provider = history_store_provider
         self._active_recording_paths_provider = active_recording_paths_provider
-        self._lock = threading.RLock()
-        self._jobs: Dict[str, ManualRemuxJob] = {}
-        self._queue: queue.Queue[Optional[str]] = queue.Queue()
-        self._worker_thread: Optional[threading.Thread] = None
         self._remux_scheduler = ThreadPoolScheduler(max_workers=1)
         self._active_subscription: Optional[Any] = None
         self._active_done_event: Optional[threading.Event] = None
         self._active_part_path: Optional[str] = None
-        self._stopped = False
 
-    def has_active_jobs(self) -> bool:
-        with self._lock:
-            return any(job.status in ('queued', 'running') for job in self._jobs.values())
+    def _capture_stop_state_locked(self) -> Tuple[Optional[Any], Optional[threading.Event], Optional[str]]:
+        return (self._active_subscription, self._active_done_event, self._active_part_path)
 
-    def start(self) -> None:
-        with self._lock:
-            self._stopped = False
-            self._ensure_worker_locked()
-
-    def stop(self, timeout: float = 5.0) -> None:
-        with self._lock:
-            if self._stopped:
-                return
-            self._stopped = True
-            worker = self._worker_thread
-            self._worker_thread = None
-            active_sub = self._active_subscription
-            active_done = self._active_done_event
-            active_part = self._active_part_path
+    def _abort_active_work(
+        self,
+        stop_state: Tuple[Optional[Any], Optional[threading.Event], Optional[str]],
+    ) -> None:
+        active_sub, active_done, _active_part = stop_state
         if active_sub is not None:
             with suppress(Exception):
                 active_sub.dispose()
         if active_done is not None:
             active_done.set()
-        if worker is not None and worker.is_alive():
-            self._queue.put(None)
-            worker.join(timeout=timeout)
+
+    def _cleanup_after_stop(
+        self,
+        stop_state: Tuple[Optional[Any], Optional[threading.Event], Optional[str]],
+    ) -> None:
+        _active_sub, _active_done, active_part = stop_state
         if active_part:
             with suppress(OSError):
                 if os.path.exists(active_part):
                     os.remove(active_part)
-
-    def _ensure_worker_locked(self) -> None:
-        if self._worker_thread is not None and self._worker_thread.is_alive():
-            return
-        self._worker_thread = threading.Thread(
-            target=self._worker_loop,
-            name='blrec-manual-remux',
-            daemon=True,
-        )
-        self._worker_thread.start()
-
-    def _prune_jobs_locked(self) -> None:
-        if len(self._jobs) <= _MAX_JOB_HISTORY:
-            return
-        removable = [
-            job_id
-            for job_id, job in self._jobs.items()
-            if job.status in ('completed', 'failed')
-        ]
-        excess = len(self._jobs) - _MAX_JOB_HISTORY
-        for job_id in removable[:excess]:
-            self._jobs.pop(job_id, None)
 
     def enqueue(
         self,
@@ -189,6 +161,7 @@ class ManualRemuxManager:
         if not cleaned_src:
             raise ValueError('請提供來源檔案路徑')
         abs_src = os.path.abspath(os.path.expanduser(cleaned_src))
+        _check_system_or_root_path(abs_src, action_label='手動轉封裝')
         if not os.path.isfile(abs_src):
             raise ValueError(f"來源檔案不存在：'{cleaned_src}'")
         ext = os.path.splitext(abs_src)[1].lower()
@@ -198,6 +171,7 @@ class ManualRemuxManager:
         cleaned_out = _clean_path(output_dir)
         if cleaned_out:
             out_dir = os.path.abspath(os.path.expanduser(cleaned_out))
+            _check_system_or_root_path(out_dir, action_label='手動轉封裝輸出')
             if os.path.isfile(out_dir):
                 raise ValueError(f"輸出目錄指向已存在的檔案：'{cleaned_out}'")
             try:
@@ -206,6 +180,7 @@ class ManualRemuxManager:
                 raise ValueError(f"無法建立輸出目錄 '{cleaned_out}': {exc}") from exc
         else:
             out_dir = os.path.dirname(abs_src)
+            _check_system_or_root_path(out_dir, action_label='手動轉封裝輸出')
 
         stem = PurePath(abs_src).stem
         output_path = os.path.join(out_dir, f'{stem}.mp4')
@@ -253,32 +228,6 @@ class ManualRemuxManager:
             self._ensure_worker_locked()
             self._queue.put(job.job_id)
             return job.to_dict()
-
-    def list_jobs(self) -> List[Dict[str, Any]]:
-        with self._lock:
-            jobs = sorted(self._jobs.values(), key=lambda j: j.created_at, reverse=True)
-            return [j.to_dict() for j in jobs]
-
-    def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
-        with self._lock:
-            job = self._jobs.get(job_id)
-            return job.to_dict() if job is not None else None
-
-    def _worker_loop(self) -> None:
-        while True:
-            job_id = self._queue.get()
-            if job_id is None:
-                self._queue.task_done()
-                break
-            try:
-                with self._lock:
-                    job = self._jobs.get(job_id)
-                if job is not None:
-                    self._process_job(job)
-            except Exception as exc:
-                logger.error(f'Unexpected error in manual remux worker for {job_id}: {repr(exc)}')
-            finally:
-                self._queue.task_done()
 
     def _resolve_input_and_metadata(self, source_path: str) -> Tuple[str, Optional[str], Optional[str]]:
         ext = os.path.splitext(source_path)[1].lower()

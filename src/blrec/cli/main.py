@@ -14,6 +14,25 @@ from ..memory_monitor import get_requested_exit_code
 
 cli = typer.Typer()
 
+_LOCAL_BIND_HOSTS = frozenset({'127.0.0.1', 'localhost', '::1'})
+
+
+def _warn_if_unauthenticated_lan_bind(host: str, api_key: Optional[str]) -> bool:
+    normalized_host = (host or '').strip().lower().strip('[]')
+    if normalized_host in _LOCAL_BIND_HOSTS:
+        return False
+    effective_key = (
+        api_key if api_key is not None else os.environ.get('BLREC_API_KEY') or ''
+    ).strip()
+    if effective_key:
+        return False
+    logger.warning(
+        f'Web server is binding to non-localhost interface ({host}) without BLREC_API_KEY set; '
+        'anyone on the network can access and control blrec without authentication. '
+        'Set --api-key or BLREC_API_KEY to protect the Web UI and API.'
+    )
+    return True
+
 
 def version_callback(value: bool) -> None:
     if value:
@@ -87,6 +106,8 @@ def cli_main(
     else:
         logging_config = deepcopy(LOGGING_CONFIG)
         logging_config['handlers']['default']['stream'] = TqdmOutputStream()
+
+    _warn_if_unauthenticated_lan_bind(host, os.environ.get('BLREC_API_KEY'))
 
     uvicorn.run(
         'blrec.web:app',
